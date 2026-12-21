@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.aaicl.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.alisport.fmodel'
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    splits {
+        abi {
+            enable true
+            reset()
+            def targetAbi = project.findProperty('targetAbi')
+            if (targetAbi) include targetAbi.toString()
+            else include 'arm64-v8a', 'armeabi-v7a'
+            universalApk false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildTypes { debug { minifyEnabled false } }
+}
+
+dependencies { }

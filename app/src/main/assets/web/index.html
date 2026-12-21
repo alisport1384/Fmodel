@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Fmodel · دستیار شخصی</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">A</div>
+      <div class="brand-text">
+        <b>Fmodel</b>
+        <span>فضای هوشمند شخصی</span>
+      </div>
+    </div>
+
+    <button class="btn-new" id="btnNewClone" type="button">＋ ساخت فضای جدید</button>
+
+    <div class="side-section">
+      <div class="side-label"><span>فضاهای من</span><span id="cloneCount"></span></div>
+      <div class="clone-list" id="cloneList"></div>
+    </div>
+
+    <nav class="side-nav" id="sideNav">
+      <button class="nav-item" data-view="chat" type="button"><span class="ico">💬</span> گفتگو</button>
+      <button class="nav-item" data-view="tools" type="button"><span class="ico">🧰</span> ابزارها</button>
+      <button class="nav-item" data-view="todo" type="button"><span class="ico">✅</span> کارهای قابل انجام</button>
+      <button class="nav-item" data-view="files" type="button"><span class="ico">🗂</span> فضای کاری</button>
+      <button class="nav-item" data-view="storage" type="button"><span class="ico">💾</span> ذخیره‌سازی</button>
+      <button class="nav-item" data-view="models" type="button"><span class="ico">📡</span> وضعیت مدل</button>
+      <button class="nav-item" data-view="settings" type="button"><span class="ico">⚙️</span> تنظیمات</button>
+    </nav>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="btnMenu" type="button" aria-label="فهرست">☰</button>
+      <div class="title-wrap">
+        <b id="topTitle">Fmodel</b>
+        <span id="topSub">فضای هوشمند شخصی</span>
+      </div>
+      <button class="icon-btn" id="btnQuickNew" type="button" aria-label="فضای جدید" title="فضای جدید">＋</button>
+      <select id="activeModelSelect" class="model-select" aria-label="انتخاب مدل" title="انتخاب مدل"></select>
+      <div class="model-chip" id="modelChip" title="وضعیت مدل">
+        <span class="dot"></span>
+        <span id="modelChipText">وضعیت مدل: —</span>
+      </div>
+    </header>
+
+    <!-- chat view -->
+    <section class="view active" id="view-chat">
+      <div class="chat-scroll" id="chatScroll"></div>
+      <div class="composer-wrap">
+        <div class="mode-row">
+          <div class="mode-toggle" id="modeToggle" role="tablist" aria-label="حالت پاسخ">
+            <button type="button" class="on" data-mode="normal" role="tab" aria-selected="true">نرمال</button>
+            <button type="button" data-mode="skeptic" role="tab" aria-selected="false">مخالف</button>
+            <button type="button" data-mode="obedient" role="tab" aria-selected="false">مطیع</button>
+          </div>
+          <button class="icon-btn sm" id="btnClearChat" type="button" aria-label="گفتگوی تازه" title="گفتگوی تازه">🗑</button>
+        </div>
+        <div class="attach-preview" id="attachPreview">
+          <img id="attachImg" alt="">
+          <span>تصویر پیوست شد؛ همراه پیام ارسال می‌شود.</span>
+          <button class="icon-btn" id="btnRemoveAttach" type="button" aria-label="حذف پیوست">✕</button>
+        </div>
+        <div class="composer">
+          <textarea id="chatInput" rows="1" placeholder="پیام خود را بنویسید…"></textarea>
+          <div class="composer-actions">
+            <button class="round-btn" id="btnMic" type="button" aria-label="ضبط صدا">🎙</button>
+            <button class="round-btn" id="btnAttach" type="button" aria-label="پیوست تصویر">📎</button>
+            <button class="round-btn on" id="btnSpeak" type="button" aria-label="خواندن پاسخ">🔊</button>
+            <button class="round-btn send" id="btnSend" type="button" aria-label="ارسال">➤</button>
+          </div>
+        </div>
+        <div class="hint-line">
+          <span id="voiceHint"></span>
+          <span id="composerStatus"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- tools view -->
+    <section class="view" id="view-tools">
+      <div class="page">
+        <div class="page-head">
+          <h2>ابزارها</h2>
+          <p>همهٔ امکانات مدل، در دسترس و بدون واسطه.</p>
+        </div>
+        <div class="tool-grid" id="toolGrid">
+          <button class="tool-card" data-tool="image" type="button">
+            <span class="t-ico">🎨</span><span><b>ساخت تصویر</b><span>توصیف بنویس، تصویر بساز و در فضای کاری ذخیره کن.</span></span>
+          </button>
+          <button class="tool-card" data-tool="vision" type="button">
+            <span class="t-ico">👁</span><span><b>تحلیل و ویرایش تصویر</b><span>عکس بفرست، درباره‌اش بپرس یا با یک دستور ویرایشش کن.</span></span>
+          </button>
+          <button class="tool-card" data-tool="video" type="button">
+            <span class="t-ico">🎬</span><span><b>ساخت ویدیو</b><span>پس از تنظیم API ویدیوساز برای مدل‌های ۱ و ۲ فعال می‌شود.</span></span>
+          </button>
+          <button class="tool-card" data-tool="translate" type="button">
+            <span class="t-ico">🌐</span><span><b>ترجمه</b><span>ترجمهٔ دقیق به بیش از صد زبان با خط بومی.</span></span>
+          </button>
+          <button class="tool-card" data-tool="knowledge" type="button">
+            <span class="t-ico">📚</span><span><b>دانش و جستجوی داخلی</b><span>سند ذخیره کن و از دل اسناد جواب بگیر.</span></span>
+          </button>
+          <button class="tool-card" data-tool="websearch" type="button">
+            <span class="t-ico">🔎</span><span><b>جستجوی وب</b><span>اطلاعات به‌روز با جستجوی دو لایه‌ای.</span></span>
+          </button>
+          <button class="tool-card" data-tool="calc" type="button">
+            <span class="t-ico">🧮</span><span><b>ماشین‌حساب دقیق</b><span>عبارت‌های ریاضی را بی‌خطا محاسبه کن.</span></span>
+          </button>
+          <button class="tool-card" data-tool="code" type="button">
+            <span class="t-ico">⚡</span><span><b>اجرای برنامه</b><span>پایتون، جاوااسکریپت یا بش را در sandbox اجرا کن.</span></span>
+          </button>
+          <button class="tool-card" data-tool="colab" type="button">
+            <span class="t-ico">📓</span><span><b>نوت‌بوک Colab</b><span>ساخت نوت‌بوک آمادهٔ بازشدن در Colab.</span></span>
+          </button>
+          <button class="tool-card" data-tool="speech" type="button">
+            <span class="t-ico">🗣</span><span><b>گفتار به متن</b><span>صدا را ضبط کن و متن فارسی بگیر.</span></span>
+          </button>
+          <button class="tool-card" data-tool="status" type="button">
+            <span class="t-ico">🩺</span><span><b>سلامت سرویس</b><span>وضعیت لایه‌های سرویس را ببین.</span></span>
+          </button>
+        </div>
+
+        <div class="card" id="toolPanel" style="display:none">
+          <h3 id="toolPanelTitle"></h3>
+          <div id="toolPanelBody"></div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- scheduled todo view -->
+    <section class="view" id="view-todo">
+      <div class="page">
+        <div class="page-head"><h2>کارهای قابل انجام</h2><p>دستورالعمل‌ها را با عنوان و در صورت نیاز پرامپت ذخیره کن؛ هر مورد را هر وقت خواستی اجرا کن.</p></div>
+        <div class="card">
+          <h3>کار تازه</h3>
+          <div class="field"><label for="todoTitle">عنوان</label><input id="todoTitle" placeholder="مثلاً گزارش روزانه"></div>
+          <div class="field"><label for="todoPrompt">پرامپت / درخواست</label><textarea id="todoPrompt" placeholder="اختیاری؛ اگر خالی باشد خود عنوان به مدل فرستاده می‌شود."></textarea></div>
+          <div class="row"><button class="btn primary sm" id="todoSave" type="button">ذخیرهٔ دستورالعمل</button></div>
+          <p class="todo-note">با دکمهٔ اجرا، عنوان یا پرامپت به‌عنوان پیام برای مدل فرستاده می‌شود.</p>
+        </div>
+        <div class="card"><h3>فهرست کارها</h3><div id="todoList"></div></div>
+      </div>
+    </section>
+
+    <!-- workspace view -->
+    <section class="view" id="view-files">
+      <div class="page">
+        <div class="page-head">
+          <h2>فضای کاری</h2>
+          <p id="filesSub">فایل‌ها و پوشه‌های همین فضا روی حافظهٔ دستگاه.</p>
+        </div>
+        <div class="card">
+          <div class="row">
+            <button class="btn sm" id="btnFilesUp" type="button">↑ پوشهٔ بالاتر</button>
+            <button class="btn sm" id="btnFileNew" type="button">＋ فایل جدید</button>
+            <button class="btn sm" id="btnFolderNew" type="button">＋ پوشه جدید</button>
+            <button class="btn sm" id="btnFileUpload" type="button">⬆ افزودن فایل</button>
+            <button class="btn sm ghost" id="btnFilesRefresh" type="button">↻ بازخوانی</button>
+          </div>
+          <div class="file-list" id="fileList"></div>
+        </div>
+        <div class="card" id="fileEditorCard" style="display:none">
+          <h3 id="fileEditorTitle">ویرایش فایل</h3>
+          <div class="field">
+            <textarea id="fileEditorArea" spellcheck="false" style="min-height:220px;font-family:var(--mono);font-size:12.5px"></textarea>
+          </div>
+          <div class="row">
+            <button class="btn primary sm" id="btnFileSave" type="button">ذخیره</button>
+            <button class="btn sm" id="btnFileAppend" type="button">افزودن به انتها</button>
+            <button class="btn sm ghost" id="btnFileClose" type="button">بستن</button>
+            <button class="btn sm danger" id="btnFileDelete" type="button">حذف</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- storage view -->
+    <section class="view" id="view-storage">
+      <div class="page">
+        <div class="page-head">
+          <h2>ذخیره‌سازی</h2>
+          <p>همهٔ فضاها، گفتگوها و فایل‌ها روی حافظهٔ همین دستگاه می‌مانند.</p>
+        </div>
+        <div class="card">
+          <h3>وضعیت حافظه</h3>
+          <div class="storage-grid" id="storageStats"></div>
+          <div class="meter"><i id="storageMeter" style="width:0%"></i></div>
+          <div class="out" id="storageDeviceLine"></div>
+          <div class="row">
+            <button class="btn primary sm" id="btnStorageNew" type="button">＋ فضای جدید</button>
+            <button class="btn sm" id="btnStorageRefresh" type="button">↻ بازخوانی</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>فضاها</h3>
+          <div id="storageSpaces"></div>
+        </div>
+        <div class="card">
+          <h3>پشتیبان‌گیری</h3>
+          <div class="row">
+            <button class="btn sm" id="btnStorageBackup" type="button">تهیهٔ پشتیبان</button>
+            <button class="btn sm ghost" id="btnStorageRestore" type="button">بازیابی از فایل</button>
+          </div>
+          <div class="out" id="storageBackupOut"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- models view -->
+    <section class="view" id="view-models">
+      <div class="page">
+        <div class="page-head">
+          <h2>وضعیت مدل</h2>
+          <p>ترتیب استفاده: ۱ ← ۲ ← ۳. با محدودیت یا قطعی هر مدل، مدل بعدی جایگزین می‌شود.</p>
+        </div>
+        <div class="card">
+          <h3>مدل‌های پیکربندی‌شده</h3>
+          <div class="model-status-list" id="modelStatusList"></div>
+          <div class="row">
+            <button class="btn sm" id="btnModelProbe" type="button">بررسی سلامت</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>جزئیات سرویس</h3>
+          <div class="status-grid" id="serviceStatusList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- settings view -->
+    <section class="view" id="view-settings">
+      <div class="page">
+        <div class="page-head">
+          <h2>تنظیمات</h2>
+          <p>پیکربندی مدل‌ها، صدا و پشتیبان‌گیری.</p>
+        </div>
+
+        <div class="card">
+          <h3>پیکربندی مدل‌ها</h3>
+          <div class="field">
+            <label>فیلدهای زیر فقط روی همین دستگاه ذخیره می‌شوند.</label>
+            <div id="modelConfigFields"></div>
+          </div>
+          <div class="row">
+            <button class="btn primary sm" id="btnSaveConfig" type="button">ذخیرهٔ پیکربندی</button>
+            <button class="btn sm ghost" id="btnResetConfig" type="button">بازگردانی به پیش‌فرض</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>دانش و RAG</h3>
+          <p class="subtle">endpoint مربوط به RAG خودت را وارد کن. پیش‌فرض POST با JSON شامل query؛ پاسخ باید answer/text یا results/documents بدهد. متن بازیابی‌شده فقط به DeepSeek و GLM می‌رسد. توکن خصوصی اختیاری است.</p>
+          <div class="field"><label for="ragEndpoint">نشانی RAG</label><input id="ragEndpoint" dir="ltr" placeholder="https://rag.example/api/query"></div>
+          <div class="field"><label for="ragToken">توکن RAG (اختیاری)</label><input id="ragToken" dir="ltr" type="password" autocomplete="off"></div>
+          <div class="field"><label for="ragMethod">روش</label><select id="ragMethod"><option value="POST">POST · JSON query</option><option value="GET">GET · پارامتر q</option></select></div>
+          <div class="row"><button class="btn sm" id="ragSave" type="button">ذخیرهٔ اتصال</button><button class="btn sm ghost" id="ragProbe" type="button">آزمایش RAG</button></div><div class="out" id="ragStatus"></div>
+        </div>
+        <div class="card">
+          <h3>جستجوی وب</h3>
+          <div class="field"><label for="edgeSearchUrl">EdgeSearch · اولویت اول</label><input id="edgeSearchUrl" dir="ltr" value="https://edgesearch-test-23568913.qwen-rag.workers.dev/api/v1/search"></div>
+          <div class="field"><label for="tavilyKey">Tavily API key · پشتیبان</label><input id="tavilyKey" dir="ltr" type="password" autocomplete="off" placeholder="کلید از Secret یا تنظیمات دستگاه"></div>
+          <div class="row"><button class="btn sm" id="searchSave" type="button">ذخیره</button><button class="btn sm ghost" id="searchProbe" type="button">آزمایش جستجو</button></div><div class="out" id="searchStatus"></div>
+        </div>
+        <div class="card">
+          <h3>ویدیو</h3>
+          <p class="subtle">سازندهٔ صف‌محور fal.ai (پیش‌فرض Veo 3.1)؛ نیازمند API key و هزینهٔ سرویس است. آدرس نتیجه پس از تکمیل قابل بازکردن/دریافت است.</p>
+          <div class="field"><label for="videoModel">مدل ویدیوساز (fal.ai)</label><input id="videoModel" dir="ltr" value="fal-ai/veo3.1" placeholder="fal-ai/veo3.1"></div>
+          <div class="field"><label for="videoToken">کلید API ‏fal.ai</label><input id="videoToken" dir="ltr" type="password" autocomplete="off"></div>
+          <button class="btn sm" id="videoSave" type="button">ذخیرهٔ پیکربندی ویدیو</button><div class="out" id="videoStatus">تولید با صف fal.ai آمادهٔ پیکربندی است؛ نیازمند کلید fal.ai و هزینهٔ مصرف سرویس است.</div>
+        </div>
+        <div class="card">
+          <h3>صدا</h3>
+          <div class="field">
+            <label for="voiceSelect">صدای خواندن پاسخ</label>
+            <select id="voiceSelect"></select>
+          </div>
+          <div class="field">
+            <label for="voiceRate">سرعت خواندن</label>
+            <select id="voiceRate">
+              <option value="0.8">آرام</option>
+              <option value="1" selected>معمولی</option>
+              <option value="1.2">تند</option>
+            </select>
+          </div>
+          <div class="row">
+            <button class="btn sm" id="btnTestVoice" type="button">آزمایش صدا</button>
+            <button class="btn sm ghost" id="btnStopVoice" type="button">توقف</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>پشتیبان‌گیری</h3>
+          <p style="margin:0;font-size:12.5px;color:var(--muted)">همهٔ فضاها، گفتگوها و فایل‌های متنی در یک فایل JSON.</p>
+          <div class="row">
+            <button class="btn sm" id="btnBackupExport" type="button">تهیهٔ پشتیبان</button>
+            <button class="btn sm ghost" id="btnBackupImport" type="button">بازیابی از فایل</button>
+          </div>
+          <div class="out" id="backupOut"></div>
+        </div>
+
+        <div class="card">
+          <h3>اتصال API</h3>
+          <div class="out" id="apiInfo"></div>
+          <div class="row">
+            <button class="btn sm" id="btnCopyEndpoint" type="button">کپی نشانی چت</button>
+            <button class="btn sm ghost" id="btnCopyCurl" type="button">کپی نمونهٔ curl</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>دستگاه</h3>
+          <div class="out" id="deviceInfo"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="sheet-backdrop" id="sheetBackdrop"></div>
+
+<div class="sheet" id="sheet">
+  <div class="sheet-head">
+    <h3 id="sheetTitle"></h3>
+    <button class="icon-btn" id="sheetClose" type="button" aria-label="بستن">✕</button>
+  </div>
+  <div class="sheet-body" id="sheetBody"></div>
+  <div class="sheet-actions" id="sheetActions"></div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script src="app.js"></script>
+<script src="preview.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+.gradle/
+local.properties
+**/build/
+app/src/main/assets/web/config.json
+*.apk
+*.keystore
+*.jks
+.idea/
+Activity and Checkpoint.md

@@ -1,0 +1,257 @@
+// Node harness for the app's pure logic. Run: node tests/app-logic.test.cjs
+// The web UI script is loaded with a tiny browser stub so its exported helpers
+// can be tested without a WebView.
+
+const assert = require('assert');
+const path = require('path');
+
+const store = {};
+global.window = {
+  localStorage: {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; }
+  },
+  speechSynthesis: null
+};
+
+const app = require(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'web', 'app.js'));
+
+let passed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('  ok  ' + name); }
+  catch (e) { console.error('FAIL  ' + name + '\n      ' + e.message); process.exitCode = 1; }
+}
+
+test('formats the deployed EdgeSearch snippets response and keeps source URLs', () => {
+  const text = app.formatEdgeSearchResults({query:'demo',results:[{title:'Example',url:'https://example.org',snippets:['first snippet','second snippet'],engines:['bing']}]});
+  assert.ok(text.includes('Example'));
+  assert.ok(text.includes('https://example.org'));
+  assert.ok(text.includes('first snippet'));
+  assert.strictEqual(app.formatEdgeSearchResults({results:[]}), '');
+});
+
+// ---------------------------------------------------------------- tool protocol
+test('parses a fenced local tool block', () => {
+  const text = 'باشه انجام می‌دهم.\n```aaicl-tool\n{"tool":"ws_write","args":{"path":"plan.md","content":"سلام"}}\n```';
+  const calls = app.parseToolBlocks(text);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].tool, 'ws_write');
+  assert.strictEqual(calls[0].args.path, 'plan.md');
+  assert.strictEqual(calls[0].args.content, 'سلام');
+});
+
+test('parses a real model answer captured from the live service', () => {
+  const answer = '```aaicl-tool\n{"tool":"ws_list","args":{"dir":"."}}\n```';
+  const calls = app.parseToolBlocks(answer);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].tool, 'ws_list');
+});
+
+test('parses a nested JSON body with backticks inside content', () => {
+  const text = '```aaiicl-tool\n```aaicl-tool\n{"tool":"ws_write","args":{"path":"a.js","content":"const x = `hi`;\\nconsole.log(x)"}}\n```';
+  const calls = app.parseToolBlocks(text);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].tool, 'ws_write');
+  assert.ok(calls[0].args.content.indexOf('`hi`') >= 0);
+});
+
+test('tolerates a bare JSON object without a fence', () => {
+  const text = 'حتماً. {"tool":"ws_mkdir","args":{"path":"notes"}}';
+  const calls = app.parseToolBlocks(text);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].tool, 'ws_mkdir');
+});
+
+test('ignores non-tool JSON and malformed blocks', () => {
+  assert.strictEqual(app.parseToolBlocks('```json\n{"a":1}\n```').length, 0);
+  assert.strictEqual(app.parseToolBlocks('```aaicl-tool\n{not json\n```').length, 0);
+  assert.strictEqual(app.parseToolBlocks('').length, 0);
+});
+
+test('stripToolBlocks removes tool and result blocks from the answer', () => {
+  const text = 'متن اول\n```aaicl-tool\n{"tool":"ws_list","args":{}}\n```\nمتن دوم\n```aaicl-result\n{"ok":true}\n```\n';
+  const clean = app.stripToolBlocks(text);
+  assert.ok(clean.indexOf('aaicl-tool') < 0);
+  assert.ok(clean.indexOf('aaicl-result') < 0);
+  assert.ok(clean.indexOf('متن اول') >= 0);
+  assert.ok(clean.indexOf('متن دوم') >= 0);
+});
+
+// ---------------------------------------------------------------- failure classification
+test('429 with daily allocation text is a quota failure until UTC midnight', () => {
+  const f = app.classifyFailure(429, '{"errors":[{"code":3036,"message":"you have used up your daily free allocation of 10,000 neurons"}]}');
+  assert.strictEqual(f.kind, 'quota');
+  assert.ok(f.cooldownMs > 5 * 60 * 1000, 'cooldown must be longer than five minutes');
+});
+
+test('429 with 3040 capacity text is a short capacity cooldown', () => {
+  const f = app.classifyFailure(429, '{"errors":[{"code":3040,"message":"Capacity temporarily exceeded, please try again."}]}');
+  assert.strictEqual(f.kind, 'capacity');
+  assert.ok(f.cooldownMs <= 5 * 60 * 1000);
+});
+
+test('500/502/503 are server failures with a one minute cooldown', () => {
+  assert.strictEqual(app.classifyFailure(500, '').kind, 'server');
+  assert.strictEqual(app.classifyFailure(502, 'bad gateway').cooldownMs, 60000);
+  assert.strictEqual(app.classifyFailure(503, '').kind, 'server');
+});
+
+test('401/403 are auth failures', () => {
+  assert.strictEqual(app.classifyFailure(401, '{"error":"کلید API معتبر نیست."}').kind, 'auth');
+  // a rejected key is reported as such, a plain access refusal keeps its own wording
+  assert.strictEqual(app.classifyFailure(401, '{"error":"کلید API معتبر نیست."}').keyError, true);
+  assert.strictEqual(app.classifyFailure(401, '{"error":"کلید API معتبر نیست."}').message, 'کلید دسترسی این مدل پذیرفته نشد.');
+  assert.strictEqual(app.classifyFailure(403, '').keyError, false);
+  assert.strictEqual(app.classifyFailure(403, '').kind, 'auth');
+});
+
+test('400 carries the upstream message and no cooldown', () => {
+  const f = app.classifyFailure(400, '{"error":"message خالیه"}');
+  assert.strictEqual(f.kind, 'bad-request');
+  assert.strictEqual(f.cooldownMs, 0);
+  assert.strictEqual(f.message, 'message خالیه');
+});
+
+// ---------------------------------------------------------------- model config normalisation
+test('rejects insecure or incomplete model entries', () => {
+  assert.strictEqual(app.normalizeModel({ origin: 'http://x.test', path: '/chat', key: 'k' }, 0), null);
+  assert.strictEqual(app.normalizeModel({ origin: 'https://x.test', path: '', key: 'k' }, 0), null);
+  assert.strictEqual(app.normalizeModel({ origin: 'https://x.test', path: '/chat', key: '' }, 0), null);
+  assert.strictEqual(app.normalizeModel(null, 0), null);
+});
+
+test('normalises a valid model entry and adds a leading slash', () => {
+  const m = app.normalizeModel({ origin: 'https://svc.example/', path: 'api/chat', key: 'secret' }, 2);
+  assert.ok(m);
+  assert.strictEqual(m.origin, 'https://svc.example');
+  assert.strictEqual(m.path, '/api/chat');
+  assert.strictEqual(m.label, '3');
+});
+
+// ---------------------------------------------------------------- markdown safety
+test('markdown renderer escapes html from the model', () => {
+  const out = app.renderMarkdown('<img src=x onerror=alert(1)> **bold**');
+  assert.ok(out.html.indexOf('<img') < 0, 'raw html must be escaped');
+  assert.ok(out.html.indexOf('&lt;img') >= 0);
+  assert.ok(out.html.indexOf('<b>bold</b>') >= 0);
+});
+
+test('markdown renderer extracts fenced code blocks safely', () => {
+  const out = app.renderMarkdown('متن\n```python\nprint("<hi>")\n```\nپایان');
+  assert.strictEqual(out.codeBlocks.length, 1);
+  assert.strictEqual(out.codeBlocks[0].lang, 'python');
+  assert.strictEqual(out.codeBlocks[0].code, 'print("<hi>")');
+  assert.ok(out.html.indexOf('print(&quot;&lt;hi&gt;&quot;)') >= 0);
+  assert.ok(out.html.indexOf('&lt;hi&gt;') >= 0);
+});
+
+test('markdown renderer handles headings, lists and links', () => {
+  const out = app.renderMarkdown('# عنوان\n- یک\n- دو\n\n[لینک](https://example.com)');
+  assert.ok(out.html.indexOf('<h1>عنوان</h1>') >= 0);
+  assert.ok(out.html.indexOf('<ul><li>یک</li><li>دو</li></ul>') >= 0);
+  assert.ok(out.html.indexOf('href="https://example.com"') >= 0);
+});
+
+// ---------------------------------------------------------------- misc helpers
+test('fmtBytes produces Persian digits', () => {
+  assert.strictEqual(app.fmtBytes(900), '۹۰۰ ب');
+  assert.ok(app.fmtBytes(2048).indexOf('ک‌ب') >= 0);
+});
+
+test('toolSummary reports success and failure states', () => {
+  assert.ok(app.toolSummary({ tool: 'ws_write', ok: true, path: 'a.md', bytes: 120 }).indexOf('a.md') >= 0);
+  assert.ok(app.toolSummary({ tool: 'ws_read', ok: false, error: 'فایل پیدا نشد.' }).indexOf('ناموفق') >= 0);
+});
+
+
+// ---------------------------------------------------------------- image pre-check guard
+test('detects a genuine image request', () => {
+  assert.strictEqual(app.wantsImageRequest('یک تصویر از غروب کنار دریا بساز'), true);
+  assert.strictEqual(app.wantsImageRequest('draw me a cat please'), true);
+  assert.strictEqual(app.wantsImageRequest('generate an image of a robot'), true);
+});
+
+test('does not treat ordinary text as an image request', () => {
+  assert.strictEqual(app.wantsImageRequest('یک فایل plan.md بساز با سه مرحله'), false);
+  assert.strictEqual(app.wantsImageRequest('ساختار پروژه را توضیح بده'), false);
+  assert.strictEqual(app.wantsImageRequest(''), false);
+});
+
+test('neutralizer removes the server keyword pattern while keeping code fences intact', () => {
+  const serverPattern = /(?:عکس|تصویر|نقاشی|طرح|پوستر)[\s\S]{0,80}?(?:بساز|بکش|تولید|ساخت|ایجاد)/i;
+  const raw = '## مرحله ۱: طراحی طرح کسب‌وکار و ساخت فروشگاه اینترنتی';
+  assert.ok(serverPattern.test(raw), 'fixture must trigger the server pattern');
+  const clean = app.neutralizeImageTriggers(raw);
+  assert.ok(!serverPattern.test(clean), 'neutralised text must not trigger the pattern');
+  assert.ok(/ط[\u200c]?رح کسب[\u200c]*وکار/.test(clean), 'visible text must be preserved');
+
+  const fenced = 'real request\n```python\nprint("image create draw")\n```';
+  assert.ok(app.neutralizeImageTriggers(fenced).indexOf('```python\nprint("image create draw")\n```') >= 0);
+});
+
+test('a business-plan request is not hijacked into image generation', () => {
+  // the service turns "طرح ... بساز" into a picture; this is a document request
+  assert.strictEqual(app.wantsImageRequest('یک طرح کسب‌وکار بساز'), false);
+  assert.strictEqual(app.wantsImageRequest('یک طرح کسب‌وکار بساز و تصویر جلد را هم درست کن'), false);
+  assert.strictEqual(app.wantsImageRequest('تصویر گزارش فروش را بساز'), false);
+  // a draw that names a subject is still an image request
+  assert.strictEqual(app.wantsImageRequest('یک طرح از یک گربه بکش'), true);
+  assert.strictEqual(app.wantsImageRequest('یک عکس از غروب دریا بساز'), true);
+});
+
+test('the image guard never changes a visible letter', () => {
+  const raw = 'یک طرح کسب‌وکار بساز و تصویر جلد را هم درست کن';
+  const visible = (t) => Array.from(t).filter((c) => !/[\u200c\u200b\s]/.test(c)).join('');
+  assert.strictEqual(visible(app.neutralizeImageTriggers(raw)), visible(raw));
+});
+
+test('an edit request is recognised, a plain question is not', () => {
+  assert.strictEqual(app.wantsImageEdit('پیش‌زمینه را عوض کن'), true);
+  assert.strictEqual(app.wantsImageEdit('رنگ سیب را به سبز تغییر بده'), true);
+  assert.strictEqual(app.wantsImageEdit('این تصویر را به یک گربه تبدیل کن'), true);
+  assert.strictEqual(app.wantsImageEdit('change the background to blue'), true);
+  assert.strictEqual(app.wantsImageEdit('این تصویر چه چیزی است؟'), false);
+  assert.strictEqual(app.wantsImageEdit('این تصویر را توضیح بده.'), false);
+  assert.strictEqual(app.wantsImageEdit('what is in this picture?'), false);
+  assert.strictEqual(app.wantsImageEdit(''), false);
+});
+
+test('the edit prompt keeps the caption, adds the change and stays bounded', () => {
+  const prompt = app.buildEditPrompt('A shiny red apple on a wooden table.', 'Change the background to a blue sky');
+  assert.ok(prompt.includes('A shiny red apple'));
+  assert.ok(prompt.includes('blue sky'));
+  assert.ok(/Keep the same subject/.test(prompt));
+  assert.ok(prompt.length < 2100);
+  const long = app.buildEditPrompt('x'.repeat(5000), 'y'.repeat(5000));
+  assert.ok(long.length < 2100, 'a huge caption must be trimmed');
+});
+
+test('image data urls and file names are parsed safely', () => {
+  const p = app.dataUrlParts('data:image/png;base64,AAAA');
+  assert.strictEqual(p.mime, 'image/png');
+  assert.strictEqual(p.ext, 'png');
+  assert.strictEqual(p.base64, 'AAAA');
+  assert.strictEqual(app.dataUrlParts('nope'), null);
+  assert.ok(/^image-\d{8}-\d{6}\.EXT$/.test(app.imageFileName('image')));
+});
+
+test('neutralizer strips English triggers outside code', () => {
+  const out = app.neutralizeImageTriggers('please create a plan and generate notes');
+  assert.ok(!/(?:create|generate)/i.test(out.replace(/[\u200b]/g, ' ')));
+});
+
+
+test('an echoed result block is never executed as a new tool call', () => {
+  const echoed = '```aaicl-result\n{"tool":"ws_list","ok":true,"entries":[]}\n```\nفایل ساخته شد.';
+  assert.strictEqual(app.parseToolBlocks(echoed).length, 0);
+});
+
+test('a raw tool object survives when it is surrounded by text', () => {
+  const text = 'باشه. {"tool":"ws_mkdir","args":{"path":"notes"}} انجام شد.';
+  const calls = app.parseToolBlocks(text);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].args.path, 'notes');
+});
+
+console.log('\n' + passed + ' checks passed');

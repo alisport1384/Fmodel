@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- glowing orbit -->
+    <path android:fillColor="#00000000" android:strokeColor="#5EEAD4"
+        android:strokeWidth="3.6" android:strokeLineCap="round"
+        android:pathData="M28,54 C28,38.5 40,26 55,26 C70,26 82,38.5 82,54 C82,69.5 70,82 55,82" />
+    <path android:fillColor="#00000000" android:strokeColor="#3B82F6"
+        android:strokeAlpha="0.55" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M38,55 C38,44 46,35 55,35 C64,35 72,44 72,55 C72,66 64,75 55,75" />
+    <!-- stylised A (AAICL) -->
+    <path android:fillColor="#00000000" android:strokeColor="#F8FAFC"
+        android:strokeWidth="6.4" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M41,74 L54,37 L67,74 M46,63.5 L62,63.5" />
+    <!-- nodes -->
+    <path android:fillColor="#7CFFEA" android:pathData="M78,25a4.2,4.2 0 1,0 0,8.4a4.2,4.2 0 1,0 0,-8.4" />
+    <path android:fillColor="#93C5FD" android:pathData="M30,70a3.2,3.2 0 1,0 0,6.4a3.2,3.2 0 1,0 0,-6.4" />
+</vector>
