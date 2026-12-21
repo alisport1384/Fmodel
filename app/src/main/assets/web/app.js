@@ -326,7 +326,7 @@
     { label: '۲ · GLM-5.3', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'zhipu/glm-5.3:free', enabled: true }
   ] };
   var config = DEFAULT_CONFIG;
-  var runtimeSettings = { search: { edgeUrl: 'https://edgesearch-test-23568913.qwen-rag.workers.dev/api/v1/search', tavilyKey: '' }, rag: { endpoint: '', token: '', method: 'POST' }, video: { modelId: 'fal-ai/veo3.1', token: '' } };
+  var runtimeSettings = { search: { edgeUrl: 'https://edgesearch-test-23568913.qwen-rag.workers.dev/api/v1/search', tavilyKey: '' }, rag: { endpoint: '', token: '', method: 'POST' } };
   var configSource = 'none';
 
   function normalizeModel(raw, index) {
@@ -786,8 +786,7 @@
   function fmodelSettings() {
     return {
       search: Object.assign({}, runtimeSettings.search, lsGet('fmodel.search', {})),
-      rag: Object.assign({}, runtimeSettings.rag, lsGet('fmodel.rag', {})),
-      video: Object.assign({}, runtimeSettings.video, lsGet('fmodel.video', {}))
+      rag: Object.assign({}, runtimeSettings.rag, lsGet('fmodel.rag', {}))
     };
   }
   function safeHttpsUrl(raw) {
@@ -860,8 +859,6 @@
     if ($('ragEndpoint')) $('ragEndpoint').value = cfg.rag.endpoint || '';
     if ($('ragToken')) $('ragToken').value = cfg.rag.token || '';
     if ($('ragMethod')) $('ragMethod').value = cfg.rag.method || 'POST';
-    if ($('videoModel')) $('videoModel').value = cfg.video.modelId || 'fal-ai/veo3.1';
-    if ($('videoToken')) $('videoToken').value = cfg.video.token || '';
     if ($('searchSave')) $('searchSave').onclick = function () {
       var next = { edgeUrl: $('edgeSearchUrl').value.trim(), tavilyKey: $('tavilyKey').value.trim() };
       if (next.edgeUrl && !safeHttpsUrl(next.edgeUrl)) { toast('EdgeSearch باید HTTPS باشد.', 'err'); return; }
@@ -875,7 +872,6 @@
       lsSet('fmodel.rag', next); runtimeSettings.rag = next; toast('اتصال دانش ذخیره شد.', 'ok');
     };
     if ($('ragProbe')) $('ragProbe').onclick = async function () { var x = await queryExternalRag('Fmodel connection test'); $('ragStatus').textContent = x.ok ? 'اتصال موفق شد.\n' + x.text.slice(0, 700) : x.error; };
-    if ($('videoSave')) $('videoSave').onclick = function () { var modelId=$('videoModel').value.trim(); if(!/^[a-zA-Z0-9._/-]{3,120}$/.test(modelId)){toast('شناسهٔ مدل fal.ai معتبر نیست.','err');return;} var next={modelId:modelId,token:$('videoToken').value.trim()}; lsSet('fmodel.video',next); runtimeSettings.video=next; $('videoStatus').textContent=next.token?'پیکربندی ذخیره شد؛ هر تولید ممکن است هزینه داشته باشد.':'شناسه ذخیره شد؛ برای تولید، کلید fal.ai را وارد کن.'; };
     if ($('todoSave')) $('todoSave').onclick = saveTodo;
     renderTodos();
   }
@@ -1906,7 +1902,7 @@
 
   function refreshMediaGates() {
     var allowed = mediaModelAllowed();
-    document.querySelectorAll('[data-tool=\"image\"],[data-tool=\"vision\"],[data-tool=\"video\"]').forEach(function (el) { el.style.display = allowed ? '' : 'none'; });
+    document.querySelectorAll('[data-tool=\"image\"],[data-tool=\"vision\"]').forEach(function (el) { el.style.display = allowed ? '' : 'none'; });
   }
   function mediaModelAllowed() {
     var idx = Router.selected >= 0 ? Router.selected : (Router.active >= 0 ? Router.active : 0);
@@ -2065,7 +2061,7 @@
           '<div class="row"><button class="btn primary sm" id="toolImageRun" type="button">ساخت تصویر</button></div>' +
           '<div class="out" id="toolImageOut"></div><div class="msg-images" id="toolImagePreview"></div>' + imageSaveBarHtml('Image');
       case 'video':
-        return '<div class=\"field\"><label>درخواست ویدیو</label><textarea id=\"toolVideoPrompt\" placeholder=\"شرح صحنه و حرکت\"></textarea></div><div class=\"field\"><label for=\"toolVideoDuration\">مدت کلیپ</label><select id=\"toolVideoDuration\"><option value=\"4s\">۴ ثانیه</option><option value=\"6s\">۶ ثانیه</option><option value=\"8s\">۸ ثانیه</option></select></div><label><input type=\"checkbox\" id=\"toolVideoAudio\"> تولید صدا (هزینهٔ بیشتر)</label><div class=\"row\"><button class=\"btn primary sm\" id=\"toolVideoRun\" type=\"button\">ساخت ویدیو</button></div><div class=\"out\" id=\"toolVideoOut\">کلیپ ۴ ثانیه‌ای بی‌صدا حدود ۰٫۸۰ دلار هزینه دارد؛ قیمت دقیق پیش از تأیید بررسی شود.</div>';
+        return '<div class=\"out\">ساخت ویدیو در این نسخه غیرفعال است؛ هیچ API پولی فراخوانی نمی‌شود.</div>';
       case 'vision':
         return '<div class="field"><label>تصویر</label><div class="row"><button class="btn sm" id="toolVisionPick" type="button">انتخاب تصویر</button></div></div>' +
           '<div class="msg-images" id="toolVisionPreview"></div>' +
@@ -2185,46 +2181,6 @@
         }
       };
       bindImageSaveBar(q('#imgSaveBarVision'), function () { return lastEditedImage || lastGeneratedImage; }, q('#toolVisionOut'), 'image');
-    } else if (tool === 'video') {
-      q('#toolVideoRun').onclick = async function () {
-        if (!mediaModelAllowed()) { q('#toolVideoOut').textContent='ساخت ویدیو فقط در مدل‌های ۱ و ۲ فعال است.'; return; }
-        var cfg=fmodelSettings().video, prompt=q('#toolVideoPrompt').value.trim();
-        if (!cfg.token) { q('#toolVideoOut').textContent='ابتدا کلید fal.ai را در تنظیمات وارد و ذخیره کن.'; return; }
-        if (!prompt) { q('#toolVideoOut').textContent='شرح ویدیو را وارد کن.'; return; }
-        var duration=q('#toolVideoDuration').value,audio=q('#toolVideoAudio').checked;
-        var cost=(duration==='4s'?4:duration==='6s'?6:8)*(audio?0.4:0.2);
-        if(!window.confirm('درخواست به fal.ai ارسال می‌شود. هزینهٔ پایهٔ تقریبی '+cost.toFixed(2)+' دلار است'+(audio?' (با صدا)':' (بی‌صدا)')+'؛ ادامه می‌دهی؟'))return;
-        setBusy(q('#toolVideoRun'),true,'در حال ارسال…');
-        try {
-          var modelId=cfg.modelId||'fal-ai/veo3.1';
-          if(!/^[a-zA-Z0-9._/-]{3,120}$/.test(modelId))throw new Error('شناسهٔ مدل fal.ai معتبر نیست.');
-          var base='https://queue.fal.run/'+modelId;
-          var headers={'Content-Type':'application/json','Authorization':'Key '+cfg.token};
-          var submit=await transmit({url:base,init:{method:'POST',headers:headers,body:JSON.stringify({prompt:prompt,duration:duration,resolution:'720p',generate_audio:audio})}},90000);
-          var job={};try{job=JSON.parse(submit.text||'{}');}catch(e){}
-          if(!submit.ok||!job.request_id)throw new Error('fal.ai درخواست را نپذیرفت (HTTP '+submit.status+').');
-          var safeQueueUrl=function(raw){var u=safeHttpsUrl(raw);try{return u&&new URL(u).host==='queue.fal.run'?u:''}catch(e){return ''}};
-          var statusUrl=safeQueueUrl(job.status_url)||('https://queue.fal.run/'+modelId+'/requests/'+encodeURIComponent(job.request_id)+'/status');
-          var resultUrl=safeQueueUrl(job.response_url)||('https://queue.fal.run/'+modelId+'/requests/'+encodeURIComponent(job.request_id));
-          q('#toolVideoOut').textContent='در صف ساخت ویدیو…';
-          var completed=false;
-          for(var attempt=0;attempt<90;attempt++){
-            await new Promise(function(resolve){setTimeout(resolve,4000)});
-            var poll=await transmit({url:statusUrl,init:{method:'GET',headers:{'Authorization':'Key '+cfg.token}}},30000);
-            var st={};try{st=JSON.parse(poll.text||'{}')}catch(e){}
-            if(!poll.ok)throw new Error('بررسی وضعیت ویدیو ناموفق شد (HTTP '+poll.status+').');
-            if(st.status==='FAILED')throw new Error(st.error||'ساخت ویدیو با خطا متوقف شد.');
-            if(st.status==='COMPLETED'){
-              var done=await transmit({url:resultUrl,init:{method:'GET',headers:{'Authorization':'Key '+cfg.token}}},45000);
-              var data={};try{data=JSON.parse(done.text||'{}')}catch(e){}var video=(data.video&&data.video.url)||(data.data&&data.data.video&&data.data.video.url)||(data.output&&data.output.video_url)||'';
-              if(!done.ok||!safeHttpsUrl(video))throw new Error('کار تمام شد اما URL ویدیوی قابل‌دریافت در پاسخ پیدا نشد.');
-              q('#toolVideoOut').innerHTML='ویدیو آماده است: <a href="'+esc(video)+'" target="_blank" rel="noopener">باز کردن یا دریافت ویدیو</a>';completed=true;break;
-            }
-          }
-          if(!completed)throw new Error('ساخت ویدیو بیش از شش دقیقه طول کشید؛ وضعیت را در پنل fal.ai بررسی کن.');
-        }catch(e){q('#toolVideoOut').textContent=String(e.message||'درخواست ویدیو ناموفق بود.');}
-        setBusy(q('#toolVideoRun'),false,'ساخت ویدیو');
-      };
     } else if (tool === 'translate') {
       q('#toolTranslateRun').onclick = async function () {
         var text = q('#toolTranslateText').value.trim();
@@ -3036,6 +2992,8 @@
   }
 
   async function boot() {
+    // Paid video generation has been disabled at the user's request; discard old local provider credentials.
+    LS.removeItem('fmodel.video');
     bindGlobalEvents();
     renderModeSelector();
     $('btnSpeak').classList.toggle('on', state.autoSpeak);
