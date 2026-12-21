@@ -34,8 +34,12 @@ public final class ShareFileProvider extends ContentProvider {
         if (name == null || name.contains("..") || name.contains("/")) throw new FileNotFoundException("Invalid share file");
         File root = new File(getContext().getCacheDir(), "shared");
         File file = new File(root, name);
-        if (!file.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator) || !file.isFile()) {
-            throw new FileNotFoundException("Share file not found");
+        try {
+            if (!file.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator) || !file.isFile()) {
+                throw new FileNotFoundException("Share file not found");
+            }
+        } catch (java.io.IOException e) {
+            throw new FileNotFoundException("Share file path is invalid");
         }
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
     }
