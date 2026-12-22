@@ -1190,6 +1190,14 @@
     if(!saved||saved.runDate!==today||saved.done)return {runDate:today,phase:'search',evidence:[],fresh:null,done:false};
     return saved;
   }
+  function buildIronRequest(model,prompt){
+    var headers={'Content-Type':'application/json'};
+    if(model.key)headers.Authorization='Bearer '+model.key;
+    var body=model.protocol==='openai'
+      ? {model:model.modelId,messages:[{role:'user',content:prompt}],temperature:0.1,max_tokens:5000}
+      : {message:String(prompt),history:[],mode:'normal'};
+    return {url:apiUrl(model,model.path),init:{method:'POST',headers:headers,body:JSON.stringify(body)}};
+  }
   async function runIronUpdate(out){
     if(ironBusy)return;ironBusy=true;
     function say(s){if(out)out.textContent=s;}
@@ -1220,7 +1228,7 @@
         say('ادامه از استخراج داده‌ها با مدل…');
         var ff=await ironRead(c.id,IRON_FORMULA);
         var prompt='از شواهد زیر قیمت محصولات آهن در ایران را استخراج کن؛ فقط مستندات صریح، بدون حدس. هر ردیف باید category،product_name،specs،factory،production_location،raw_price،currency،price_unit (kg|tonne|meter|piece|sheet)،unit_weight_kg،weight_kg_per_m،source_name،source_url،observed_date،evidence داشته باشد. محصول فاقد قیمت مستند حذف شود. اگر واحد نامعلوم است ثبت کن unknown. خروجی فقط JSON با records array.\nمحصولات و فیلدها: '+JSON.stringify(IRON_PRODUCTS)+'\nفرمول‌ها: '+(ff.content||IRON_FORMULA_DOC)+'\nشواهد: '+JSON.stringify(runState.evidence);
-        var response=await Router.request(function(m){var h={'Content-Type':'application/json'};if(m.key)h.Authorization='Bearer '+m.key;return {url:apiUrl(m,m.path),init:{method:'POST',headers:h,body:JSON.stringify({model:m.modelId,messages:[{role:'user',content:prompt}],temperature:0.1,max_tokens:5000})}};},{timeout:150000,sideEffect:false});
+        var response=await Router.request(function(m){return buildIronRequest(m,prompt);},{timeout:150000,sideEffect:false});
         if(!response.ok){logDiagnostic('iron-extractor-model-error',{code:response.code||'',status:response.status||0,model:config.models[response.index]?config.models[response.index].label:'',message:response.error||''});throw Error(response.error||'مدل استخراج ناموفق');}
         var answer=response.data.answer||response.data.choices&&response.data.choices[0].message.content||'';
         var parsed=JSON.parse(answer.replace(/^```json\s*/,'').replace(/```$/,''));
@@ -3393,6 +3401,7 @@
       isAllowedGrexModel: isAllowedGrexModel,
       isAllowedCustomModel: isAllowedCustomModel,
       ironResumeState: ironResumeState,
+      buildIronRequest: buildIronRequest,
       defaultModels: DEFAULT_CONFIG.models
     };
   }

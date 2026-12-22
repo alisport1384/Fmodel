@@ -78,6 +78,17 @@ test('iron Play resumes saved work after interruption instead of resetting compl
   assert.deepStrictEqual(app.ironResumeState(pending,'2026-12-23'), {runDate:'2026-12-23',phase:'search',evidence:[],fresh:null,done:false});
 });
 
+test('iron extractor sends legacy models the required non-empty message field', () => {
+  const legacy = app.buildIronRequest({protocol:'legacy',origin:'https://worker.example',path:'/chat',key:'test'}, 'extract iron prices');
+  const payload = JSON.parse(legacy.init.body);
+  assert.strictEqual(payload.message, 'extract iron prices');
+  assert.deepStrictEqual(payload.history, []);
+  assert.strictEqual(payload.messages, undefined);
+  assert.strictEqual(legacy.init.headers.Authorization, 'Bearer test');
+  const openai = app.buildIronRequest({protocol:'openai',origin:'https://api.example',path:'/v1/chat/completions',key:'',modelId:'example'}, 'prompt');
+  assert.strictEqual(JSON.parse(openai.init.body).messages[0].content, 'prompt');
+});
+
 test('default catalog contains only the 30 keyless GrexLabs zero-price IDs', () => {
   assert.strictEqual(app.defaultModels.length, 30);
   const ids = app.defaultModels.map(m => m.modelId);
