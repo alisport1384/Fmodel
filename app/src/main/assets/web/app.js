@@ -463,6 +463,15 @@
   }
 
   // ------------------------------------------------------------------ model router
+  function appendModelFallbacks(order, modelCount, failedIndex, exhaustive) {
+    var added = 0;
+    var limit = exhaustive ? modelCount : 5;
+    for (var candidate = 0; candidate < modelCount && added < limit; candidate++) {
+      if (candidate !== failedIndex && order.indexOf(candidate) < 0) { order.push(candidate); added++; }
+    }
+    return added;
+  }
+
   var Router = {
     cooldown: lsGet('aaicl.cooldown', {}) || {},
     active: Number(lsGet('aaicl.activeModel', -1)),
@@ -522,13 +531,10 @@
       if (this.selected < 0 && order.length > 8) order = order.slice(0, 8);
       var fallbackQueued = false;
       var self = this;
-      function queueFallbacks(failedIndex) {
-        if (fallbackQueued || self.selected < 0) return;
+      function queueFallbacks(failedIndex, exhaustive) {
+        if (fallbackQueued || (self.selected < 0 && !exhaustive)) return;
         fallbackQueued = true;
-        var added = 0;
-        for (var candidate = 0; candidate < models.length && added < 5; candidate++) {
-          if (candidate !== failedIndex && order.indexOf(candidate) < 0) { order.push(candidate); added++; }
-        }
+        appendModelFallbacks(order, models.length, failedIndex, !!exhaustive);
       }
       var last = { ok: false, error: 'سرویس در دسترس نیست.', code: 'unavailable' };
       for (var oi = 0; oi < order.length; oi++) {
@@ -602,7 +608,8 @@
           this.save(); updateModelChip(); renderModelStatus();
           return last;
         }
-        if (defaultFreeModel && (failure.kind === 'server' || failure.kind === 'timeout' || failure.kind === 'network' || failure.kind === 'capacity' || failure.kind === 'quota')) queueFallbacks(i);
+        if (defaultFreeModel && failure.kind === 'quota') queueFallbacks(i, true);
+        else if (defaultFreeModel && (failure.kind === 'server' || failure.kind === 'timeout' || failure.kind === 'network' || failure.kind === 'capacity')) queueFallbacks(i, false);
         if (opts.sideEffect && failure.kind === 'timeout') break;
       }
       return last;
@@ -3285,6 +3292,7 @@
       parseToolBlocks: parseToolBlocks,
       stripToolBlocks: stripToolBlocks,
       classifyFailure: classifyFailure,
+      appendModelFallbacks: appendModelFallbacks,
       msUntilUtcMidnight: msUntilUtcMidnight,
       renderMarkdown: renderMarkdown,
       normalizeModel: normalizeModel,

@@ -132,6 +132,19 @@ test('stripToolBlocks removes tool and result blocks from the answer', () => {
 });
 
 // ---------------------------------------------------------------- failure classification
+test('quota fallback exhaustively appends every untried model while preserving order', () => {
+  const order = Array.from({length:8}, (_, i) => i);
+  const added = app.appendModelFallbacks(order, 30, 2, true);
+  assert.strictEqual(added, 22);
+  assert.deepStrictEqual(order, Array.from({length:30}, (_, i) => i));
+});
+
+test('non-quota fallback remains bounded', () => {
+  const order = [0];
+  app.appendModelFallbacks(order, 30, 0, false);
+  assert.deepStrictEqual(order, [0, 1, 2, 3, 4, 5]);
+});
+
 test('Cloudflare 1027 is a shared gateway daily cap, not an individual model quota', () => {
   const f = app.classifyFailure(429, 'error code: 1027');
   assert.strictEqual(f.kind, 'gateway-daily-cap');
