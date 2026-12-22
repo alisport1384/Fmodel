@@ -1239,8 +1239,8 @@
           var product=IRON_PRODUCTS[i];
           say('ادامهٔ جستجو: '+product.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');
           var search=await performWebSearch('قیمت روز '+product.key+' بازار سراسری ایران تومان هر کیلو '+today);
-          var matches=sources.filter(function(item){return item.readable&&product.aliases.some(function(alias){return ((item.name||'')+' '+(item.title||'')+' '+(item.matched_product||'')).toLowerCase().includes(alias.toLowerCase());});}).slice(0,5);
-          runState.evidence.push({category:product.key,fields:product.fields,api_sources:matches,web_search:search.ok?search.text:'جستجو ناموفق: '+search.error});
+          var matches=sources.filter(function(item){return item.readable&&product.aliases.some(function(alias){return ((item.name||'')+' '+(item.title||'')+' '+(item.matched_product||'')).toLowerCase().includes(alias.toLowerCase());});}).slice(0,2).map(function(item){return {name:String(item.name||'').slice(0,90),title:String(item.title||'').slice(0,120),url:String(item.url||item.source_url||'').slice(0,300),snippet:String(item.snippet||item.description||item.content||item.text||'').slice(0,260)};});
+          runState.evidence.push({category:product.key,fields:product.fields,api_sources:matches,web_search:search.ok?String(search.text||'').slice(0,900):'جستجو ناموفق: '+search.error});
           await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
         }
         runState.phase='extract';
@@ -1248,20 +1248,34 @@
       }
       if(runState.phase==='extract'){
         say('ادامه از استخراج داده‌ها با مدل…');
-        var ff=await ironRead(c.id,IRON_FORMULA);
-        var prompt='از شواهد زیر قیمت محصولات آهن در ایران را استخراج کن؛ فقط مستندات صریح، بدون حدس. هر ردیف باید category،product_name،specs،factory،production_location،raw_price،currency،price_unit (kg|tonne|meter|piece|sheet)،unit_weight_kg،weight_kg_per_m،source_name،source_url،observed_date،evidence داشته باشد. محصول فاقد قیمت مستند حذف شود. اگر واحد نامعلوم است ثبت کن unknown. خروجی فقط JSON با records array.\nمحصولات و فیلدها: '+JSON.stringify(IRON_PRODUCTS)+'\nفرمول‌ها: '+(ff.content||IRON_FORMULA_DOC)+'\nشواهد: '+JSON.stringify(runState.evidence);
+        var prompt='فقط یک JSON معتبر با قالب {"records":[...]} برگردان؛ هیچ توضیح، مقدمه یا Markdown ننویس. از شواهد زیر قیمت محصولات آهن ایران را استخراج کن و فقط قیمت‌های صریح را ثبت کن؛ چیزی حدس نزن. هر رکورد باید category, product_name, specs, factory, production_location, raw_price, currency, price_unit, unit_weight_kg, weight_kg_per_m, source_name, source_url, observed_date, evidence داشته باشد. اگر قیمت مستند نیست، آن مورد را حذف کن.\nمحصولات: '+JSON.stringify(IRON_PRODUCTS)+'\nشواهد: '+JSON.stringify(runState.evidence);
         var response=await Router.request(function(m){return buildIronRequest(m,prompt);},{timeout:150000,sideEffect:false});
         if(!response.ok){logDiagnostic('iron-extractor-model-error',{code:response.code||'',status:response.status||0,model:config.models[response.index]?config.models[response.index].label:'',message:response.error||''});throw Error(response.error||'مدل استخراج ناموفق');}
         var answer=response.data.answer||response.data.choices&&response.data.choices[0].message.content||'';
-        var records;
-        try{records=parseIronRecords(answer);}catch(parseError){
+        var records,parseError;
+        try{records=parseIronRecords(answer);}catch(e){parseError=e;}
+        if(!records){
           say('پاسخ JSON نبود؛ یک‌بار از مدل می‌خواهم فقط قالب JSON را اصلاح کند…');
-          var repairPrompt='پاسخ زیر خروجی JSON معتبر نیست. آن را فقط به شیء JSON با قالب {"records":[...]} تبدیل کن؛ متن توضیحی و Markdown ننویس. فقط داده‌های صریح پاسخ را حفظ کن، چیزی را حدس نزن و اگر دادهٔ قیمت معتبر ندارد records را خالی بگذار.\nپاسخ قبلی:\n'+String(answer).slice(0,12000);
+          var repairPrompt='پاسخ زیر خروجی JSON معتبر نیست. آن را فقط به شیء JSON با قالب {"records":[...]} تبدیل کن؛ متن توضیحی و Markdown ننویس. فقط داده‌های صریح پاسخ را حفظ کن، چیزی را حدس نزن و اگر دادهٔ قیمت معتبر ندارد records را خالی بگذار.\nپاسخ قبلی:\n'+String(answer).slice(0,8000);
           var repaired=await Router.request(function(m){return buildIronRequest(m,repairPrompt);},{timeout:90000,sideEffect:false});
-          if(!repaired.ok)throw Error(repaired.error||parseError.message);
-          var repairedText=repaired.data.answer||repaired.data.choices&&repaired.data.choices[0].message.content||'';
-          records=parseIronRecords(repairedText);
+          if(repaired.ok){var repairedText=repaired.data.answer||repaired.data.choices&&repaired.data.choices[0].message.content||'';try{records=parseIronRecords(repairedText);}catch(e){parseError=e;}}
         }
+        if(!records){
+          var tried={};tried[response.index]=true;
+          for(var mi=0;mi<config.models.length&&!records;mi++){
+            var candidate=config.models[mi];
+            if(!/^sl[123]$/.test(candidate.label)||tried[mi])continue;
+            tried[mi]=true;say('خروجی مدل قبل JSON نبود؛ تلاش با '+candidate.label+'…');
+            try{
+              var rawCandidate=await transmit(buildIronRequest(candidate,prompt),120000);
+              if(!rawCandidate.ok)continue;
+              var candidateData=JSON.parse(rawCandidate.text||'{}');
+              var candidateAnswer=candidateData.answer||candidateData.choices&&candidateData.choices[0]&&candidateData.choices[0].message&&candidateData.choices[0].message.content||'';
+              records=parseIronRecords(candidateAnswer);
+            }catch(e){parseError=e;}
+          }
+        }
+        if(!records)throw parseError||Error('مدل خروجی JSON معتبر برای قیمت‌ها نداد.');
         runState.fresh=records.map(function(record){return ironNorm(record,today);}).filter(function(record){return record&&record.source_url&&record.source_name;});
         runState.phase='save';
         await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
