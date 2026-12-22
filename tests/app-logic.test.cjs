@@ -28,7 +28,24 @@ test('formats the deployed EdgeSearch snippets response and keeps source URLs', 
   assert.ok(text.includes('Example'));
   assert.ok(text.includes('https://example.org'));
   assert.ok(text.includes('first snippet'));
+  assert.ok(text.includes('\nhttps://example.org\n'), 'search result lines use real newline separators');
   assert.strictEqual(app.formatEdgeSearchResults({results:[]}), '');
+});
+
+test('empty stale device search values do not mask build-time EdgeSearch or Tavily config', () => {
+  const search = app.mergeSearchSettings({edgeUrl:'https://edge.example/search',tavilyKey:'secret-from-build'}, {edgeUrl:'',tavilyKey:''});
+  assert.strictEqual(search.edgeUrl, 'https://edge.example/search');
+  assert.strictEqual(search.tavilyKey, 'secret-from-build');
+});
+
+test('renders health sections by model and preserves per-check connected state', () => {
+  const html = app.healthSectionHtml({label:'Pages ASG',origin:'https://aaicl-flash.pages.dev'}, {
+    ok:true, checks:[{id:'ai_chat',status:'connected',message:'ready'}]
+  });
+  assert.ok(html.includes('Pages ASG'));
+  assert.ok(html.includes('مدل چت'));
+  assert.ok(html.includes('connected'));
+  assert.ok(html.includes('ready'));
 });
 
 // ---------------------------------------------------------------- tool protocol

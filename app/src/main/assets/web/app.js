@@ -783,9 +783,18 @@
     return out.trim();
   }
 
+  function mergeSearchSettings(runtime, saved) {
+    runtime = runtime || {}; saved = saved || {};
+    var search = Object.assign({}, runtime, saved);
+    // Old device settings may contain empty values from before build-time secrets were injected.
+    // Empty local values must not mask the bundled EdgeSearch/Tavily defaults.
+    if (!String(search.edgeUrl || '').trim()) search.edgeUrl = runtime.edgeUrl || '';
+    if (!String(search.tavilyKey || '').trim()) search.tavilyKey = runtime.tavilyKey || '';
+    return search;
+  }
   function fmodelSettings() {
     return {
-      search: Object.assign({}, runtimeSettings.search, lsGet('fmodel.search', {})),
+      search: mergeSearchSettings(runtimeSettings.search, lsGet('fmodel.search', {})),
       rag: Object.assign({}, runtimeSettings.rag, lsGet('fmodel.rag', {}))
     };
   }
@@ -826,11 +835,10 @@
     var rows = data.results || data.items || [];
     if (!Array.isArray(rows)) return '';
     return rows.slice(0, 6).map(function (r, i) {
-      return (i + 1) + '. ' + (r.title || '') + '\\n' + (r.url || '') + '\\n' + String(r.content || r.snippet || (Array.isArray(r.snippets) ? r.snippets.join('\\n') : '') || '').slice(0, 900);
-    }).join('\\n\\n');
+      return (i + 1) + '. ' + (r.title || '') + '\n' + (r.url || '') + '\n' + String(r.content || r.snippet || (Array.isArray(r.snippets) ? r.snippets.join('\n') : '') || '').slice(0, 900);
+    }).join('\n\n');
   }
   async function performWebSearch(query) {
-    if (!mediaModelAllowed()) return { ok: false, error: 'جست‌وجوی زنده در حال حاضر فقط برای دو مدل نخست فعال است.' };
     var cfg = fmodelSettings().search;
     var edgeUrl = safeHttpsUrl(cfg.edgeUrl);
     if (edgeUrl) {
@@ -910,7 +918,9 @@
       'ws_delete {"path":"x"} حذف فایل یا پوشه؛ ' +
       'ws_move {"from":"x","to":"y"} جابه‌جایی؛ ' +
       'ws_search {"query":"..."} جستجو در فایل‌های فضای کاری؛ ' +
-      (mediaModelAllowed() ? 'web_search {"query":"..."} جستجوی وب، ابتدا EdgeSearch و سپس Tavily؛ rag_search {"query":"..."} پرسش از RAG تنظیم‌شده.\n' : '') +
+      'web_search {"query":"..."} جستجوی وب، ابتدا EdgeSearch و سپس Tavily؛ ' +
+      (mediaModelAllowed() ? 'rag_search {"query":"..."} پرسش از RAG تنظیم‌شده.\n' : '') +
+      'اگر کاربر صریحاً گفت جستجو کن، یا پاسخ به اطلاعات تازه/امروز/قیمت/خبر نیاز دارد، حتماً web_search را اجرا کن؛ وانمود نکن که جستجو کرده‌ای. در پاسخ نهایی لینک منبع‌های برگشتی را نگه دار. ' +
       'قواعد: در هر پاسخ فقط یک بلوک aaicl-tool بفرست. اپ همان ابزار را روی دستگاه اجرا می‌کند و نتیجه را به‌صورت بلوک aaicl-result به تو برمی‌گرداند؛ بعد از دیدن نتیجه ادامه بده. ' +
       'برای کار با فایل‌های دستگاه از ابزارهای بالا استفاده کن، نه از run_program. ' +
       tail;
@@ -926,7 +936,7 @@
     var args = call.args || {};
     var res;
     switch (call.tool) {
-      case 'web_search': { if(!mediaModelAllowed())return {tool:call.tool,ok:false,error:'ابزار وب فقط برای مدل‌های ۱ و ۲ فعال است.'}; var wr=await performWebSearch(String(args.query || '')); return {tool:call.tool,ok:wr.ok,text:wr.text,error:wr.error,source:wr.source}; }
+      case 'web_search': { var wr=await performWebSearch(String(args.query || '')); return {tool:call.tool,ok:wr.ok,text:wr.text,error:wr.error,source:wr.source}; }
       case 'rag_search': { if(!mediaModelAllowed())return {tool:call.tool,ok:false,error:'RAG فقط برای مدل‌های ۱ و ۲ فعال است.'}; var rr=await queryExternalRag(String(args.query || '')); return {tool:call.tool,ok:rr.ok,text:rr.text,error:rr.error}; }
       case 'ws_new_clone': {
         var created = await nativeCall('store.create', { name: args.name || 'فضای جدید', prompt: args.prompt || '' });
@@ -1911,9 +1921,13 @@
   async function generateImageFromPrompt(prompt) {
     if (!mediaModelAllowed()) return { ok: false, error: 'ساخت تصویر در این نسخه فقط هنگام انتخاب DeepSeek یا GLM فعال است.' };
     try {
+      var imagePrompt = String(prompt || '').trim();
+      if (/[\u0600-\u06FF]/.test(imagePrompt)) imagePrompt = await translateRequestToEnglish(imagePrompt);
+      if (/[\u0600-\u06FF]/.test(imagePrompt)) return { ok: false, error: 'ترجمهٔ دقیق توصیف تصویر انجام نشد؛ تصویر ساخته نشد تا خروجی نامرتبط نگیری.' };
+      imagePrompt = 'Create exactly this requested scene. Preserve every named subject, color, setting, and exclusion. Do not replace the subject or add text: ' + imagePrompt;
       var res = await transmit({ url: 'https://www.grexlabs.in/api/v1/images/generations', init: {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: prompt, model: 'auto', size: '1024x1024', n: 1, response_format: 'url' })
+        body: JSON.stringify({ prompt: imagePrompt, model: 'quality', size: '1024x1024', n: 1, response_format: 'url' })
       } }, 150000);
       var data = {}; try { data = JSON.parse(res.text || '{}'); } catch (e) {}
       if (!res.ok || !data.data || !data.data[0]) return { ok: false, error: data.error || 'ساخت تصویر انجام نشد.' };
@@ -2283,17 +2297,9 @@
     } else if (tool === 'status') {
       q('#toolStatusRun').onclick = async function () {
         var host = q('#toolStatusList');
-        host.innerHTML = '<div class="status-row"><span class="s-dot"></span><div class="s-meta"><b>در حال بررسی…</b></div></div>';
-        var res = await Router.request(function (model) {
-          return { url: model.origin + '/connection-status', init: {
-            method: 'GET', headers: { 'Authorization': 'Bearer ' + model.key } } };
-        }, { timeout: 90000 });
-        if (!res.ok) { host.innerHTML = '<div class="status-row"><span class="s-dot invalid"></span><div class="s-meta"><b>' +
-          esc(res.error || 'بررسی ناموفق') + '</b></div></div>'; return; }
-        host.innerHTML = ((res.data && res.data.checks) || []).map(function (c) {
-          return '<div class="status-row"><span class="s-dot ' + esc(c.status) + '"></span><div class="s-meta"><b>' +
-            esc(prettyCheckId(c.id)) + '</b><span>' + esc(c.message || '') + '</span></div></div>';
-        }).join('');
+        host.innerHTML = '<div class="status-row"><span class="s-dot"></span><div class="s-meta"><b>در حال بررسی سلامت همهٔ مدل‌ها…</b></div></div>';
+        var results = await Promise.all(config.models.map(function (model) { return probeModelHealth(model); }));
+        host.innerHTML = config.models.map(function (model, i) { return healthSectionHtml(model, results[i]); }).join('');
       };
     }
   }
@@ -2714,26 +2720,44 @@
     };
   }
 
+  async function probeModelHealth(model) {
+    var isOpenAI = model.protocol === 'openai';
+    var headers = {};
+    if (model.key) headers.Authorization = 'Bearer ' + model.key;
+    var url = isOpenAI ? model.origin + '/v1/models' : model.origin + '/connection-status';
+    try {
+      var res = await transmit({ url: url, init: { method: 'GET', headers: headers } }, 90000);
+      if (!res.ok) return { ok: false, error: 'HTTP ' + res.status + (firstError(res.text) ? ' · ' + firstError(res.text) : '') };
+      var data;
+      try { data = JSON.parse(res.text || '{}'); } catch (e) { return { ok: false, error: 'پاسخ سلامت JSON معتبر نبود.' }; }
+      if (isOpenAI) {
+        if (!Array.isArray(data.data)) return { ok: false, error: 'پاسخ فهرست مدل‌ها قالب مورد انتظار نداشت.' };
+        return { ok: true, checks: [{ id: 'api', status: 'connected', message: 'API متصل است؛ ' + fa(data.data.length) + ' مدل در دسترس.' }] };
+      }
+      if (!Array.isArray(data.checks) || !data.checks.length) return { ok: false, error: 'پاسخ سلامت خالی یا ناقص بود.' };
+      return { ok: true, checks: data.checks };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || 'ارتباط با endpoint سلامت برقرار نشد.' };
+    }
+  }
+
+  function healthSectionHtml(model, result) {
+    var html = '<div class="status-row"><span class="s-dot ' + (result.ok ? 'connected' : 'invalid') + '"></span><div class="s-meta"><b>' +
+      esc(model.label || 'مدل') + '</b><span>' + esc(model.origin) + '</span></div></div>';
+    if (!result.ok) return html + '<div class="status-row"><span class="s-dot invalid"></span><div class="s-meta"><b>بررسی ناموفق</b><span>' + esc(result.error || '') + '</span></div></div>';
+    return html + result.checks.map(function (c) {
+      return '<div class="status-row"><span class="s-dot ' + esc(c.status || 'invalid') + '"></span><div class="s-meta"><b>' +
+        esc(prettyCheckId(c.id)) + '</b><span>' + esc(c.message || '') + '</span></div></div>';
+    }).join('');
+  }
+
   // ------------------------------------------------------------------ models view
   async function probeModels() {
     var host = $('serviceStatusList');
-    host.innerHTML = '<div class="status-row"><span class="s-dot"></span><div class="s-meta"><b>در حال بررسی…</b></div></div>';
-    var res = await Router.request(function (model) {
-      var headers={};if(model.key)headers.Authorization='Bearer '+model.key;
-      return { url: model.protocol === 'openai' ? model.origin + '/v1/models' : model.origin + '/connection-status', init: { method: 'GET', headers: headers } };
-    }, { timeout: 90000 });
+    host.innerHTML = '<div class="status-row"><span class="s-dot"></span><div class="s-meta"><b>در حال بررسی سلامت همهٔ مدل‌ها…</b></div></div>';
+    var results = await Promise.all(config.models.map(function (model) { return probeModelHealth(model); }));
+    host.innerHTML = config.models.map(function (model, i) { return healthSectionHtml(model, results[i]); }).join('');
     renderModelStatus();
-    if (!res.ok) {
-      host.innerHTML = '<div class="status-row"><span class="s-dot invalid"></span><div class="s-meta"><b>' +
-        esc(res.error || 'بررسی ناموفق') + '</b></div></div>';
-      return;
-    }
-    host.innerHTML = res.index != null && config.models[res.index] && config.models[res.index].protocol === 'openai'
-      ? '<div class="status-row"><span class="s-dot connected"></span><div class="s-meta"><b>OpenAI-compatible API متصل است</b><span>فهرست مدل‌ها دریافت شد.</span></div></div>'
-      : ((res.data && res.data.checks) || []).map(function (c) {
-        return '<div class="status-row"><span class="s-dot ' + esc(c.status) + '"></span><div class="s-meta"><b>' +
-          esc(prettyCheckId(c.id)) + '</b><span>' + esc(c.message || '') + '</span></div></div>';
-      }).join('');
   }
 
   // ------------------------------------------------------------------ sheet
@@ -3051,7 +3075,9 @@
       buildEditPrompt: buildEditPrompt,
       dataUrlParts: dataUrlParts,
       imageFileName: imageFileName,
-      formatEdgeSearchResults: formatEdgeSearchResults
+      formatEdgeSearchResults: formatEdgeSearchResults,
+      mergeSearchSettings: mergeSearchSettings,
+      healthSectionHtml: healthSectionHtml
     };
   }
 
