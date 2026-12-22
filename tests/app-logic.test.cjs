@@ -38,6 +38,16 @@ test('empty stale device search values do not mask build-time EdgeSearch or Tavi
   assert.strictEqual(search.tavilyKey, 'secret-from-build');
 });
 
+test('forces a web pre-search for explicit lookups and factual questions on the two default models', () => {
+  assert.strictEqual(app.shouldPreSearch('آخرین خبرهای فنلاند را بررسی کن', 0), true);
+  assert.strictEqual(app.shouldPreSearch('What is the current price of gold?', 1), true);
+  assert.strictEqual(app.shouldPreSearch('Find sources about Helsinki transit', 4), true);
+  assert.strictEqual(app.shouldPreSearch('جست‌وجو کن و نتیجه را بگو', 4), true);
+  assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 0), true);
+  assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 4), false);
+  assert.strictEqual(app.shouldPreSearch('2 + 2 = 4', 0), false);
+});
+
 test('renders health sections by model and preserves per-check connected state', () => {
   const html = app.healthSectionHtml({label:'Pages ASG',origin:'https://aaicl-flash.pages.dev'}, {
     ok:true, checks:[{id:'ai_chat',status:'connected',message:'ready'}]
