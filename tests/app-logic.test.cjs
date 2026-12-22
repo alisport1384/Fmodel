@@ -61,6 +61,19 @@ test('workspace tools are scoped to explicit file/workspace requests', () => {
   assert.strictEqual(app.isIdentityQuestion('اسمت چیه'), true);
 });
 
+test('default catalog contains only the 30 keyless GrexLabs zero-price IDs', () => {
+  assert.strictEqual(app.defaultModels.length, 30);
+  const ids = app.defaultModels.map(m => m.modelId);
+  assert.strictEqual(new Set(ids).size, 30);
+  for (const m of app.defaultModels) {
+    assert.strictEqual(m.origin, 'https://api.grexlabs.in');
+    assert.strictEqual(m.protocol, 'openai');
+    assert.strictEqual(m.key, '');
+    assert.strictEqual(app.isAllowedGrexModel(m), true);
+  }
+  assert.strictEqual(app.isAllowedGrexModel({origin:'https://worker.example',protocol:'legacy',key:'x',modelId:'private'}), false);
+});
+
 test('renders health sections by model and preserves per-check connected state', () => {
   const html = app.healthSectionHtml({label:'Pages ASG',origin:'https://aaicl-flash.pages.dev'}, {
     ok:true, checks:[{id:'ai_chat',status:'connected',message:'ready'}]

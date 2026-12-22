@@ -342,10 +342,44 @@
   }
 
   // ------------------------------------------------------------------ config & models
+  var GREXLABS_ORIGIN = 'https://api.grexlabs.in';
   var DEFAULT_CONFIG = { format: 'fmodel-config-1', models: [
-    { label: '۱ · DeepSeek V4', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'deepseek/deepseek-v4:free', enabled: true },
-    { label: '۲ · GLM-5.3', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'zhipu/glm-5.3:free', enabled: true }
+    { label: 'DeepSeek V4', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'deepseek/deepseek-v4:free', enabled: true },
+    { label: 'Zhipu GLM 5.3', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'zhipu/glm-5.3:free', enabled: true },
+    { label: 'GrexLabs Auto', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'auto', enabled: true },
+    { label: 'GrexLabs Auto Free', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'auto:free', enabled: true },
+    { label: 'NVIDIA Nemotron 3 Ultra 550B', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3-ultra-550b:free', enabled: true },
+    { label: 'Meta Llama 3.2 3B', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'meta/llama-3.2-3b:free', enabled: true },
+    { label: 'Google Gemma 3 4B', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'google/gemma-3-4b:free', enabled: true },
+    { label: 'Meta Llama 3 70B', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'meta/llama-3-70b:free', enabled: true },
+    { label: 'Mistral Small 2409', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'mistralai/mistral-small-2409:free', enabled: true },
+    { label: 'NVIDIA Nemotron 3.5 Lightning', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3.5-lightning', enabled: true },
+    { label: 'NVIDIA Nemotron 3 Super 120B', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3-super-120b', enabled: true },
+    { label: 'NVIDIA Nemotron 3.5 Bolt', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3.5-bolt', enabled: true },
+    { label: 'NVIDIA MiniMax M3.1 Flash', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/minimax-m3.1-flash', enabled: true },
+    { label: 'NVIDIA Nemotron 3 Nano Omni', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', enabled: true },
+    { label: 'NVIDIA Muse Glimmer 30B', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/muse-glimmer-30b', enabled: true },
+    { label: 'Cohere North Mini Code', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'cohere/north-mini-code', enabled: true },
+    { label: 'Poolside Laguna XS 2.1', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'poolside/laguna-xs-2.1', enabled: true },
+    { label: 'Meta Llama 4 Maverick', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'meta/llama-4-maverick:free', enabled: true },
+    { label: 'Moonshot Kimi K4', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'moonshotai/kimi-k4:free', enabled: true },
+    { label: 'DeepSeek R2', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'deepseek/deepseek-r2:free', enabled: true },
+    { label: 'NVIDIA Nemotron 3 Ultra 550B A55B', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3-ultra-550b-a55b:free', enabled: true },
+    { label: 'Baidu ERNIE 5.5 Flash Preview', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'baidu/ernie-5.5-flash-preview:free', enabled: true },
+    { label: 'NVIDIA Nemotron 3.5 Super VL', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3.5-super-vl:free', enabled: true },
+    { label: 'NVIDIA Nemotron 3.5 Lightning Free', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3.5-lightning:free', enabled: true },
+    { label: 'Particle AI Particle 1', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'particle-ai/particle-1:free', enabled: true },
+    { label: 'InclusionAI Ling 3.2 Flash', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'inclusionai/ling-3.2-flash:free', enabled: true },
+    { label: 'Recursive Flint v1.0', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'recursive/flint-v1.0:free', enabled: true },
+    { label: 'NVIDIA Nemotron 3 Nano Omni 30B Reasoning', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', enabled: true },
+    { label: 'Google Gemma 4 31B IT', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'google/gemma-4-31b-it:free', enabled: true },
+    { label: 'Google Gemma 4 26B A4B IT', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'google/gemma-4-26b-a4b-it:free', enabled: true }
   ] };
+  var GREXLABS_FREE_IDS = Object.create(null);
+  DEFAULT_CONFIG.models.forEach(function (m) { GREXLABS_FREE_IDS[m.modelId] = true; });
+  function isAllowedGrexModel(raw) {
+    return !!raw && raw.protocol === 'openai' && String(raw.origin || '').replace(/\/+$/, '') === GREXLABS_ORIGIN && !String(raw.key || '').trim() && !!GREXLABS_FREE_IDS[String(raw.modelId || raw.model_id || '')];
+  }
   var config = DEFAULT_CONFIG;
   var runtimeSettings = { search: { edgeUrl: 'https://edgesearch-test-23568913.qwen-rag.workers.dev/api/v1/search', tavilyKey: '' }, rag: { endpoint: '', token: '', method: 'POST' } };
   var configSource = 'none';
@@ -367,12 +401,11 @@
 
   function setConfig(rawCfg, source) {
     var models = [];
-    var configured = rawCfg && Array.isArray(rawCfg.models) ? rawCfg.models : [];
+    var configured = rawCfg && Array.isArray(rawCfg.models) ? rawCfg.models.filter(isAllowedGrexModel) : [];
+    var uniqueIds = Object.create(null);
+    configured.forEach(function (m) { uniqueIds[String(m.modelId || m.model_id || '')] = true; });
+    if (configured.length !== DEFAULT_CONFIG.models.length || Object.keys(uniqueIds).length !== DEFAULT_CONFIG.models.length) configured = DEFAULT_CONFIG.models;
     if (rawCfg && rawCfg.search) runtimeSettings.search = Object.assign({}, runtimeSettings.search, rawCfg.search);
-    var hasDeepseek = configured.some(function (m) { return String(m.modelId || m.model_id || '').indexOf('deepseek/deepseek-v4:free') >= 0; });
-    var hasGlm = configured.some(function (m) { return String(m.modelId || m.model_id || '').indexOf('zhipu/glm-5.3:free') >= 0; });
-    if (!hasDeepseek) models.push(normalizeModel(DEFAULT_CONFIG.models[0], 0));
-    if (!hasGlm) models.push(normalizeModel(DEFAULT_CONFIG.models[1], 1));
     configured.forEach(function (m, i) {
       var normalized = normalizeModel(m, models.length);
       if (normalized) { normalized.index = models.length; models.push(normalized); }
@@ -386,31 +419,22 @@
     refreshMediaGates();
   }
 
-  // Two configurations can exist: the one injected at build time and a copy saved on the
-  // device from the settings screen. If a saved copy carries different keys and the first
-  // key of the build does not look valid on the service, the build configuration wins.
-  function sameKeys(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (a[i].key !== b[i].key || a[i].origin !== b[i].origin) return false;
-    return true;
-  }
-  async function firstKeyAccepted(models) {
-    var m = models[0];
-    if (!m) return false;
-    try {
-      // an empty body authenticates the key and stops before any model call
-      var res = await transmit({ url: apiUrl(m, m.path), init: {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + m.key }, body: '{}' } }, 15000);
-      return res.status !== 401 && res.status !== 403;
-    } catch (e) {
-      return true; // offline: nothing to learn about the key
+  function migrateToGrexFreeCatalog() {
+    try { LS.removeItem('aaicl.config'); } catch (e) {}
+    if (lsGet('fmodel.grexCatalogVersion', 0) !== 1) {
+      try { LS.removeItem('aaicl.cooldown'); LS.removeItem('aaicl.activeModel'); LS.removeItem('fmodel.selectedModel'); } catch (e) {}
+      lsSet('fmodel.grexCatalogVersion', 1);
+      Router.selected = -1; Router.active = -1; Router.cooldown = {}; Router.authFault = {};
+      Router.save();
     }
   }
 
   async function loadConfig() {
     // a bundled page may inline the configuration (used by the desktop preview)
-    if (window.__AAICL_CONFIG__ && Array.isArray(window.__AAICL_CONFIG__.models) && window.__AAICL_CONFIG__.models.length) {
-      setConfig(window.__AAICL_CONFIG__, 'build');
+    if (window.__AAICL_CONFIG__ && Array.isArray(window.__AAICL_CONFIG__.models)) {
+      if (window.__AAICL_CONFIG__.search) runtimeSettings.search = Object.assign(runtimeSettings.search, window.__AAICL_CONFIG__.search);
+      migrateToGrexFreeCatalog();
+      setConfig(DEFAULT_CONFIG, 'build');
       return;
     }
     var built = null;
@@ -421,61 +445,21 @@
         if (data && Array.isArray(data.models)) { built = data; if (data.search) runtimeSettings.search = Object.assign(runtimeSettings.search, data.search); }
       }
     } catch (e) { /* no bundled config */ }
-    var saved = lsGet('aaicl.config', null);
-    if (saved && Array.isArray(saved.models) && saved.models.length) {
-      if (!built) { setConfig(saved, 'device'); return; }
-      var savedModels = saved.models.map(function (m, i) { return normalizeModel(m, i); }).filter(Boolean);
-      var builtModels = built.models.map(function (m, i) { return normalizeModel(m, i); }).filter(Boolean);
-      if (sameKeys(savedModels, builtModels) || await firstKeyAccepted(builtModels)) {
-        setConfig(built, 'build');
-        LS.removeItem('aaicl.config');
-        return;
-      }
-      setConfig(saved, 'device');
+    if (built) {
+      migrateToGrexFreeCatalog();
+      setConfig(DEFAULT_CONFIG, 'build');
       return;
     }
-    if (built) { setConfig(built, 'build'); return; }
-    setConfig(DEFAULT_CONFIG, 'none');
-  }
-
-  function saveConfigFromFields() {
-    var rows = document.querySelectorAll('[data-cfg-model]');
-    var models = [];
-    rows.forEach(function (row) {
-      var i = row.getAttribute('data-cfg-model');
-      var origin = (row.querySelector('[data-cfg-origin]').value || '').trim();
-      var path = (row.querySelector('[data-cfg-path]').value || '').trim();
-      var key = (row.querySelector('[data-cfg-key]').value || '').trim();
-      var modelId = (row.querySelector('[data-cfg-model-id]').value || '').trim();
-      var protocol = row.querySelector('[data-cfg-protocol]').value;
-      if (!origin || !path || (protocol === 'legacy' && !key) || (protocol === 'openai' && !modelId)) return;
-      models.push({ label: (row.querySelector('[data-cfg-label]').value || '').trim() || String(Number(i) + 1), origin: origin, path: path, key: key, modelId: modelId, protocol: protocol });
-    });
-    if (!models.length) { toast('حداقل یک مدل کامل لازم است.', 'err'); return; }
-    lsSet('aaicl.config', { format: 'aaiicl-config-1', models: models });
-    setConfig({ models: models }, 'device');
-    Router.resetAll();
-    toast('پیکربندی ذخیره شد.', 'ok');
+    migrateToGrexFreeCatalog();
+    setConfig(DEFAULT_CONFIG, 'build');
   }
 
   function renderConfigFields() {
     var host = $('modelConfigFields');
     if (!host) return;
-    var html = '';
-    for (var i = 0; i < 5; i++) {
-      var m = config.models[i] || { label: String(i + 1), origin: '', path: '/v1/chat/completions', key: '', protocol: 'legacy', modelId: '' };
-      var isFreePreset = i < 2 && m.protocol === 'openai';
-      html += '<div class=\"card\" style=\"padding:12px;gap:9px;background:rgba(148,180,255,0.04)\" data-cfg-model=\"' + i + '\">' +
-        '<h3 style=\"font-size:13px\">مدل ' + fa(i + 1) + '</h3>' +
-        '<div class=\"field\"><label>برچسب</label><input data-cfg-label value=\"' + esc(m.label) + '\"></div>' +
-        '<div class=\"field\"><label>نوع API</label><select data-cfg-protocol><option value=\"openai\" ' + (m.protocol === 'openai' ? 'selected' : '') + '>OpenAI-compatible</option><option value=\"legacy\" ' + (m.protocol !== 'openai' ? 'selected' : '') + '>سرویس قبلی AAICL</option></select></div>' +
-        '<div class=\"field\"><label>شناسه مدل (برای OpenAI-compatible)</label><input data-cfg-model-id dir=\"ltr\" placeholder=\"deepseek/deepseek-v4:free\" value=\"' + esc(m.modelId || '') + '\"></div>' +
-        '<div class=\"field\"><label>نشانی سرویس</label><input data-cfg-origin dir=\"ltr\" placeholder=\"https://api.grexlabs.in\" value=\"' + esc(m.origin) + '\"></div>' +
-        '<div class=\"field\"><label>مسیر چت</label><input data-cfg-path dir=\"ltr\" placeholder=\"/v1/chat/completions\" value=\"' + esc(m.path) + '\"></div>' +
-        '<div class=\"field\"><label>کلید دسترسی (برای مدل‌های :free خالی بگذار)</label><input data-cfg-key dir=\"ltr\" type=\"password\" placeholder=\"اختیاری برای مدل رایگان\" value=\"' + esc(m.key) + '\"></div>' +
-        '</div>';
-    }
-    host.innerHTML = html;
+    host.innerHTML = '<ol class=\"grex-model-list\">' + config.models.map(function (m) {
+      return '<li><b>' + esc(m.label) + '</b><code dir=\"ltr\">' + esc(m.modelId) + '</code></li>';
+    }).join('') + '</ol>';
   }
 
   // ------------------------------------------------------------------ model router
@@ -527,7 +511,7 @@
       var fallbackQueued = false;
       var self = this;
       function queueFallbacks(failedIndex) {
-        if (fallbackQueued || self.selected < 0 || self.selected >= 2) return;
+        if (fallbackQueued || self.selected < 0) return;
         fallbackQueued = true;
         for (var candidate = 0; candidate < models.length; candidate++) {
           if (candidate !== failedIndex && order.indexOf(candidate) < 0) order.push(candidate);
@@ -540,7 +524,7 @@
         var spec = buildRequest(model);
         if (!spec) continue;
         var res, requestError = null;
-        var defaultFreeModel = model.protocol === 'openai' && /:free$/.test(model.modelId || '');
+        var defaultFreeModel = model.protocol === 'openai' && model.origin === 'https://api.grexlabs.in' && !model.key;
         var attempts = defaultFreeModel ? 3 : 1;
         for (var attempt = 0; attempt < attempts; attempt++) {
           try {
@@ -624,7 +608,7 @@
   function renderActiveModelSelect() {
     var select = $('activeModelSelect');
     if (!select) return;
-    var options = ['<option value=\"-1\"' + (Router.selected < 0 ? ' selected' : '') + '>خودکار · ۱ تا ۵</option>'];
+    var options = ['<option value=\"-1\"' + (Router.selected < 0 ? ' selected' : '') + '>خودکار · همهٔ مدل‌های رایگان</option>'];
     config.models.forEach(function (m, i) { options.push('<option value=\"' + i + '\"' + (Router.selected === i ? ' selected' : '') + '>' + esc(m.label || ('مدل ' + (i + 1))) + '</option>'); });
     select.innerHTML = options.join('');
   }
@@ -635,7 +619,7 @@
     Router.resetAll();
     renderActiveModelSelect();
     refreshMediaGates();
-    toast(Router.selected < 0 ? 'حالت خودکار: failover روشن است.' : (Router.selected < 2 ? 'مدل انتخابی در اولویت است؛ اگر سرویسش خطای داخلی بدهد، پشتیبان امتحان می‌شود.' : 'مدل انتخابی ذخیره شد؛ fallback خودکار خاموش است.'), 'ok');
+    toast(Router.selected < 0 ? 'حالت خودکار: failover بین مدل‌های رایگان روشن است.' : 'مدل انتخابی در اولویت است؛ در صورت خطای موقت، مدل رایگان بعدی امتحان می‌شود.', 'ok');
   }
 
   function updateModelChip() {
@@ -2798,12 +2782,7 @@
   }
 
   function bindSettingsView() {
-    $('btnSaveConfig').onclick = saveConfigFromFields;
     if ($('activeModelSelect')) $('activeModelSelect').onchange = function () { setSelectedModel(this.value); };
-    $('btnResetConfig').onclick = function () {
-      try { LS.removeItem('aaicl.config'); } catch (e) {}
-      loadConfig().then(function () { Router.resetAll(); toast('پیکربندی به حالت پیش‌فرض برگشت.', 'ok'); });
-    };
     $('voiceSelect').onchange = function (e) {
       state.voice = e.target.value;
       lsSet('aaicl.voice', state.voice);
@@ -3223,7 +3202,9 @@
       isIdentityQuestion: isIdentityQuestion,
       needsWorkspaceTools: needsWorkspaceTools,
       isModelNameEcho: isModelNameEcho,
-      healthSectionHtml: healthSectionHtml
+      healthSectionHtml: healthSectionHtml,
+      isAllowedGrexModel: isAllowedGrexModel,
+      defaultModels: DEFAULT_CONFIG.models
     };
   }
 
