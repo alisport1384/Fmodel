@@ -61,6 +61,19 @@ test('workspace tools are scoped to explicit file/workspace requests', () => {
   assert.strictEqual(app.isIdentityQuestion('اسمت چیه'), true);
 });
 
+test('GrexLabs daily gateway cap falls through to ready models on other origins', () => {
+  const models = [
+    {origin:'https://api.grexlabs.in'},
+    {origin:'https://api.grexlabs.in'},
+    {origin:'https://worker.example'},
+    {origin:'https://pages.example'}
+  ];
+  const order = [0,1];
+  const added = app.appendAvailableCrossOriginFallbacks(order, models, 0, {0:Date.now()+60000,1:Date.now()+60000}, Date.now());
+  assert.strictEqual(added, 2);
+  assert.deepStrictEqual(order, [0,1,2,3]);
+});
+
 test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () => {
   const origins = ['https://flash-agent.alisport1384.workers.dev','https://aaicl-flash.pages.dev','https://flash-agent.mkm-agent.workers.dev'];
   for (let i = 0; i < 3; i++) {

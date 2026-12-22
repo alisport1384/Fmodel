@@ -489,6 +489,16 @@
     }
     return added;
   }
+  function appendAvailableCrossOriginFallbacks(order, models, failedIndex, cooldown, now) {
+    var added = 0, failedOrigin = String(models[failedIndex].origin || '').replace(/\/+$/, '');
+    for (var candidate = 0; candidate < models.length; candidate++) {
+      var origin = String(models[candidate].origin || '').replace(/\/+$/, '');
+      if (candidate !== failedIndex && origin !== failedOrigin && (cooldown[candidate] || 0) <= now && order.indexOf(candidate) < 0) {
+        order.push(candidate); added++;
+      }
+    }
+    return added;
+  }
 
   var Router = {
     cooldown: lsGet('aaicl.cooldown', {}) || {},
@@ -624,6 +634,7 @@
             }
           }
           this.save(); updateModelChip(); renderModelStatus();
+          if (appendAvailableCrossOriginFallbacks(order, models, i, this.cooldown, Date.now()) > 0) continue;
           return last;
         }
         if (defaultFreeModel && failure.kind === 'quota') queueFallbacks(i, true);
@@ -3379,6 +3390,7 @@
       stripToolBlocks: stripToolBlocks,
       classifyFailure: classifyFailure,
       appendModelFallbacks: appendModelFallbacks,
+      appendAvailableCrossOriginFallbacks: appendAvailableCrossOriginFallbacks,
       msUntilUtcMidnight: msUntilUtcMidnight,
       renderMarkdown: renderMarkdown,
       normalizeModel: normalizeModel,
