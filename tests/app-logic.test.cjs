@@ -87,8 +87,9 @@ test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () =>
 test('iron Play resumes saved work after interruption instead of resetting completed stages', () => {
   const pending = {runDate:'2026-12-22',phase:'extract',evidence:[{category:'میلگرد'}],fresh:null,done:false};
   assert.strictEqual(app.ironResumeState(pending,'2026-12-22'), pending);
-  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',phase:'done',done:true},'2026-12-22'), {runDate:'2026-12-22',phase:'search',evidence:[],fresh:null,done:false});
-  assert.deepStrictEqual(app.ironResumeState(pending,'2026-12-23'), {runDate:'2026-12-23',phase:'search',evidence:[],fresh:null,done:false});
+  assert.strictEqual(pending.extractIndex, 0);
+  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',phase:'done',done:true},'2026-12-22'), {runDate:'2026-12-22',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
+  assert.deepStrictEqual(app.ironResumeState(pending,'2026-12-23'), {runDate:'2026-12-23',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
 });
 
 test('iron extractor sends legacy models the required non-empty message field', () => {
