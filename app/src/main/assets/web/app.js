@@ -1175,14 +1175,12 @@
     if (!button) return;
     var timer = null, tick = null, activated = false, remaining = 3;
     var initial = button.textContent;
-    function cancelHold(showHint) {
-      var wasHolding = !!timer;
+    function cancelHold() {
       if (timer) clearTimeout(timer); if (tick) clearInterval(tick); timer = tick = null;
-      if (wasHolding && !activated && showHint) toast('برای فعال‌شدن تأیید، دکمه را پیوسته ۳ ثانیه نگه دار.', '');
       if (!activated) button.textContent = initial; remaining = 3;
     }
     button.addEventListener('pointerdown', function (ev) {
-      ev.preventDefault(); cancelHold(false); activated = false; button.textContent = 'نگه‌دار… ۳';
+      ev.preventDefault(); cancelHold(); activated = false; button.textContent = 'نگه‌دار… ۳';
       tick = setInterval(function () { remaining--; if (remaining > 0) button.textContent = 'نگه‌دار… ' + remaining; }, 1000);
       timer = setTimeout(function () { activated = true; if (tick) clearInterval(tick); timer = tick = null; button.textContent = initial; askIronClear(which); }, 3000);
     });
@@ -2319,7 +2317,7 @@
       case 'iron':
         return '<p class="subtle">فضای پیش‌فرض «آهن»؛ محدودهٔ قیمت‌گذاری سراسری ایران. دادهٔ منابع فقط خوانده می‌شود؛ RAGها به‌صورت فایل محلی در همین فضا ذخیره و قابل پاکسازی‌اند.</p>' +
           '<div class="row"><button class="btn primary sm" id="ironRun" type="button">▶ اجرای به‌روزرسانی</button><button class="btn sm" id="ironShare" type="button">اشتراک جدول HTML</button></div>' +
-          '<div class="row"><button class="btn sm ghost" id="ironClearPrices" type="button">برای پاک‌سازی RAG قیمت، ۳ ثانیه نگه‌دار</button><button class="btn sm ghost" id="ironClearFormulas" type="button">برای پاک‌سازی RAG محاسبه، ۳ ثانیه نگه‌دار</button></div>' +
+          '<div class="row"><button class="btn sm ghost" id="ironClearPrices" type="button">RAG قیمت آهن</button><button class="btn sm ghost" id="ironClearFormulas" type="button">RAG محاسبه آهن</button></div>' +
           '<div class="out" id="ironRunOut">آخرین اجرا پس از فشردن Play در اینجا نمایش داده می‌شود.</div>';
       default:
         return '<p style="margin:0;color:var(--muted)">ابزار پیدا نشد.</p>';
