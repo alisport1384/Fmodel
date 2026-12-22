@@ -1114,6 +1114,21 @@
   var chatAutoScroll = true;
   var pendingToolUi = null;
 
+  var IRON_PRODUCTS = [
+    ['ورق',['ورق','sheet','plate'],'نوع و جنس، ضخامت'],['لچکی',['لچکی','gusset'],'نوع و جنس، ضخامت'],['ناودانی',['ناودانی','channel'],'ارتفاع، وزن'],['میلگرد',['میلگرد','rebar','آرماتور'],'نوع، قطر، طول'],['نبشی',['نبشی','angle'],'ضخامت، طول در عرض'],['گلمیخ',['گلمیخ','shear stud'],'قطر، طول'],['گلمیخ از ناودانی',['گلمیخ از ناودانی'],'قطر، طول'],['والپست/منقطع',['والپست','منقطع'],'جان، بال'],['پروفیل/قوطی',['پروفیل','قوطی','box profile'],'طول، ارتفاع، ضخامت'],['سپری',['سپری','t-section'],'نوع لبه، نمره'],['تیرآهن',['تیرآهن','ipe','i-beam'],'نوع، سایز، وزن']
+  ].map(function(x){return {key:x[0],aliases:x[1],fields:x[2]};});
+  var IRON_FORMULA_DOC = '# RAG محاسبه آهن\n\nچگالی فولاد کربنی 7850 kg/m³. ورق: kg/m² = ضخامت(mm) × 7.85؛ وزن ورق = طول(m) × عرض(m) × ضخامت(mm) × 7.85. میلگرد: kg/m ≈ قطر(mm)² ÷ 162.2. هر مقطع با مساحت معلوم: kg/m = مساحت(mm²) × 0.00785. قوطی: مساحت تقریبی فولاد = B×H−(B−2t)×(H−2t)؛ سپس ×0.00785. نبشی: مساحت تقریبی = t×(a+b−t)؛ سپس ×0.00785. برای تیرآهن، ناودانی، سپری، گلمیخ و مقاطع نوردی جدول وزن سازنده مقدم است.\n\nتبدیل به تومان/kg: تومان/kg همان؛ ریال/kg ÷10؛ تومان/تن ÷1000؛ ریال/تن ÷10000؛ قیمت تومان/m ÷ وزن kg/m؛ قیمت هر شاخه/عدد ÷ وزن همان قطعه. اگر واحد/وزن معلوم نیست قیمت/kg را خالی بگذار. وزن تئوری تقریبی است و جایگزین جدول کارخانه/باسکول نیست.\n\nمراجع: https://steelmath.com/articles/steel-weight-formula-guide ; https://www.ahanassa.com/en/tools/weight-calculator';
+  var IRON_RAG='rag قیمت آهن.json', IRON_FORMULA='rag محاسبه آهن.md', IRON_HTML='گزارش-قیمت-آهن.html', ironBusy=false;
+  function ironDate(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
+  function ironRead(id,path){return nativeCall('fs.read',{id:id,path:path,maxBytes:1800000});}
+  async function ironWrite(id,path,content){var r=await nativeCall('fs.write',{id:id,path:path,content:content,append:false});if(r&&r.error)throw Error(r.error);return r;}
+  async function ironSpace(){var c=(state.clones||[]).find(function(x){return x.name==='آهن';});if(!c){var r=await nativeCall('store.create',{name:'آهن',prompt:'فضای محلی قیمت و محاسبه آهن؛ قیمت‌ها سراسری ایران، منبع‌دار و تاریخ‌دار. دو RAG جداگانه و قابل پاکسازی.'});c=r.clone;await refreshClones();}state.clone=c;var f=await ironRead(c.id,IRON_FORMULA);if(f.error)await ironWrite(c.id,IRON_FORMULA,IRON_FORMULA_DOC);var p=await ironRead(c.id,IRON_RAG);if(p.error)await ironWrite(c.id,IRON_RAG,JSON.stringify({records:[],market:'سراسری ایران'}));return c;}
+  function ironNorm(raw,date){var cat=String(raw.category||raw.product_name||'');var p=IRON_PRODUCTS.find(function(x){return x.aliases.some(function(a){return cat.toLowerCase().includes(a.toLowerCase());})||cat.includes(x.key);});if(!p)return null;var price=Number(String(raw.raw_price||raw.price||'').replace(/[^0-9.]/g,''));if(!price)return null;var cur=String(raw.currency||'');var unit=String(raw.price_unit||raw.unit||'');var toman=/ریال|rial/i.test(cur)?price/10:/تومان|toman/i.test(cur)?price:null;var w=Number(raw.unit_weight_kg||raw.weight_kg)||null, per=Number(raw.weight_kg_per_m)||null;var dia=Number(raw.diameter_mm)||0,len=Number(raw.length_m)||0;if(!per&&p.key==='میلگرد'&&dia)per=dia*dia/162.2;if(!w&&per&&len)w=per*len;var kg=null;if(toman!=null){if(/kg|کیلو/i.test(unit))kg=toman;else if(/تن|ton/i.test(unit))kg=toman/1000;else if(/متر|meter/i.test(unit)&&per)kg=toman/per;else if(/شاخه|عدد|قطعه|piece|sheet|ورق/i.test(unit)&&w)kg=toman/w;}return {category:p.key,product_name:String(raw.product_name||raw.name||p.key),specs:raw.specs||{},factory:raw.factory||raw.manufacturer||'',production_location:raw.production_location||raw.city||'',raw_price:price,currency:cur,price_unit:unit,weight_kg:w,weight_kg_per_m:per,price_per_kg_toman:kg,source_name:raw.source_name||raw.source||'',source_url:raw.source_url||'',observed_date:raw.observed_date||date,run_date:date,evidence:raw.evidence||'',calculation_note:kg==null?'قیمت/وزن/واحد کافی برای تبدیل موجود نیست':'تبدیل با واحد اعلامی و وزن مبنا'};}
+  async function runIronUpdate(out){if(ironBusy)return;ironBusy=true;function say(s){if(out)out.textContent=s;}try{var c=await ironSpace();say('دریافت فهرست منابع…');var sr=await transmit({url:'https://qwen.alisport0.qzz.io/api/sources?readable=1',init:{method:'GET'}},40000);if(!sr.ok)throw Error('دریافت منابع ناموفق HTTP '+sr.status);var sourceData=JSON.parse(sr.text);var ev=[];for(var i=0;i<IRON_PRODUCTS.length;i++){var p=IRON_PRODUCTS[i];say('جستجو: '+p.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');var search=await performWebSearch('قیمت روز '+p.key+' بازار سراسری ایران تومان هر کیلو '+ironDate());var matches=sourceData.sources.filter(function(s){return s.readable&&p.aliases.some(function(a){return ((s.name||'')+' '+(s.title||'')+' '+(s.matched_product||'')).toLowerCase().includes(a.toLowerCase());});}).slice(0,5);ev.push({category:p.key,fields:p.fields,api_sources:matches,web_search:search.ok?search.text:'جستجو ناموفق: '+search.error});}say('استخراج با مدل رایگان انتخاب‌شده…');var ff=await ironRead(c.id,IRON_FORMULA);var prompt='از شواهد زیر قیمت محصولات آهن در ایران را استخراج کن؛ فقط مستندات صریح، بدون حدس. هر ردیف باید category،product_name،specs،factory،production_location،raw_price،currency،price_unit (kg|tonne|meter|piece|sheet)،unit_weight_kg،weight_kg_per_m،source_name،source_url،observed_date،evidence داشته باشد. محصول فاقد قیمت مستند حذف شود. اگر واحد نامعلوم است ثبت کن unknown. خروجی فقط JSON با records array.\nمحصولات و فیلدها: '+JSON.stringify(IRON_PRODUCTS)+'\nفرمول‌ها: '+(ff.content||IRON_FORMULA_DOC)+'\nشواهد: '+JSON.stringify(ev);var response=await Router.request(function(m){var h={'Content-Type':'application/json'};if(m.key)h.Authorization='Bearer '+m.key;return {url:apiUrl(m,m.path),init:{method:'POST',headers:h,body:JSON.stringify({model:m.modelId,messages:[{role:'user',content:prompt}],temperature:0.1,max_tokens:5000})}};},{timeout:150000,sideEffect:false});if(!response.ok)throw Error(response.error||'مدل استخراج ناموفق');var text=response.data.answer||response.data.choices&&response.data.choices[0].message.content||'';var parsed=JSON.parse(text.replace(/^```json\s*/,'').replace(/```$/,''));var fresh=(parsed.records||[]).map(function(r){return ironNorm(r,ironDate());}).filter(function(r){return r&&r.source_url&&r.source_name;});var old=await ironRead(c.id,IRON_RAG),rag={records:[],market:'سراسری ایران'};if(!old.error)try{rag=JSON.parse(old.content);}catch(e){}var keys={};(rag.records||[]).forEach(function(r){keys[[r.category,r.source_url,r.product_name,r.observed_date].join('|')]=r;});var added=0;fresh.forEach(function(r){var k=[r.category,r.source_url,r.product_name,r.observed_date].join('|');if(!keys[k])added++;keys[k]=r;});rag.records=Object.keys(keys).map(function(k){return keys[k];}).slice(-1200);rag.updated_at=new Date().toISOString();await ironWrite(c.id,IRON_RAG,JSON.stringify(rag,null,2));var html=ironReport(rag);await ironWrite(c.id,IRON_HTML,html);await ironWrite(c.id,'گزارش-منابع-آهن.md','# اجرای '+ironDate()+'\n\n'+JSON.stringify(ev,null,2));say('پایان: '+fresh.length+' ردیف، '+added+' مورد تازه؛ گزارش HTML ذخیره شد.');refreshClones();}catch(e){say('خطا: '+e.message);toast(e.message,'err');}finally{ironBusy=false;}}
+  function ironReport(rag){var escHtml=esc;var sections=IRON_PRODUCTS.map(function(p){var rows=(rag.records||[]).filter(function(r){return r.category===p.key;});return '<section><h2>'+escHtml(p.key)+'</h2><div style="overflow:auto"><table><tr><th>منبع</th><th>کارخانه/محل</th><th>کالا و مشخصات</th><th>قیمت/واحد</th><th>وزن</th><th>تومان/kg</th><th>تاریخ</th></tr>'+rows.map(function(r){return '<tr><td><a href="'+escHtml(r.source_url)+'">'+escHtml(r.source_name)+'</a></td><td>'+escHtml([r.factory,r.production_location].filter(Boolean).join(' · ')||'—')+'</td><td>'+escHtml(r.product_name)+'<br>'+escHtml(JSON.stringify(r.specs))+'</td><td>'+escHtml(r.raw_price+' '+r.currency+'/'+r.price_unit)+'</td><td>'+escHtml(r.weight_kg||r.weight_kg_per_m||'—')+'</td><td>'+escHtml(r.price_per_kg_toman==null?'نامشخص':r.price_per_kg_toman)+'</td><td>'+escHtml(r.observed_date)+'</td></tr>';}).join('')+'</table></div></section>';}).join('');return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش قیمت آهن</title><style>body{font:15px system-ui;background:#f1f5f9;color:#172554;margin:30px}header,section{background:white;padding:20px;border-radius:14px;margin:14px auto;max-width:1300px}header{background:#123b50;color:white}table{border-collapse:collapse;width:100%;min-width:850px}th,td{border-bottom:1px solid #ddd;padding:10px;text-align:right}th{background:#e8f2f2}a{color:#08718a}</style><header><h1>قیمت آهن · سراسری ایران</h1>به‌روزرسانی '+escHtml(rag.updated_at||'')+' · '+(rag.records||[]).length+' رکورد. قیمت غیرقابل تبدیل به‌صورت نامشخص گزارش شده است.</header>'+sections+'</html>';}
+  async function clearIron(which){var c=(state.clones||[]).find(function(x){return x.name==='آهن';});if(!c)return;if(which==='prices')await ironWrite(c.id,IRON_RAG,JSON.stringify({records:[],market:'سراسری ایران'}));else await ironWrite(c.id,IRON_FORMULA,'# RAG محاسبه آهن\n\nدانش پاک شد؛ اجرای آهن آن را بازسازی می‌کند.');toast('RAG پاک‌سازی شد.','ok');}
+  async function shareIron(){var c=(state.clones||[]).find(function(x){return x.name==='آهن';});if(!c)return;var f=await ironRead(c.id,IRON_HTML);if(f.error){toast('ابتدا اجرای آهن را انجام بده.','err');return;}await nativeCall('share.file',{name:'iron-report.html',mime:'text/html',content:f.content});}
+
   // ------------------------------------------------------------------ clones (sidebar)
   async function refreshClones() {
     var res = await nativeCall('store.list', {});
@@ -2162,7 +2177,7 @@
   var TOOL_TITLES = {
     image: 'ساخت تصویر', vision: 'تحلیل و ویرایش تصویر', video: 'ساخت ویدیو', translate: 'ترجمه', knowledge: 'دانش و جستجوی داخلی',
     websearch: 'جستجوی وب', calc: 'ماشین‌حساب دقیق', code: 'اجرای برنامه', colab: 'نوت‌بوک Colab',
-    speech: 'گفتار به متن', status: 'سلامت سرویس'
+    speech: 'گفتار به متن', status: 'سلامت سرویس', iron: 'آهن · اجرا و RAG محلی'
   };
 
   function openTool(tool) {
@@ -2230,6 +2245,11 @@
       case 'status':
         return '<div class="row"><button class="btn primary sm" id="toolStatusRun" type="button">بررسی سلامت</button></div>' +
           '<div class="status-grid" id="toolStatusList"></div>';
+      case 'iron':
+        return '<p class="subtle">فضای پیش‌فرض «آهن»؛ محدودهٔ قیمت‌گذاری سراسری ایران. دادهٔ منابع فقط خوانده می‌شود؛ RAGها به‌صورت فایل محلی در همین فضا ذخیره و قابل پاکسازی‌اند.</p>' +
+          '<div class="row"><button class="btn primary sm" id="ironRun" type="button">▶ اجرای به‌روزرسانی</button><button class="btn sm" id="ironShare" type="button">اشتراک جدول HTML</button></div>' +
+          '<div class="row"><button class="btn sm danger" id="ironClearPrices" type="button">پاکسازی RAG قیمت آهن</button><button class="btn sm danger" id="ironClearFormulas" type="button">پاکسازی RAG محاسبه آهن</button></div>' +
+          '<div class="out" id="ironRunOut">آخرین اجرا پس از فشردن Play در اینجا نمایش داده می‌شود.</div>';
       default:
         return '<p style="margin:0;color:var(--muted)">ابزار پیدا نشد.</p>';
     }
@@ -2237,7 +2257,12 @@
 
   function bindToolForm(tool, body) {
     function q(sel) { return body.querySelector(sel); }
-    if (tool === 'image') {
+    if (tool === 'iron') {
+      q('#ironRun').onclick = function () { runIronUpdate(q('#ironRunOut')); };
+      q('#ironShare').onclick = shareIron;
+      q('#ironClearPrices').onclick = function () { if (confirm('تمام سوابق RAG قیمت آهن پاک شود؟')) clearIron('prices'); };
+      q('#ironClearFormulas').onclick = function () { if (confirm('دانش RAG محاسبه آهن پاک شود؟')) clearIron('formulas'); };
+    } else if (tool === 'image') {
       q('#toolImageRun').onclick = async function () {
         var prompt = q('#toolImagePrompt').value.trim();
         if (!prompt) { toast('توصیف تصویر را بنویس.', 'err'); return; }
@@ -3001,6 +3026,8 @@
       if (delBtn) deleteSpaceFlow(delBtn.getAttribute('data-space-delete'));
     });
 
+    var ironPlay = $('btnIronPlay');
+    if (ironPlay) ironPlay.onclick = function () { runIronUpdate({ textContent: 'در حال شروع اجرای آهن…' }); };
     var copyEp = $('btnCopyEndpoint');
     if (copyEp) copyEp.onclick = function () {
       if (!config.models.length) return;
@@ -3145,6 +3172,7 @@
     bindFmodelExtras();
     await refreshClones();
     await restoreLastSpace();
+    try { if (!(state.clones || []).some(function (c) { return c.name === 'آهن'; })) { var ironDefault = await ironSpace(); await openClone(ironDefault.id); } } catch (e) { logDiagnostic('iron-workspace-init-error', { message: e.message || String(e) }); }
     Router.load();
     updateModelChip();
     renderModelStatus();
