@@ -132,6 +132,12 @@ test('stripToolBlocks removes tool and result blocks from the answer', () => {
 });
 
 // ---------------------------------------------------------------- failure classification
+test('Cloudflare 1027 is a shared gateway daily cap, not an individual model quota', () => {
+  const f = app.classifyFailure(429, 'error code: 1027');
+  assert.strictEqual(f.kind, 'gateway-daily-cap');
+  assert.match(f.message, /درگاه GrexLabs/);
+});
+
 test('429 with daily allocation text is a quota failure until UTC midnight', () => {
   const f = app.classifyFailure(429, '{"errors":[{"code":3036,"message":"you have used up your daily free allocation of 10,000 neurons"}]}');
   assert.strictEqual(f.kind, 'quota');
