@@ -421,9 +421,9 @@
 
   function migrateToGrexFreeCatalog() {
     try { LS.removeItem('aaicl.config'); } catch (e) {}
-    if (lsGet('fmodel.grexCatalogVersion', 0) !== 1) {
+    if (lsGet('fmodel.grexCatalogVersion', 0) !== 2) {
       try { LS.removeItem('aaicl.cooldown'); LS.removeItem('aaicl.activeModel'); LS.removeItem('fmodel.selectedModel'); } catch (e) {}
-      lsSet('fmodel.grexCatalogVersion', 1);
+      lsSet('fmodel.grexCatalogVersion', 2);
       Router.selected = -1; Router.active = -1; Router.cooldown = {}; Router.authFault = {};
       Router.save();
     }
@@ -494,13 +494,14 @@
     order: function () {
       var now = Date.now();
       var models = config.models;
-      if (this.selected >= 0) return this.selected < models.length ? [this.selected] : [];
-      var ready = [], cooling = [];
-      for (var i = 0; i < models.length; i++) {
-        if ((this.cooldown[i] || 0) > now) cooling.push(i); else ready.push(i);
+      if (this.selected >= 0) return this.selected < models.length && (this.cooldown[this.selected] || 0) <= now ? [this.selected] : [];
+      var ready = [];
+      for (var i = 0; i < models.length; i++) if ((this.cooldown[i] || 0) <= now) ready.push(i);
+      if (this.active >= 0 && this.active < models.length) {
+        var activeAt = ready.indexOf(this.active);
+        if (activeAt > 0) ready.unshift(ready.splice(activeAt, 1)[0]);
       }
-      cooling.sort(function (a, b) { return (this.cooldown[a] || 0) - (this.cooldown[b] || 0); }.bind(this));
-      return ready.concat(cooling);
+      return ready;
     },
     /** Performs a request against the model services with ordered failover. */
     request: async function (buildRequest, opts) {
@@ -508,13 +509,22 @@
       var models = config.models;
       if (!models.length) return { ok: false, error: 'هیچ مدلی پیکربندی نشده است.', code: 'no-config' };
       var order = this.order();
+      if (!order.length) {
+        var selectedKind = this.selected >= 0 ? this.lastKind[this.selected] : '';
+        var allQuota = this.selected >= 0 ? selectedKind === 'quota' : models.length > 0 && models.every(function (_, i) { return (this.cooldown[i] || 0) > Date.now() && this.lastKind[i] === 'quota'; }, this);
+        return { ok: false, error: allQuota ? 'سهمیهٔ همهٔ مدل‌های رایگان فعلاً تمام شده است؛ بعداً دوباره تلاش کن یا پاسخ را کوتاه‌تر کن.' : 'همهٔ مدل‌های در دسترس موقتاً محدود یا ناموفق‌اند؛ کمی بعد دوباره تلاش کن.', code: allQuota ? 'quota' : 'unavailable' };
+      }
+      var preferredIndex = order.length ? order[0] : -1;
+      // Bound automatic retries; start with the last known-good provider, then a diverse small pool.
+      if (this.selected < 0 && order.length > 8) order = order.slice(0, 8);
       var fallbackQueued = false;
       var self = this;
       function queueFallbacks(failedIndex) {
         if (fallbackQueued || self.selected < 0) return;
         fallbackQueued = true;
-        for (var candidate = 0; candidate < models.length; candidate++) {
-          if (candidate !== failedIndex && order.indexOf(candidate) < 0) order.push(candidate);
+        var added = 0;
+        for (var candidate = 0; candidate < models.length && added < 5; candidate++) {
+          if (candidate !== failedIndex && order.indexOf(candidate) < 0) { order.push(candidate); added++; }
         }
       }
       var last = { ok: false, error: 'سرویس در دسترس نیست.', code: 'unavailable' };
@@ -558,18 +568,27 @@
         var data = null;
         if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
         if (res.ok) {
+          var responseData = data || {};
+          var answerText = responseData.answer || (responseData.choices && responseData.choices[0] && responseData.choices[0].message && responseData.choices[0].message.content) || '';
+          var hasTextAnswer = Object.prototype.hasOwnProperty.call(responseData, 'answer') || !!(responseData.choices && responseData.choices[0]);
+          if (this.selected < 0 && defaultFreeModel && hasTextAnswer && (!String(answerText).trim() || isModelNameEcho(answerText))) {
+            this.setCooldown(i, 60000, 'quality');
+            last = { ok: false, error: 'پاسخ قابل استفاده نبود؛ مدل دیگری در حالت خودکار امتحان می‌شود.', code: 'low-quality' };
+            queueFallbacks(i);
+            continue;
+          }
           this.clearCooldown(i);
           this.active = i;
           this.save();
           updateModelChip();
           renderModelStatus();
-          return { ok: true, data: data || {}, index: i, fallbackFrom: this.selected >= 0 && i !== this.selected ? this.selected : null };
+          return { ok: true, data: responseData, index: i, fallbackFrom: this.selected >= 0 ? (i !== this.selected ? this.selected : null) : (i !== preferredIndex ? preferredIndex : null) };
         }
         var failure = classifyFailure(res.status, text);
         if (failure.kind === 'auth') this.authFault[i] = failure.keyError ? 'key' : 'access'; else delete this.authFault[i];
         this.setCooldown(i, failure.cooldownMs, failure.kind);
         last = { ok: false, error: failure.message, code: failure.kind, status: res.status };
-        if (defaultFreeModel && (failure.kind === 'server' || failure.kind === 'timeout' || failure.kind === 'network')) queueFallbacks(i);
+        if (defaultFreeModel && (failure.kind === 'server' || failure.kind === 'timeout' || failure.kind === 'network' || failure.kind === 'capacity' || failure.kind === 'quota')) queueFallbacks(i);
         if (opts.sideEffect && failure.kind === 'timeout') break;
       }
       return last;
@@ -1126,6 +1145,33 @@
   function ironNorm(raw,date){var cat=String(raw.category||raw.product_name||'');var p=IRON_PRODUCTS.find(function(x){return x.aliases.some(function(a){return cat.toLowerCase().includes(a.toLowerCase());})||cat.includes(x.key);});if(!p)return null;var price=Number(String(raw.raw_price||raw.price||'').replace(/[^0-9.]/g,''));if(!price)return null;var cur=String(raw.currency||'');var unit=String(raw.price_unit||raw.unit||'');var toman=/ریال|rial/i.test(cur)?price/10:/تومان|toman/i.test(cur)?price:null;var w=Number(raw.unit_weight_kg||raw.weight_kg)||null, per=Number(raw.weight_kg_per_m)||null;var dia=Number(raw.diameter_mm)||0,len=Number(raw.length_m)||0;if(!per&&p.key==='میلگرد'&&dia)per=dia*dia/162.2;if(!w&&per&&len)w=per*len;var kg=null;if(toman!=null){if(/kg|کیلو/i.test(unit))kg=toman;else if(/تن|ton/i.test(unit))kg=toman/1000;else if(/متر|meter/i.test(unit)&&per)kg=toman/per;else if(/شاخه|عدد|قطعه|piece|sheet|ورق/i.test(unit)&&w)kg=toman/w;}return {category:p.key,product_name:String(raw.product_name||raw.name||p.key),specs:raw.specs||{},factory:raw.factory||raw.manufacturer||'',production_location:raw.production_location||raw.city||'',raw_price:price,currency:cur,price_unit:unit,weight_kg:w,weight_kg_per_m:per,price_per_kg_toman:kg,source_name:raw.source_name||raw.source||'',source_url:raw.source_url||'',observed_date:raw.observed_date||date,run_date:date,evidence:raw.evidence||'',calculation_note:kg==null?'قیمت/وزن/واحد کافی برای تبدیل موجود نیست':'تبدیل با واحد اعلامی و وزن مبنا'};}
   async function runIronUpdate(out){if(ironBusy)return;ironBusy=true;function say(s){if(out)out.textContent=s;}try{var c=await ironSpace();say('دریافت فهرست منابع…');var sr=await transmit({url:'https://qwen.alisport0.qzz.io/api/sources?readable=1',init:{method:'GET'}},40000);if(!sr.ok)throw Error('دریافت منابع ناموفق HTTP '+sr.status);var sourceData=JSON.parse(sr.text);var ev=[];for(var i=0;i<IRON_PRODUCTS.length;i++){var p=IRON_PRODUCTS[i];say('جستجو: '+p.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');var search=await performWebSearch('قیمت روز '+p.key+' بازار سراسری ایران تومان هر کیلو '+ironDate());var matches=sourceData.sources.filter(function(s){return s.readable&&p.aliases.some(function(a){return ((s.name||'')+' '+(s.title||'')+' '+(s.matched_product||'')).toLowerCase().includes(a.toLowerCase());});}).slice(0,5);ev.push({category:p.key,fields:p.fields,api_sources:matches,web_search:search.ok?search.text:'جستجو ناموفق: '+search.error});}say('استخراج با مدل رایگان انتخاب‌شده…');var ff=await ironRead(c.id,IRON_FORMULA);var prompt='از شواهد زیر قیمت محصولات آهن در ایران را استخراج کن؛ فقط مستندات صریح، بدون حدس. هر ردیف باید category،product_name،specs،factory،production_location،raw_price،currency،price_unit (kg|tonne|meter|piece|sheet)،unit_weight_kg،weight_kg_per_m،source_name،source_url،observed_date،evidence داشته باشد. محصول فاقد قیمت مستند حذف شود. اگر واحد نامعلوم است ثبت کن unknown. خروجی فقط JSON با records array.\nمحصولات و فیلدها: '+JSON.stringify(IRON_PRODUCTS)+'\nفرمول‌ها: '+(ff.content||IRON_FORMULA_DOC)+'\nشواهد: '+JSON.stringify(ev);var response=await Router.request(function(m){var h={'Content-Type':'application/json'};if(m.key)h.Authorization='Bearer '+m.key;return {url:apiUrl(m,m.path),init:{method:'POST',headers:h,body:JSON.stringify({model:m.modelId,messages:[{role:'user',content:prompt}],temperature:0.1,max_tokens:5000})}};},{timeout:150000,sideEffect:false});if(!response.ok)throw Error(response.error||'مدل استخراج ناموفق');var text=response.data.answer||response.data.choices&&response.data.choices[0].message.content||'';var parsed=JSON.parse(text.replace(/^```json\s*/,'').replace(/```$/,''));var fresh=(parsed.records||[]).map(function(r){return ironNorm(r,ironDate());}).filter(function(r){return r&&r.source_url&&r.source_name;});var old=await ironRead(c.id,IRON_RAG),rag={records:[],market:'سراسری ایران'};if(!old.error)try{rag=JSON.parse(old.content);}catch(e){}var keys={};(rag.records||[]).forEach(function(r){keys[[r.category,r.source_url,r.product_name,r.observed_date].join('|')]=r;});var added=0;fresh.forEach(function(r){var k=[r.category,r.source_url,r.product_name,r.observed_date].join('|');if(!keys[k])added++;keys[k]=r;});rag.records=Object.keys(keys).map(function(k){return keys[k];}).slice(-1200);rag.updated_at=new Date().toISOString();await ironWrite(c.id,IRON_RAG,JSON.stringify(rag,null,2));var html=ironReport(rag);await ironWrite(c.id,IRON_HTML,html);await ironWrite(c.id,'گزارش-منابع-آهن.md','# اجرای '+ironDate()+'\n\n'+JSON.stringify(ev,null,2));say('پایان: '+fresh.length+' ردیف، '+added+' مورد تازه؛ گزارش HTML ذخیره شد.');refreshClones();}catch(e){say('خطا: '+e.message);toast(e.message,'err');}finally{ironBusy=false;}}
   function ironReport(rag){var escHtml=esc;var sections=IRON_PRODUCTS.map(function(p){var rows=(rag.records||[]).filter(function(r){return r.category===p.key;});return '<section><h2>'+escHtml(p.key)+'</h2><div style="overflow:auto"><table><tr><th>منبع</th><th>کارخانه/محل</th><th>کالا و مشخصات</th><th>قیمت/واحد</th><th>وزن</th><th>تومان/kg</th><th>تاریخ</th></tr>'+rows.map(function(r){return '<tr><td><a href="'+escHtml(r.source_url)+'">'+escHtml(r.source_name)+'</a></td><td>'+escHtml([r.factory,r.production_location].filter(Boolean).join(' · ')||'—')+'</td><td>'+escHtml(r.product_name)+'<br>'+escHtml(JSON.stringify(r.specs))+'</td><td>'+escHtml(r.raw_price+' '+r.currency+'/'+r.price_unit)+'</td><td>'+escHtml(r.weight_kg||r.weight_kg_per_m||'—')+'</td><td>'+escHtml(r.price_per_kg_toman==null?'نامشخص':r.price_per_kg_toman)+'</td><td>'+escHtml(r.observed_date)+'</td></tr>';}).join('')+'</table></div></section>';}).join('');return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش قیمت آهن</title><style>body{font:15px system-ui;background:#f1f5f9;color:#172554;margin:30px}header,section{background:white;padding:20px;border-radius:14px;margin:14px auto;max-width:1300px}header{background:#123b50;color:white}table{border-collapse:collapse;width:100%;min-width:850px}th,td{border-bottom:1px solid #ddd;padding:10px;text-align:right}th{background:#e8f2f2}a{color:#08718a}</style><header><h1>قیمت آهن · سراسری ایران</h1>به‌روزرسانی '+escHtml(rag.updated_at||'')+' · '+(rag.records||[]).length+' رکورد. قیمت غیرقابل تبدیل به‌صورت نامشخص گزارش شده است.</header>'+sections+'</html>';}
+  function askIronClear(which) {
+    var label = which === 'prices' ? 'قیمت آهن' : 'محاسبه آهن';
+    openSheet({ title: 'تأیید اول · پاک‌سازی RAG', bodyHtml: '<p>درخواست پاک‌سازی RAG «' + esc(label) + '» ثبت شود؟ داده هنوز پاک نمی‌شود؛ مرحلهٔ تأیید نهایی جداگانه نمایش داده خواهد شد.</p>', submitText: 'بله، مرحلهٔ بعد', danger: true, onSubmit: function () {
+      setTimeout(function () {
+        openSheet({ title: 'هشدار نهایی · پاک‌سازی برگشت‌ناپذیر', bodyHtml: '<p><b>هشدار:</b> تمام محتوای RAG «' + esc(label) + '» از فضای آهن حذف می‌شود. این کار قابل بازگردانی نیست. آیا مطمئنی؟</p>', submitText: 'پاک‌سازی نهایی', danger: true, onSubmit: async function () { try { await clearIron(which); return true; } catch (e) { toast(e.message || 'پاک‌سازی انجام نشد.', 'err'); return false; } } });
+      }, 80);
+      return true;
+    } });
+  }
+  function bindIronHold(button, which) {
+    if (!button) return;
+    var timer = null, tick = null, activated = false, remaining = 3;
+    var initial = button.textContent;
+    function cancelHold(showHint) {
+      var wasHolding = !!timer;
+      if (timer) clearTimeout(timer); if (tick) clearInterval(tick); timer = tick = null;
+      if (wasHolding && !activated && showHint) toast('برای فعال‌شدن تأیید، دکمه را پیوسته ۳ ثانیه نگه دار.', '');
+      if (!activated) button.textContent = initial; remaining = 3;
+    }
+    button.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault(); cancelHold(false); activated = false; button.textContent = 'نگه‌دار… ۳';
+      tick = setInterval(function () { remaining--; if (remaining > 0) button.textContent = 'نگه‌دار… ' + remaining; }, 1000);
+      timer = setTimeout(function () { activated = true; if (tick) clearInterval(tick); timer = tick = null; button.textContent = initial; askIronClear(which); }, 3000);
+    });
+    ['pointerup','pointercancel','pointerleave','blur'].forEach(function (name) { button.addEventListener(name, function(){cancelHold(true);}); });
+    button.addEventListener('click', function (ev) { ev.preventDefault(); });
+  }
   async function clearIron(which){var c=(state.clones||[]).find(function(x){return x.name==='آهن';});if(!c)return;if(which==='prices')await ironWrite(c.id,IRON_RAG,JSON.stringify({records:[],market:'سراسری ایران'}));else await ironWrite(c.id,IRON_FORMULA,'# RAG محاسبه آهن\n\nدانش پاک شد؛ اجرای آهن آن را بازسازی می‌کند.');toast('RAG پاک‌سازی شد.','ok');}
   async function shareIron(){var c=(state.clones||[]).find(function(x){return x.name==='آهن';});if(!c)return;var f=await ironRead(c.id,IRON_HTML);if(f.error){toast('ابتدا اجرای آهن را انجام بده.','err');return;}await nativeCall('share.file',{name:'iron-report.html',mime:'text/html',content:f.content});}
 
@@ -1370,7 +1416,7 @@
       title: 'ویرایش فضا',
       fields: [
         { id: 'spaceName', label: 'نام فضا', value: current.name || '' },
-        { id: 'spacePrompt', label: 'دستور اختصاصی فضا', value: current.prompt || '' }
+        { id: 'spacePrompt', label: 'دستور اختصاصی فضا', type: 'textarea', value: current.prompt || '' }
       ],
       submitText: 'ذخیره تغییرات',
       onSubmit: async function (values) {
@@ -1875,7 +1921,7 @@
       if (res.fallbackFrom != null && config.models[res.index]) {
         var failedLabel = (config.models[res.fallbackFrom] || {}).label || ('مدل ' + (res.fallbackFrom + 1));
         var usedLabel = config.models[res.index].label || ('مدل ' + (res.index + 1));
-        onTool(failedLabel + ' خطای داخلی داد؛ پاسخ از ' + usedLabel + ' گرفته شد.', true);
+        onTool(failedLabel + ' پاسخ قابل‌استفاده نداد یا در دسترس نبود؛ پاسخ از ' + usedLabel + ' گرفته شد.', true);
       }
       var data = res.data || {};
       if (data.choices && data.choices[0] && data.choices[0].message) {
@@ -2256,7 +2302,7 @@
       case 'iron':
         return '<p class="subtle">فضای پیش‌فرض «آهن»؛ محدودهٔ قیمت‌گذاری سراسری ایران. دادهٔ منابع فقط خوانده می‌شود؛ RAGها به‌صورت فایل محلی در همین فضا ذخیره و قابل پاکسازی‌اند.</p>' +
           '<div class="row"><button class="btn primary sm" id="ironRun" type="button">▶ اجرای به‌روزرسانی</button><button class="btn sm" id="ironShare" type="button">اشتراک جدول HTML</button></div>' +
-          '<div class="row"><button class="btn sm danger" id="ironClearPrices" type="button">پاکسازی RAG قیمت آهن</button><button class="btn sm danger" id="ironClearFormulas" type="button">پاکسازی RAG محاسبه آهن</button></div>' +
+          '<div class="row"><button class="btn sm ghost" id="ironClearPrices" type="button">برای پاک‌سازی RAG قیمت، ۳ ثانیه نگه‌دار</button><button class="btn sm ghost" id="ironClearFormulas" type="button">برای پاک‌سازی RAG محاسبه، ۳ ثانیه نگه‌دار</button></div>' +
           '<div class="out" id="ironRunOut">آخرین اجرا پس از فشردن Play در اینجا نمایش داده می‌شود.</div>';
       default:
         return '<p style="margin:0;color:var(--muted)">ابزار پیدا نشد.</p>';
@@ -2268,8 +2314,8 @@
     if (tool === 'iron') {
       q('#ironRun').onclick = function () { runIronUpdate(q('#ironRunOut')); };
       q('#ironShare').onclick = shareIron;
-      q('#ironClearPrices').onclick = function () { if (confirm('تمام سوابق RAG قیمت آهن پاک شود؟')) clearIron('prices'); };
-      q('#ironClearFormulas').onclick = function () { if (confirm('دانش RAG محاسبه آهن پاک شود؟')) clearIron('formulas'); };
+      bindIronHold(q('#ironClearPrices'), 'prices');
+      bindIronHold(q('#ironClearFormulas'), 'formulas');
     } else if (tool === 'image') {
       q('#toolImageRun').onclick = async function () {
         var prompt = q('#toolImagePrompt').value.trim();
