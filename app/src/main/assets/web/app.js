@@ -503,6 +503,15 @@
       var models = config.models;
       if (!models.length) return { ok: false, error: 'هیچ مدلی پیکربندی نشده است.', code: 'no-config' };
       var order = this.order();
+      var fallbackQueued = false;
+      var self = this;
+      function queueFallbacks(failedIndex) {
+        if (fallbackQueued || self.selected < 0 || self.selected >= 2) return;
+        fallbackQueued = true;
+        for (var candidate = 0; candidate < models.length; candidate++) {
+          if (candidate !== failedIndex && order.indexOf(candidate) < 0) order.push(candidate);
+        }
+      }
       var last = { ok: false, error: 'سرویس در دسترس نیست.', code: 'unavailable' };
       for (var oi = 0; oi < order.length; oi++) {
         var i = order[oi];
@@ -511,7 +520,7 @@
         if (!spec) continue;
         var res, requestError = null;
         var defaultFreeModel = model.protocol === 'openai' && /:free$/.test(model.modelId || '');
-        var attempts = defaultFreeModel ? 2 : 1;
+        var attempts = defaultFreeModel ? 3 : 1;
         for (var attempt = 0; attempt < attempts; attempt++) {
           try {
             res = await transmit(spec, opts.timeout || 120000);
@@ -523,10 +532,10 @@
               } catch (e) { /* normal non-JSON payload is handled below */ }
             }
             if (res.status < 500 || attempt + 1 >= attempts) break;
-            await sleep(600);
+            await sleep(1000 * (attempt + 1));
           } catch (e) {
             requestError = e;
-            if (attempt + 1 < attempts && (!e || e.name !== 'AbortError')) { await sleep(600); continue; }
+            if (attempt + 1 < attempts && (!e || e.name !== 'AbortError')) { await sleep(1000 * (attempt + 1)); continue; }
             break;
           }
         }
@@ -537,6 +546,7 @@
           }
           this.setCooldown(i, aborted ? 45000 : 60000, aborted ? 'capacity' : 'offline');
           last = { ok: false, error: aborted ? 'زمان پاسخ سرویس تمام شد.' : 'اتصال به سرویس برقرار نشد.', code: aborted ? 'timeout' : 'network' };
+          if (defaultFreeModel) queueFallbacks(i);
           continue;
         }
         var text = res.text || '';
@@ -548,12 +558,13 @@
           this.save();
           updateModelChip();
           renderModelStatus();
-          return { ok: true, data: data || {}, index: i };
+          return { ok: true, data: data || {}, index: i, fallbackFrom: this.selected >= 0 && i !== this.selected ? this.selected : null };
         }
         var failure = classifyFailure(res.status, text);
         if (failure.kind === 'auth') this.authFault[i] = failure.keyError ? 'key' : 'access'; else delete this.authFault[i];
         this.setCooldown(i, failure.cooldownMs, failure.kind);
         last = { ok: false, error: failure.message, code: failure.kind, status: res.status };
+        if (defaultFreeModel && (failure.kind === 'server' || failure.kind === 'timeout' || failure.kind === 'network')) queueFallbacks(i);
         if (opts.sideEffect && failure.kind === 'timeout') break;
       }
       return last;
@@ -603,7 +614,7 @@
     Router.resetAll();
     renderActiveModelSelect();
     refreshMediaGates();
-    toast(Router.selected < 0 ? 'حالت خودکار: failover روشن است.' : 'مدل انتخابی ذخیره شد؛ در صورت خطا به مدل دیگری نمی‌رویم.', 'ok');
+    toast(Router.selected < 0 ? 'حالت خودکار: failover روشن است.' : (Router.selected < 2 ? 'مدل انتخابی در اولویت است؛ اگر سرویسش خطای داخلی بدهد، پشتیبان امتحان می‌شود.' : 'مدل انتخابی ذخیره شد؛ fallback خودکار خاموش است.'), 'ok');
   }
 
   function updateModelChip() {
@@ -1810,6 +1821,11 @@
           return { ok: false, error: res.error || 'ارتباط با سرویس برقرار نشد.' };
         }
         return { ok: false, error: res.error || 'خطای سرویس' };
+      }
+      if (res.fallbackFrom != null && config.models[res.index]) {
+        var failedLabel = (config.models[res.fallbackFrom] || {}).label || ('مدل ' + (res.fallbackFrom + 1));
+        var usedLabel = config.models[res.index].label || ('مدل ' + (res.index + 1));
+        onTool(failedLabel + ' خطای داخلی داد؛ پاسخ از ' + usedLabel + ' گرفته شد.', true);
       }
       var data = res.data || {};
       if (data.choices && data.choices[0] && data.choices[0].message) {
