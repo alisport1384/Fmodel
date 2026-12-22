@@ -1209,6 +1209,17 @@
       : {message:String(prompt),history:[],mode:'normal'};
     return {url:apiUrl(model,model.path),init:{method:'POST',headers:headers,body:JSON.stringify(body)}};
   }
+  function parseIronRecords(raw){
+    var text=String(raw||'').replace(/^\uFEFF/,'').trim(),candidates=[text];
+    var fences=text.match(/```(?:json)?\s*([\s\S]*?)```/ig)||[];
+    fences.forEach(function(block){candidates.push(block.replace(/^```(?:json)?\s*/i,'').replace(/```$/,'').trim());});
+    var first=text.indexOf('{'),last=text.lastIndexOf('}');
+    if(first>=0&&last>first)candidates.push(text.slice(first,last+1));
+    for(var i=0;i<candidates.length;i++){
+      try{var value=JSON.parse(candidates[i]);if(Array.isArray(value))return value;if(value&&Array.isArray(value.records))return value.records;}catch(e){}
+    }
+    throw Error('مدل خروجی JSON معتبر برای قیمت‌ها نداد. جستجوها ذخیره شده‌اند؛ Play بعدی از مرحلهٔ استخراج دوباره تلاش می‌کند.');
+  }
   async function runIronUpdate(out){
     if(ironBusy)return;ironBusy=true;
     function say(s){if(out)out.textContent=s;}
@@ -1242,8 +1253,16 @@
         var response=await Router.request(function(m){return buildIronRequest(m,prompt);},{timeout:150000,sideEffect:false});
         if(!response.ok){logDiagnostic('iron-extractor-model-error',{code:response.code||'',status:response.status||0,model:config.models[response.index]?config.models[response.index].label:'',message:response.error||''});throw Error(response.error||'مدل استخراج ناموفق');}
         var answer=response.data.answer||response.data.choices&&response.data.choices[0].message.content||'';
-        var parsed=JSON.parse(answer.replace(/^```json\s*/,'').replace(/```$/,''));
-        runState.fresh=(parsed.records||[]).map(function(record){return ironNorm(record,today);}).filter(function(record){return record&&record.source_url&&record.source_name;});
+        var records;
+        try{records=parseIronRecords(answer);}catch(parseError){
+          say('پاسخ JSON نبود؛ یک‌بار از مدل می‌خواهم فقط قالب JSON را اصلاح کند…');
+          var repairPrompt='پاسخ زیر خروجی JSON معتبر نیست. آن را فقط به شیء JSON با قالب {"records":[...]} تبدیل کن؛ متن توضیحی و Markdown ننویس. فقط داده‌های صریح پاسخ را حفظ کن، چیزی را حدس نزن و اگر دادهٔ قیمت معتبر ندارد records را خالی بگذار.\nپاسخ قبلی:\n'+String(answer).slice(0,12000);
+          var repaired=await Router.request(function(m){return buildIronRequest(m,repairPrompt);},{timeout:90000,sideEffect:false});
+          if(!repaired.ok)throw Error(repaired.error||parseError.message);
+          var repairedText=repaired.data.answer||repaired.data.choices&&repaired.data.choices[0].message.content||'';
+          records=parseIronRecords(repairedText);
+        }
+        runState.fresh=records.map(function(record){return ironNorm(record,today);}).filter(function(record){return record&&record.source_url&&record.source_name;});
         runState.phase='save';
         await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
       }
@@ -3414,6 +3433,7 @@
       isAllowedCustomModel: isAllowedCustomModel,
       ironResumeState: ironResumeState,
       buildIronRequest: buildIronRequest,
+      parseIronRecords: parseIronRecords,
       defaultModels: DEFAULT_CONFIG.models
     };
   }

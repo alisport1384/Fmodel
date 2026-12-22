@@ -102,6 +102,12 @@ test('iron extractor sends legacy models the required non-empty message field', 
   assert.strictEqual(JSON.parse(openai.init.body).messages[0].content, 'prompt');
 });
 
+test('iron extractor tolerates JSON fences and a short prose preamble', () => {
+  assert.deepStrictEqual(app.parseIronRecords('```json\n{"records":[{"category":"میلگرد"}]}\n```'), [{category:'میلگرد'}]);
+  assert.deepStrictEqual(app.parseIronRecords('نتیجه:\n{"records":[{"category":"ورق"}]}'), [{category:'ورق'}]);
+  assert.throws(() => app.parseIronRecords('پاسخ متنی بدون JSON'), /JSON معتبر/);
+});
+
 test('default catalog contains only the 30 keyless GrexLabs zero-price IDs', () => {
   assert.strictEqual(app.defaultModels.length, 30);
   const ids = app.defaultModels.map(m => m.modelId);
