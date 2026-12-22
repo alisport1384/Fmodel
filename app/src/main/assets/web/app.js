@@ -1354,32 +1354,40 @@
         fa(r.files) + ' فایل · ' + fmtBytes(r.bytes) + ' · ' + timeAgo(r.updatedAt) + '</span></span>' +
         '<span class="row">' +
         '<button class="btn sm ghost" data-space-open="' + esc(r.id) + '" type="button">باز</button>' +
-        '<button class="btn sm ghost" data-space-rename="' + esc(r.id) + '" type="button">تغییر نام</button>' +
-        '<button class="btn sm danger" data-space-delete="' + esc(r.id) + '" type="button">حذف</button>' +
+        (r.name === 'آهن' ? '<span class="subtle">فضای پایه · محافظت‌شده</span>' : '<button class="btn sm ghost" data-space-edit="' + esc(r.id) + '" type="button">ویرایش</button>' +
+        '<button class="btn sm danger" data-space-delete="' + esc(r.id) + '" type="button">حذف</button>') +
         '</span></div>';
     }).join('');
   }
 
-  function renameSpaceFlow(id) {
-    var current = (state.storage && state.storage.rows || []).filter(function (r) { return r.id === id; })[0];
+  async function editSpaceFlow(id) {
+    var current = (state.clones || []).filter(function (r) { return r.id === id; })[0] || {};
+    if (current.name === 'آهن') { toast('فضای پایهٔ آهن قابل ویرایش نیست.', 'err'); return; }
+    var loaded = await nativeCall('store.read', { id: id });
+    if (loaded && loaded.error) { toast(loaded.error, 'err'); return; }
+    current = loaded.clone || current;
     openSheet({
-      title: 'تغییر نام فضا',
-      fields: [{ id: 'spaceName', label: 'نام فضا', value: current ? current.name : '' }],
-      submitText: 'ذخیره',
+      title: 'ویرایش فضا',
+      fields: [
+        { id: 'spaceName', label: 'نام فضا', value: current.name || '' },
+        { id: 'spacePrompt', label: 'دستور اختصاصی فضا', value: current.prompt || '' }
+      ],
+      submitText: 'ذخیره تغییرات',
       onSubmit: async function (values) {
-        var res = await nativeCall('store.update', { id: id, name: values.spaceName || '' });
+        var name = (values.spaceName || '').trim();
+        if (!name) { toast('نام فضا نمی‌تواند خالی باشد.', 'err'); return false; }
+        var res = await nativeCall('store.update', { id: id, name: name, prompt: values.spacePrompt || '' });
         if (res && res.error) { toast(res.error, 'err'); return false; }
-        if (state.clone && state.clone.id === id) { state.clone.name = values.spaceName || state.clone.name; updateHeader(); }
-        await refreshClones();
-        await renderStorage();
-        toast('نام تغییر کرد.', 'ok');
-        return true;
+        if (state.clone && state.clone.id === id) { state.clone.name = name; state.clone.prompt = values.spacePrompt || ''; updateHeader(); }
+        await refreshClones(); await renderStorage();
+        toast('فضا به‌روزرسانی شد.', 'ok'); return true;
       }
     });
   }
 
   function deleteSpaceFlow(id) {
     var current = (state.storage && state.storage.rows || []).filter(function (r) { return r.id === id; })[0];
+    if (current && current.name === 'آهن') { toast('فضای پایهٔ آهن قابل حذف نیست.', 'err'); return; }
     openSheet({
       title: 'حذف فضا',
       bodyHtml: '<p style="margin:0;font-size:13px;color:var(--text-2)">فضای «' + esc(current ? current.name : '') +
@@ -3020,14 +3028,18 @@
     if (stHost) stHost.addEventListener('click', function (ev) {
       var openBtn = ev.target.closest('[data-space-open]');
       if (openBtn) { openClone(openBtn.getAttribute('data-space-open')); return; }
-      var renBtn = ev.target.closest('[data-space-rename]');
-      if (renBtn) { renameSpaceFlow(renBtn.getAttribute('data-space-rename')); return; }
+      var editBtn = ev.target.closest('[data-space-edit]');
+      if (editBtn) { editSpaceFlow(editBtn.getAttribute('data-space-edit')); return; }
       var delBtn = ev.target.closest('[data-space-delete]');
       if (delBtn) deleteSpaceFlow(delBtn.getAttribute('data-space-delete'));
     });
 
     var ironPlay = $('btnIronPlay');
-    if (ironPlay) ironPlay.onclick = function () { runIronUpdate({ textContent: 'در حال شروع اجرای آهن…' }); };
+    if (ironPlay) ironPlay.onclick = function () {
+      switchView('tools');
+      openTool('iron');
+      runIronUpdate($('ironRunOut'));
+    };
     var copyEp = $('btnCopyEndpoint');
     if (copyEp) copyEp.onclick = function () {
       if (!config.models.length) return;
