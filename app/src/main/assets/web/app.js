@@ -777,7 +777,7 @@
       // tolerate a raw JSON object named "tool" without a fence, but never
       // re-read an echoed result block as a new instruction
       var stripped = String(text || '').replace(/```[\s\S]*?```/g, ' ');
-      var anchor = stripped.search(/"tool"\s*:\s*"ws_[a-z_]+"/i);
+          var anchor = stripped.search(/"tool"\s*:\s*(?:"ws_[a-z_]+"|"web_search"|"rag_search")/i);
       if (anchor >= 0) {
         var start = stripped.lastIndexOf('{', anchor);
         if (start >= 0) {
@@ -808,7 +808,7 @@
     try {
       var obj = JSON.parse(cleaned);
       if (obj && typeof obj.tool === 'string') {
-        return { tool: obj.tool, args: (obj.args && typeof obj.args === 'object') ? obj.args : (obj.params || {}) };
+        return { tool: obj.tool, args: (obj.args && typeof obj.args === 'object') ? obj.args : ((obj.arguments && typeof obj.arguments === 'object') ? obj.arguments : (obj.params || {})) };
       }
     } catch (e) {
       var start = cleaned.indexOf('{');
@@ -817,7 +817,7 @@
         try {
           var obj2 = JSON.parse(cleaned.slice(start, end + 1));
           if (obj2 && typeof obj2.tool === 'string') {
-            return { tool: obj2.tool, args: (obj2.args && typeof obj2.args === 'object') ? obj2.args : {} };
+            return { tool: obj2.tool, args: (obj2.args && typeof obj2.args === 'object') ? obj2.args : ((obj2.arguments && typeof obj2.arguments === 'object') ? obj2.arguments : (obj2.params || {})) };
           }
         } catch (e2) { /* give up */ }
       }
@@ -935,7 +935,8 @@
     var fresh = /(امروز|الان|فعلی|اکنون|جدیدترین|آخرین|به\s?روز|خبر|اخبار|قیمت|نرخ|وضعیت|تازه|recent|latest|current|today|now|news|price|weather|stock)/i.test(t);
     var question = /[؟?]|(چی(?:ست|ه|ه؟)?|چه\s+(?:کسی|چیزی|زمانی|مقدار)|چرا|چطور|چگونه|کجا|کی|کدام|آیا|چند|what|why|how|where|when|who|which|is\s+there|does\s+it)/i.test(t);
     var arithmetic = /^\s*[\d۰-۹٠-٩\s()+*\/.,-]+[=؟?]?\s*$/.test(t);
-    return !arithmetic && (fresh || question);
+    var contextual = /^(?:این|اون|آن|همین|it|this|that)\s*(?:چی|چیه|چیست|what|is|was)?[؟?!.]*$/i.test(t.trim());
+    return !arithmetic && (fresh || (question && !contextual));
   }
 
   function bindFmodelExtras() {
@@ -1883,7 +1884,7 @@
       if (Array.isArray(data.tools)) data.tools.forEach(function (t) { if (t && serverTools.indexOf(String(t)) < 0) serverTools.push(String(t)); });
       if (Array.isArray(data.notebooks)) data.notebooks.forEach(function (nb) { if (nb) notebooks.push(nb); });
       var answer = String(data.answer || '');
-      logDiagnostic('model-response', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown', answer: answer, answerLength: answer.length, preSearched: !!transcript });
+      logDiagnostic('model-response', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown', answer: answer, answerLength: answer.length, finishReason: data.choices && data.choices[0] ? data.choices[0].finish_reason || '' : '', preSearched: !!transcript });
       if (isModelNameEcho(answer) && !isIdentityQuestion(userText)) {
         logDiagnostic('model-name-echo', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown' });
         if (!modelEchoNudged && round < MAX_ROUNDS) {

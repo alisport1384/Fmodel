@@ -46,6 +46,7 @@ test('forces web pre-search for fresh facts while avoiding identity questions', 
   assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 0), true);
   assert.strictEqual(app.shouldPreSearch('اسمت چیه', 0), false);
   assert.strictEqual(app.shouldPreSearch("What's your name?", 1), false);
+  assert.strictEqual(app.shouldPreSearch('این چیه؟', 0), false);
   assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 4), false);
   assert.strictEqual(app.shouldPreSearch('2 + 2 = 4', 0), false);
 });
@@ -291,6 +292,14 @@ test('a raw tool object survives when it is surrounded by text', () => {
   const calls = app.parseToolBlocks(text);
   assert.strictEqual(calls.length, 1);
   assert.strictEqual(calls[0].args.path, 'notes');
+});
+
+test('parses the raw web_search tool JSON emitted by DeepSeek and GLM', () => {
+  const text = '\n{\n  \"tool\": \"web_search\",\n  \"arguments\": {\"query\": \"قیمت ناودانی مشهد امروز\"}\n}';
+  const calls = app.parseToolBlocks(text);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].tool, 'web_search');
+  assert.strictEqual(calls[0].args.query, 'قیمت ناودانی مشهد امروز');
 });
 
 console.log('\n' + passed + ' checks passed');
