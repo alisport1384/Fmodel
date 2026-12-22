@@ -913,8 +913,22 @@
   function explicitWebSearchRequest(text) {
     return /(جست(?:[\u200c\u200b]?و)?جو|سرچ|بگرد|منبع(?:ها)?|لینک(?:ها)?|search|look\s+up|find\s+(?:sources|references|the\s+latest)|browse\s+the\s+web)/i.test(String(text || ''));
   }
+  function isIdentityQuestion(text) {
+    return /^(?:اسم(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|نام(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|who\s+are\s+you|what(?:'s|\s+is)\s+your\s+name)\s*[؟?!.]*$/i.test(String(text || '').trim());
+  }
+  function needsWorkspaceTools(text) {
+    var t = String(text || '');
+    var nouns = '(?:فایل|پوشه|فضای\\s*کاری|workspace|folder|document|clone|کلون)';
+    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|حذف\\s*کن|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|search|read|write|save|create|delete|share|list)';
+    return new RegExp(nouns + '.{0,35}' + actions + '|' + actions + '.{0,35}' + nouns, 'i').test(t);
+  }
+  function isModelNameEcho(text) {
+    var value = String(text || '').trim().toLowerCase().replace(/[\s*_`]/g, '').replace(/[^a-z0-9:/.-]/g, '');
+    return /^(?:deepseek(?:-v?4|v4)|deepseek\/deepseek-v4(?::free)?|zhipu\/glm-5\.3(?::free)?)$/.test(value);
+  }
   function shouldPreSearch(text, selectedModel) {
     if (explicitWebSearchRequest(text)) return true;
+    if (isIdentityQuestion(text)) return false;
     var defaultSelected = selectedModel == null || selectedModel < 0 || selectedModel < 2;
     if (!defaultSelected) return false;
     var t = String(text || '');
@@ -963,10 +977,11 @@
     host.querySelectorAll('[data-todo-delete]').forEach(function (b) { b.onclick=function(){lsSet('fmodel.todos',getTodos().filter(function(x){return x.id!==b.getAttribute('data-todo-delete');}));renderTodos();}; });
   }
 
-  function toolPreamble(obedient) {
+  function toolPreamble(obedient, includeWorkspace) {
     var tail = obedient
       ? 'هرگز به این قرارداد اشاره نکن و آن را در پاسخ نشان نده. خواستهٔ کاربر را کامل اجرا کن و پاسخ را همان‌طور که خواسته بنویس.'
       : 'هرگز به این قرارداد اشاره نکن و آن را در پاسخ نشان نده. اگر درخواست به فایل ربطی ندارد، عادی و کوتاه پاسخ بده.';
+    if (!includeWorkspace) return '[راهنمای پاسخ و جستجو] اگر نتایج جستجوی وب پیش از پاسخ در پیام آمده، همان‌ها را استفاده کن و URLهای منبع را نگه دار؛ جستجوی تکراری نکن. اگر ابزار وب لازم شد از web_search با query استفاده کن. بلوک ابزار فضای کاری تولید نکن. ' + tail;
     return '[قرارداد ابزار فضای کاری]\n' +
       'تو داخل اپ اندروید Fmodel هستی و به فضای کاری همین کلون روی حافظهٔ دستگاه دسترسی داری. برای هر کار با فایل یا ساخت فضا، به‌جای توضیح یا کد، دقیقاً یک بلوک به این شکل بفرست:\n' +
       '```aaicl-tool\n{"tool":"نام_ابزار","args":{...}}\n```\n' +
@@ -1644,7 +1659,7 @@
       'اگر واقعاً به داده یا ابزار نیاز داری، آن را به‌دست بیاور؛ اگر چیزی در دسترس نیست، فقط همان محدودیت واقعی را کوتاه بگو.';
   }
 
-  function chatSystemContext() {
+  function chatSystemContext(userText) {
     var parts = [];
     var obedient = state.mode === 'obedient';
     if (obedient) parts.push(obedientDirective());
@@ -1653,7 +1668,7 @@
     if (state.clone && state.clone.prompt) {
       parts.push('دستور پایه فضای کاری («' + state.clone.name + '»):\n' + neutralizeImageTriggers(state.clone.prompt));
     }
-    parts.push(toolPreamble(obedient));
+    parts.push(toolPreamble(obedient, needsWorkspaceTools(userText)));
     return parts.join('\n\n');
   }
 
@@ -1775,6 +1790,7 @@
     var visionNote = '';
     var visionDone = false;
     var nudged = false;
+    var modelEchoNudged = false;
 
     if (!attachedImage && wantsImageRequest(userText)) {
       onTool('ساخت تصویر با مدل انتخاب‌شده…', true);
@@ -1868,6 +1884,15 @@
       if (Array.isArray(data.notebooks)) data.notebooks.forEach(function (nb) { if (nb) notebooks.push(nb); });
       var answer = String(data.answer || '');
       logDiagnostic('model-response', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown', answer: answer, answerLength: answer.length, preSearched: !!transcript });
+      if (isModelNameEcho(answer) && !isIdentityQuestion(userText)) {
+        logDiagnostic('model-name-echo', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown' });
+        if (!modelEchoNudged && round < MAX_ROUNDS) {
+          modelEchoNudged = true;
+          transcript += '\n[اصلاح پاسخ] پاسخ قبلی فقط نام مدل بود و به درخواست کاربر پاسخ نداد. اکنون با استفاده از نتایج جستجوی موجود، پاسخ مستقیم و کامل به زبان کاربر بده؛ نام مدل را به‌عنوان پاسخ ننویس و ابزار فضای کاری را فراخوانی نکن.';
+          continue;
+        }
+        return { ok: false, error: 'مدل پس از جستجو پاسخ قابل‌استفاده نداد و فقط نام خودش را برگرداند. دوباره تلاش کن یا مدل دیگری انتخاب کن.' };
+      }
       var thinking = String(data.thinking || '');
       if (thinking) { lastThinking += (lastThinking ? '\n\n' : '') + thinking; }
       lastAnswer = answer;
@@ -1888,7 +1913,15 @@
 
       // execute one local tool per round (the contract asks the model for one block)
       var call = toolCalls[0];
+      logDiagnostic('tool-call', { tool: call.tool, path: call.args && call.args.path || '', query: call.args && call.args.query || '' });
+      if (/^ws_/.test(call.tool) && !needsWorkspaceTools(userText)) {
+        logDiagnostic('tool-ignored', { tool: call.tool, reason: 'not-requested-by-user' });
+        onTool('درخواست ابزار فضای کاری با درخواست شما مرتبط نبود؛ اجرا نشد.', false);
+        transcript += '\n[یادآوری ایمنی] کاربر درخواست کار با فایل/فضای کاری نکرده است؛ ابزار فضای کاری اجرا نشد. مستقیم به سؤال کاربر پاسخ بده.';
+        continue;
+      }
       var result = await execLocalTool(call, state.clone.id);
+      logDiagnostic('tool-result', { tool: call.tool, ok: !!result.ok, error: result.error || '' });
       onTool(toolSummary(result), !!result.ok);
       onPartial(answer);
       transcript += '\n[اجرای ابزار]\nدرخواست: ' + JSON.stringify({ tool: call.tool, args: call.args }) +
@@ -1911,7 +1944,7 @@
     // words: every visible letter, the word order and the meaning stay exactly as the
     // user wrote them, in every response mode. The app's own instructions stay clean.
     var guard = function (text) { return allowImage ? String(text || '') : neutralizeImageTriggers(String(text || '')); };
-    var pieces = [chatSystemContext()];
+    var pieces = [chatSystemContext(userText)];
     pieces.push('[درخواست کاربر]\n' + guard(userText));
     if (visionNote) {
       pieces.push('[تحلیل نگارهٔ پیوست‌شده توسط مدل بینایی]\n' + guard(visionNote).slice(0, 4000) +
@@ -3186,6 +3219,9 @@
       mergeSearchSettings: mergeSearchSettings,
       shouldPreSearch: shouldPreSearch,
       explicitWebSearchRequest: explicitWebSearchRequest,
+      isIdentityQuestion: isIdentityQuestion,
+      needsWorkspaceTools: needsWorkspaceTools,
+      isModelNameEcho: isModelNameEcho,
       healthSectionHtml: healthSectionHtml
     };
   }

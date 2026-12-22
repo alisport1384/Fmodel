@@ -38,14 +38,26 @@ test('empty stale device search values do not mask build-time EdgeSearch or Tavi
   assert.strictEqual(search.tavilyKey, 'secret-from-build');
 });
 
-test('forces a web pre-search for explicit lookups and factual questions on the two default models', () => {
+test('forces web pre-search for fresh facts while avoiding identity questions', () => {
   assert.strictEqual(app.shouldPreSearch('آخرین خبرهای فنلاند را بررسی کن', 0), true);
   assert.strictEqual(app.shouldPreSearch('What is the current price of gold?', 1), true);
   assert.strictEqual(app.shouldPreSearch('Find sources about Helsinki transit', 4), true);
   assert.strictEqual(app.shouldPreSearch('جست‌وجو کن و نتیجه را بگو', 4), true);
   assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 0), true);
+  assert.strictEqual(app.shouldPreSearch('اسمت چیه', 0), false);
+  assert.strictEqual(app.shouldPreSearch("What's your name?", 1), false);
   assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 4), false);
   assert.strictEqual(app.shouldPreSearch('2 + 2 = 4', 0), false);
+});
+
+test('workspace tools are scoped to explicit file/workspace requests', () => {
+  assert.strictEqual(app.needsWorkspaceTools('قیمت نبشی را با جدول بگو'), false);
+  assert.strictEqual(app.needsWorkspaceTools('این گزارش را در فایل markdown بنویس'), true);
+  assert.strictEqual(app.isModelNameEcho('deepseek-v4'), true);
+  assert.strictEqual(app.isModelNameEcho('deepseek v4'), true);
+  assert.strictEqual(app.isModelNameEcho('deepseek/deepseek-v4:free'), true);
+  assert.strictEqual(app.isModelNameEcho('قیمت ۱۱۰ هزار تومان'), false);
+  assert.strictEqual(app.isIdentityQuestion('اسمت چیه'), true);
 });
 
 test('renders health sections by model and preserves per-check connected state', () => {
