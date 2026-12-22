@@ -258,11 +258,9 @@ public final class WorkspaceStore {
     }
 
     private String relPath(String id, File target) {
-        String root = workspaceDir(id).getAbsolutePath();
-        String path = target.getAbsolutePath();
-        if (path.equals(root)) return "";
-        if (path.startsWith(root + File.separator)) return path.substring(root.length() + 1).replace(File.separatorChar, '/');
-        throw new PathPolicy.InvalidPathException("مسیر خارج از فضای کاری است.");
+        // Compare canonical paths: Android may expose the app data directory through
+        // a symlink, so an absolute-path comparison can reject valid workspace files.
+        return PathPolicy.relativePath(workspaceDir(id), target);
     }
 
     public JSONObject writeFile(String id, String rawPath, String content, boolean append) throws Exception {

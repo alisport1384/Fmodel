@@ -98,6 +98,20 @@ public final class PathPolicy {
         }
     }
 
+    /** Return a slash-separated path relative to the workspace after canonical containment checks. */
+    public static String relativePath(File workspaceRoot, File target) {
+        if (workspaceRoot == null || target == null) throw new InvalidPathException("فضای کاری مشخص نیست.");
+        try {
+            String root = workspaceRoot.getCanonicalPath();
+            String candidate = target.getCanonicalPath();
+            if (candidate.equals(root)) return "";
+            if (candidate.startsWith(root + File.separator)) return candidate.substring(root.length() + 1).replace(File.separatorChar, '/');
+        } catch (IOException e) {
+            throw new InvalidPathException("مسیر فضای کاری قابل بررسی نیست.");
+        }
+        throw new InvalidPathException("مسیر خارج از فضای کاری است.");
+    }
+
     /** Resolve a normalised relative path inside the workspace, verifying containment. */
     public static File resolve(File workspaceRoot, String rawPath) {
         if (workspaceRoot == null) throw new InvalidPathException("فضای کاری مشخص نیست.");

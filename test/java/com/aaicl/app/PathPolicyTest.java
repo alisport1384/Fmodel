@@ -14,6 +14,15 @@ public class PathPolicyTest {
         System.out.println("  ok  " + name);
     }
 
+    private static boolean rejectsRelativePath(File root, File target) {
+        try {
+            PathPolicy.relativePath(root, target);
+            return false;
+        } catch (PathPolicy.InvalidPathException e) {
+            return true;
+        }
+    }
+
     private static void expectInvalid(String name, Runnable body) {
         try {
             body.run();
@@ -57,6 +66,10 @@ public class PathPolicyTest {
         File inside = PathPolicy.resolve(root, "notes/plan.md");
         check("resolve keeps files inside the workspace", inside.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator));
         check("resolve of empty path is the root itself", PathPolicy.resolve(root, "").getCanonicalPath().equals(root.getCanonicalPath()));
+        File alias = new File(root.getParentFile(), root.getName() + "-alias");
+        Files.createSymbolicLink(alias.toPath(), root.toPath());
+        check("relative path compares canonical roots when workspace root is a symlink", PathPolicy.relativePath(alias, inside).equals("notes/plan.md"));
+        check("relative path rejects targets outside the workspace", rejectsRelativePath(root, new File(root.getParentFile(), "outside.txt")));
         try {
             PathPolicy.resolve(root, "../outside.txt");
             throw new AssertionError("FAILED: traversal was accepted by resolve");
