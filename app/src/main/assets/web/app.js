@@ -377,8 +377,21 @@
   ] };
   var GREXLABS_FREE_IDS = Object.create(null);
   DEFAULT_CONFIG.models.forEach(function (m) { GREXLABS_FREE_IDS[m.modelId] = true; });
+  var CUSTOM_MODEL_ORIGINS = {
+    sl1: 'https://flash-agent.alisport1384.workers.dev',
+    sl2: 'https://aaicl-flash.pages.dev',
+    sl3: 'https://flash-agent.mkm-agent.workers.dev'
+  };
+  var CUSTOM_MODEL_PATH_RE = new RegExp('^/api/v1/[A-Za-z0-9_-]{64}/chat$');
   function isAllowedGrexModel(raw) {
     return !!raw && raw.protocol === 'openai' && String(raw.origin || '').replace(/\/+$/, '') === GREXLABS_ORIGIN && !String(raw.key || '').trim() && !!GREXLABS_FREE_IDS[String(raw.modelId || raw.model_id || '')];
+  }
+  function isAllowedCustomModel(raw) {
+    if (!raw || raw.protocol !== 'legacy' || !/^sl[123]$/.test(String(raw.label || '')) || !String(raw.key || '').trim()) return false;
+    var label = String(raw.label);
+    var origin = String(raw.origin || '').replace(/\/+$/, '');
+    var path = String(raw.path || '');
+    return CUSTOM_MODEL_ORIGINS[label] === origin && CUSTOM_MODEL_PATH_RE.test(path) && !raw.modelId && !raw.model_id;
   }
   var config = DEFAULT_CONFIG;
   var runtimeSettings = { search: { edgeUrl: 'https://edgesearch-test-23568913.qwen-rag.workers.dev/api/v1/search', tavilyKey: '' }, rag: { endpoint: '', token: '', method: 'POST' } };
@@ -405,8 +418,13 @@
     var uniqueIds = Object.create(null);
     configured.forEach(function (m) { uniqueIds[String(m.modelId || m.model_id || '')] = true; });
     if (configured.length !== DEFAULT_CONFIG.models.length || Object.keys(uniqueIds).length !== DEFAULT_CONFIG.models.length) configured = DEFAULT_CONFIG.models;
+    var custom = rawCfg && Array.isArray(rawCfg.customModels) ? rawCfg.customModels.filter(isAllowedCustomModel) : [];
+    var customLabels = Object.create(null), customOrigins = Object.create(null);
+    custom.forEach(function (m) { customLabels[m.label] = true; customOrigins[m.origin] = true; });
+    if (custom.length !== 3 || Object.keys(customLabels).length !== 3 || Object.keys(customOrigins).length !== 3) custom = [];
+    custom.sort(function (a, b) { return a.label.localeCompare(b.label); });
     if (rawCfg && rawCfg.search) runtimeSettings.search = Object.assign({}, runtimeSettings.search, rawCfg.search);
-    configured.forEach(function (m, i) {
+    configured.concat(custom).forEach(function (m, i) {
       var normalized = normalizeModel(m, models.length);
       if (normalized) { normalized.index = models.length; models.push(normalized); }
     });
@@ -434,7 +452,7 @@
     if (window.__AAICL_CONFIG__ && Array.isArray(window.__AAICL_CONFIG__.models)) {
       if (window.__AAICL_CONFIG__.search) runtimeSettings.search = Object.assign(runtimeSettings.search, window.__AAICL_CONFIG__.search);
       migrateToGrexFreeCatalog();
-      setConfig(DEFAULT_CONFIG, 'build');
+      setConfig(Object.assign({}, DEFAULT_CONFIG, { customModels: window.__AAICL_CONFIG__.customModels || [] }), 'build');
       return;
     }
     var built = null;
@@ -447,7 +465,7 @@
     } catch (e) { /* no bundled config */ }
     if (built) {
       migrateToGrexFreeCatalog();
-      setConfig(DEFAULT_CONFIG, 'build');
+      setConfig(Object.assign({}, DEFAULT_CONFIG, { customModels: built.customModels || [], search: built.search || runtimeSettings.search }), 'build');
       return;
     }
     migrateToGrexFreeCatalog();
@@ -1167,7 +1185,67 @@
   async function ironWrite(id,path,content){var r=await nativeCall('fs.write',{id:id,path:path,content:content,append:false});if(r&&r.error)throw Error(r.error);return r;}
   async function ironSpace(){var c=(state.clones||[]).find(function(x){return x.name==='آهن';});if(!c){var r=await nativeCall('store.create',{name:'آهن',prompt:'فضای محلی قیمت و محاسبه آهن؛ قیمت‌ها سراسری ایران، منبع‌دار و تاریخ‌دار. دو RAG جداگانه و قابل پاکسازی.'});c=r.clone;await refreshClones();}state.clone=c;var f=await ironRead(c.id,IRON_FORMULA);if(f.error)await ironWrite(c.id,IRON_FORMULA,IRON_FORMULA_DOC);var p=await ironRead(c.id,IRON_RAG);if(p.error)await ironWrite(c.id,IRON_RAG,JSON.stringify({records:[],market:'سراسری ایران'}));return c;}
   function ironNorm(raw,date){var cat=String(raw.category||raw.product_name||'');var p=IRON_PRODUCTS.find(function(x){return x.aliases.some(function(a){return cat.toLowerCase().includes(a.toLowerCase());})||cat.includes(x.key);});if(!p)return null;var price=Number(String(raw.raw_price||raw.price||'').replace(/[^0-9.]/g,''));if(!price)return null;var cur=String(raw.currency||'');var unit=String(raw.price_unit||raw.unit||'');var toman=/ریال|rial/i.test(cur)?price/10:/تومان|toman/i.test(cur)?price:null;var w=Number(raw.unit_weight_kg||raw.weight_kg)||null, per=Number(raw.weight_kg_per_m)||null;var dia=Number(raw.diameter_mm)||0,len=Number(raw.length_m)||0;if(!per&&p.key==='میلگرد'&&dia)per=dia*dia/162.2;if(!w&&per&&len)w=per*len;var kg=null;if(toman!=null){if(/kg|کیلو/i.test(unit))kg=toman;else if(/تن|ton/i.test(unit))kg=toman/1000;else if(/متر|meter/i.test(unit)&&per)kg=toman/per;else if(/شاخه|عدد|قطعه|piece|sheet|ورق/i.test(unit)&&w)kg=toman/w;}return {category:p.key,product_name:String(raw.product_name||raw.name||p.key),specs:raw.specs||{},factory:raw.factory||raw.manufacturer||'',production_location:raw.production_location||raw.city||'',raw_price:price,currency:cur,price_unit:unit,weight_kg:w,weight_kg_per_m:per,price_per_kg_toman:kg,source_name:raw.source_name||raw.source||'',source_url:raw.source_url||'',observed_date:raw.observed_date||date,run_date:date,evidence:raw.evidence||'',calculation_note:kg==null?'قیمت/وزن/واحد کافی برای تبدیل موجود نیست':'تبدیل با واحد اعلامی و وزن مبنا'};}
-  async function runIronUpdate(out){if(ironBusy)return;ironBusy=true;function say(s){if(out)out.textContent=s;}try{var c=await ironSpace();say('دریافت فهرست منابع…');var sr=await transmit({url:'https://qwen.alisport0.qzz.io/api/sources?readable=1',init:{method:'GET'}},40000);if(!sr.ok)throw Error('دریافت منابع ناموفق HTTP '+sr.status);var sourceData=JSON.parse(sr.text);var ev=[];for(var i=0;i<IRON_PRODUCTS.length;i++){var p=IRON_PRODUCTS[i];say('جستجو: '+p.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');var search=await performWebSearch('قیمت روز '+p.key+' بازار سراسری ایران تومان هر کیلو '+ironDate());var matches=sourceData.sources.filter(function(s){return s.readable&&p.aliases.some(function(a){return ((s.name||'')+' '+(s.title||'')+' '+(s.matched_product||'')).toLowerCase().includes(a.toLowerCase());});}).slice(0,5);ev.push({category:p.key,fields:p.fields,api_sources:matches,web_search:search.ok?search.text:'جستجو ناموفق: '+search.error});}say('استخراج با مدل رایگان انتخاب‌شده…');var ff=await ironRead(c.id,IRON_FORMULA);var prompt='از شواهد زیر قیمت محصولات آهن در ایران را استخراج کن؛ فقط مستندات صریح، بدون حدس. هر ردیف باید category،product_name،specs،factory،production_location،raw_price،currency،price_unit (kg|tonne|meter|piece|sheet)،unit_weight_kg،weight_kg_per_m،source_name،source_url،observed_date،evidence داشته باشد. محصول فاقد قیمت مستند حذف شود. اگر واحد نامعلوم است ثبت کن unknown. خروجی فقط JSON با records array.\nمحصولات و فیلدها: '+JSON.stringify(IRON_PRODUCTS)+'\nفرمول‌ها: '+(ff.content||IRON_FORMULA_DOC)+'\nشواهد: '+JSON.stringify(ev);var response=await Router.request(function(m){var h={'Content-Type':'application/json'};if(m.key)h.Authorization='Bearer '+m.key;return {url:apiUrl(m,m.path),init:{method:'POST',headers:h,body:JSON.stringify({model:m.modelId,messages:[{role:'user',content:prompt}],temperature:0.1,max_tokens:5000})}};},{timeout:150000,sideEffect:false});if(!response.ok){logDiagnostic('iron-extractor-model-error',{code:response.code||'',status:response.status||0,model:config.models[response.index]?config.models[response.index].label:'',message:response.error||''});throw Error(response.error||'مدل استخراج ناموفق');}var text=response.data.answer||response.data.choices&&response.data.choices[0].message.content||'';var parsed=JSON.parse(text.replace(/^```json\s*/,'').replace(/```$/,''));var fresh=(parsed.records||[]).map(function(r){return ironNorm(r,ironDate());}).filter(function(r){return r&&r.source_url&&r.source_name;});var old=await ironRead(c.id,IRON_RAG),rag={records:[],market:'سراسری ایران'};if(!old.error)try{rag=JSON.parse(old.content);}catch(e){}var keys={};(rag.records||[]).forEach(function(r){keys[[r.category,r.source_url,r.product_name,r.observed_date].join('|')]=r;});var added=0;fresh.forEach(function(r){var k=[r.category,r.source_url,r.product_name,r.observed_date].join('|');if(!keys[k])added++;keys[k]=r;});rag.records=Object.keys(keys).map(function(k){return keys[k];}).slice(-1200);rag.updated_at=new Date().toISOString();await ironWrite(c.id,IRON_RAG,JSON.stringify(rag,null,2));var html=ironReport(rag);await ironWrite(c.id,IRON_HTML,html);await ironWrite(c.id,'گزارش-منابع-آهن.md','# اجرای '+ironDate()+'\n\n'+JSON.stringify(ev,null,2));say('پایان: '+fresh.length+' ردیف، '+added+' مورد تازه؛ گزارش HTML ذخیره شد.');refreshClones();}catch(e){say('خطا: '+e.message);toast(e.message,'err');}finally{ironBusy=false;}}
+  var IRON_RUN_STATE='آهن-وضعیت-اجرا.json';
+  function ironResumeState(saved,today){
+    if(!saved||saved.runDate!==today||saved.done)return {runDate:today,phase:'search',evidence:[],fresh:null,done:false};
+    return saved;
+  }
+  async function runIronUpdate(out){
+    if(ironBusy)return;ironBusy=true;
+    function say(s){if(out)out.textContent=s;}
+    function parseJson(text,fallback){try{return JSON.parse(text);}catch(e){return fallback;}}
+    try{
+      var c=await ironSpace(),today=ironDate();
+      var saved=await ironRead(c.id,IRON_RUN_STATE);
+      var priorState=!saved.error?parseJson(saved.content,null):null;
+      var runState=ironResumeState(priorState,today);
+      if(runState!==priorState)await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
+      say(runState.phase==='search'?'دریافت فهرست منابع…':'ادامه از مرحلهٔ '+(runState.phase==='extract'?'استخراج':'ذخیره')+'…');
+      if(runState.phase==='search'){
+        var sr=await transmit({url:'https://qwen.alisport0.qzz.io/api/sources?readable=1',init:{method:'GET'}},40000);
+        if(!sr.ok)throw Error('دریافت منابع ناموفق HTTP '+sr.status);
+        var sourceData=JSON.parse(sr.text),sources=Array.isArray(sourceData.sources)?sourceData.sources:[];
+        for(var i=runState.evidence.length;i<IRON_PRODUCTS.length;i++){
+          var product=IRON_PRODUCTS[i];
+          say('ادامهٔ جستجو: '+product.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');
+          var search=await performWebSearch('قیمت روز '+product.key+' بازار سراسری ایران تومان هر کیلو '+today);
+          var matches=sources.filter(function(item){return item.readable&&product.aliases.some(function(alias){return ((item.name||'')+' '+(item.title||'')+' '+(item.matched_product||'')).toLowerCase().includes(alias.toLowerCase());});}).slice(0,5);
+          runState.evidence.push({category:product.key,fields:product.fields,api_sources:matches,web_search:search.ok?search.text:'جستجو ناموفق: '+search.error});
+          await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
+        }
+        runState.phase='extract';
+        await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
+      }
+      if(runState.phase==='extract'){
+        say('ادامه از استخراج داده‌ها با مدل…');
+        var ff=await ironRead(c.id,IRON_FORMULA);
+        var prompt='از شواهد زیر قیمت محصولات آهن در ایران را استخراج کن؛ فقط مستندات صریح، بدون حدس. هر ردیف باید category،product_name،specs،factory،production_location،raw_price،currency،price_unit (kg|tonne|meter|piece|sheet)،unit_weight_kg،weight_kg_per_m،source_name،source_url،observed_date،evidence داشته باشد. محصول فاقد قیمت مستند حذف شود. اگر واحد نامعلوم است ثبت کن unknown. خروجی فقط JSON با records array.\nمحصولات و فیلدها: '+JSON.stringify(IRON_PRODUCTS)+'\nفرمول‌ها: '+(ff.content||IRON_FORMULA_DOC)+'\nشواهد: '+JSON.stringify(runState.evidence);
+        var response=await Router.request(function(m){var h={'Content-Type':'application/json'};if(m.key)h.Authorization='Bearer '+m.key;return {url:apiUrl(m,m.path),init:{method:'POST',headers:h,body:JSON.stringify({model:m.modelId,messages:[{role:'user',content:prompt}],temperature:0.1,max_tokens:5000})}};},{timeout:150000,sideEffect:false});
+        if(!response.ok){logDiagnostic('iron-extractor-model-error',{code:response.code||'',status:response.status||0,model:config.models[response.index]?config.models[response.index].label:'',message:response.error||''});throw Error(response.error||'مدل استخراج ناموفق');}
+        var answer=response.data.answer||response.data.choices&&response.data.choices[0].message.content||'';
+        var parsed=JSON.parse(answer.replace(/^```json\s*/,'').replace(/```$/,''));
+        runState.fresh=(parsed.records||[]).map(function(record){return ironNorm(record,today);}).filter(function(record){return record&&record.source_url&&record.source_name;});
+        runState.phase='save';
+        await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
+      }
+      if(runState.phase==='save'){
+        say('ادامه از ذخیرهٔ گزارش…');
+        var old=await ironRead(c.id,IRON_RAG),rag={records:[],market:'سراسری ایران'};
+        if(!old.error)try{rag=JSON.parse(old.content);}catch(e){}
+        var byKey=Object.create(null);
+        (rag.records||[]).forEach(function(record){byKey[[record.category,record.source_url,record.product_name,record.observed_date].join('|')]=record;});
+        var added=0;(runState.fresh||[]).forEach(function(record){var key=[record.category,record.source_url,record.product_name,record.observed_date].join('|');if(!byKey[key])added++;byKey[key]=record;});
+        rag.records=Object.keys(byKey).map(function(key){return byKey[key];}).slice(-1200);rag.updated_at=new Date().toISOString();
+        await ironWrite(c.id,IRON_RAG,JSON.stringify(rag,null,2));
+        await ironWrite(c.id,IRON_HTML,ironReport(rag));
+        await ironWrite(c.id,'گزارش-منابع-آهن.md','# اجرای '+today+'\n\n'+JSON.stringify(runState.evidence,null,2));
+        runState.phase='done';runState.done=true;runState.completedAt=new Date().toISOString();
+        await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
+        say('پایان: '+(runState.fresh||[]).length+' ردیف، '+added+' مورد تازه؛ گزارش ذخیره شد.');refreshClones();
+      }
+    }catch(e){say('خطا: '+e.message+'؛ مرحلهٔ انجام‌شده ذخیره شده و با Play بعدی ادامه می‌یابد.');toast(e.message,'err');}
+    finally{ironBusy=false;}
+  }
   function ironReport(rag){var escHtml=esc;var sections=IRON_PRODUCTS.map(function(p){var rows=(rag.records||[]).filter(function(r){return r.category===p.key;});return '<section><h2>'+escHtml(p.key)+'</h2><div style="overflow:auto"><table><tr><th>منبع</th><th>کارخانه/محل</th><th>کالا و مشخصات</th><th>قیمت/واحد</th><th>وزن</th><th>تومان/kg</th><th>تاریخ</th></tr>'+rows.map(function(r){return '<tr><td><a href="'+escHtml(r.source_url)+'">'+escHtml(r.source_name)+'</a></td><td>'+escHtml([r.factory,r.production_location].filter(Boolean).join(' · ')||'—')+'</td><td>'+escHtml(r.product_name)+'<br>'+escHtml(JSON.stringify(r.specs))+'</td><td>'+escHtml(r.raw_price+' '+r.currency+'/'+r.price_unit)+'</td><td>'+escHtml(r.weight_kg||r.weight_kg_per_m||'—')+'</td><td>'+escHtml(r.price_per_kg_toman==null?'نامشخص':r.price_per_kg_toman)+'</td><td>'+escHtml(r.observed_date)+'</td></tr>';}).join('')+'</table></div></section>';}).join('');return '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>گزارش قیمت آهن</title><style>body{font:15px system-ui;background:#f1f5f9;color:#172554;margin:30px}header,section{background:white;padding:20px;border-radius:14px;margin:14px auto;max-width:1300px}header{background:#123b50;color:white}table{border-collapse:collapse;width:100%;min-width:850px}th,td{border-bottom:1px solid #ddd;padding:10px;text-align:right}th{background:#e8f2f2}a{color:#08718a}</style><header><h1>قیمت آهن · سراسری ایران</h1>به‌روزرسانی '+escHtml(rag.updated_at||'')+' · '+(rag.records||[]).length+' رکورد. قیمت غیرقابل تبدیل به‌صورت نامشخص گزارش شده است.</header>'+sections+'</html>';}
   function askIronClear(which) {
     var label = which === 'prices' ? 'قیمت آهن' : 'محاسبه آهن';
@@ -1353,9 +1431,9 @@
   function apiCurlSample() {
     if (!config.models.length) return '';
     var m = config.models[0];
-    return 'curl -X POST "' + m.origin + m.path + '" \\n' +
-      '  -H "Authorization: Bearer <API_KEY>" \\n' +
-      '  -H "Content-Type: application/json" \\n' +
+    return 'curl -X POST "' + m.origin + m.path + '" \n' +
+      '  -H "Authorization: Bearer <API_KEY>" \n' +
+      '  -H "Content-Type: application/json" \n' +
       "  -d '{\"message\":\"سلام\",\"mode\":\"normal\"}'";
   }
 
@@ -1884,7 +1962,7 @@
           preSearch.text.slice(0, 9000) + '\n[پاسخ را با اتکا به نتایج مرتبط بده و URLهای منبع را درج کن.]';
         onTool('جستجوی وب پیشین (' + preSearch.source + ')', true);
       } else {
-        transcript += '\\n[جستجوی وب پیش از پاسخ ناموفق بود: ' + String(preSearch.error || 'نتیجه‌ای پیدا نشد.') +
+        transcript += '\n[جستجوی وب پیش از پاسخ ناموفق بود: ' + String(preSearch.error || 'نتیجه‌ای پیدا نشد.') +
           '؛ ادعای جستجوی موفق یا اطلاعات زنده نکن.]';
         onTool('جستجوی وب ناموفق', false);
       }
@@ -3313,6 +3391,8 @@
       isModelNameEcho: isModelNameEcho,
       healthSectionHtml: healthSectionHtml,
       isAllowedGrexModel: isAllowedGrexModel,
+      isAllowedCustomModel: isAllowedCustomModel,
+      ironResumeState: ironResumeState,
       defaultModels: DEFAULT_CONFIG.models
     };
   }

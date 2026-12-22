@@ -61,6 +61,23 @@ test('workspace tools are scoped to explicit file/workspace requests', () => {
   assert.strictEqual(app.isIdentityQuestion('اسمت چیه'), true);
 });
 
+test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () => {
+  const origins = ['https://flash-agent.alisport1384.workers.dev','https://aaicl-flash.pages.dev','https://flash-agent.mkm-agent.workers.dev'];
+  for (let i = 0; i < 3; i++) {
+    assert.strictEqual(app.isAllowedCustomModel({label:'sl'+(i+1),origin:origins[i],path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), true);
+  }
+  assert.strictEqual(app.isAllowedCustomModel({label:'sl1',origin:'https://attacker.example',path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), false);
+  assert.strictEqual(app.isAllowedCustomModel({label:'sl1',origin:origins[0],path:'/api/v1/short/chat',key:'present',protocol:'legacy'}), false);
+  assert.strictEqual(app.isAllowedCustomModel({label:'sl4',origin:origins[0],path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), false);
+});
+
+test('iron Play resumes saved work after interruption instead of resetting completed stages', () => {
+  const pending = {runDate:'2026-12-22',phase:'extract',evidence:[{category:'میلگرد'}],fresh:null,done:false};
+  assert.strictEqual(app.ironResumeState(pending,'2026-12-22'), pending);
+  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',phase:'done',done:true},'2026-12-22'), {runDate:'2026-12-22',phase:'search',evidence:[],fresh:null,done:false});
+  assert.deepStrictEqual(app.ironResumeState(pending,'2026-12-23'), {runDate:'2026-12-23',phase:'search',evidence:[],fresh:null,done:false});
+});
+
 test('default catalog contains only the 30 keyless GrexLabs zero-price IDs', () => {
   assert.strictEqual(app.defaultModels.length, 30);
   const ids = app.defaultModels.map(m => m.modelId);

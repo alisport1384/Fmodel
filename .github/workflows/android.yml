@@ -31,6 +31,7 @@ jobs:
           node-version: '20'
       - name: Prepare ignored app config
         env:
+          MODEL_CONFIG: ${{ secrets.MODEL_CONFIG }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
         run: python3 tools/inject_config.py
       - name: Test web app logic
