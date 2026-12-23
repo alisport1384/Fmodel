@@ -32,6 +32,16 @@ test('formats the deployed EdgeSearch snippets response and keeps source URLs', 
   assert.strictEqual(app.formatEdgeSearchResults({results:[]}), '');
 });
 
+test('APIAIFree is an allowed keyless OpenAI-compatible model in defaults and auto pool', () => {
+  const model = app.defaultModels.find(m => m.origin === 'https://api.apiaifree.com');
+  assert.ok(model, 'provider exists in the default model list');
+  assert.strictEqual(model.modelId, 'free-ai');
+  assert.strictEqual(model.path, '/v1/chat/completions');
+  assert.strictEqual(app.isAllowedGrexModel(model), true);
+  assert.strictEqual(app.isAllowedGrexModel({...model, key:'should-not-be-used'}), false);
+  assert.strictEqual(app.normalizeModel(model, 0).origin, 'https://api.apiaifree.com');
+});
+
 test('legacy Iron workspace cleanup targets only the exact feature workspace', () => {
   assert.strictEqual(app.isLegacyIronSpace({id:'x',name:'آهن'}), true);
   assert.strictEqual(app.isLegacyIronSpace({id:'x',name:'آهن شخصی'}), false);
@@ -98,12 +108,13 @@ test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () =>
   assert.strictEqual(app.isAllowedCustomModel({label:'sl4',origin:origins[0],path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), false);
 });
 
-test('default catalog contains only the 30 keyless GrexLabs zero-price IDs', () => {
-  assert.strictEqual(app.defaultModels.length, 30);
+test('default catalog contains all keyless GrexLabs zero-price IDs plus the APIAIFree model', () => {
+  assert.strictEqual(app.defaultModels.filter(m => m.origin === 'https://api.grexlabs.in').length, 30);
   const ids = app.defaultModels.map(m => m.modelId);
-  assert.strictEqual(new Set(ids).size, 30);
+  assert.strictEqual(new Set(ids).size, 31);
+  assert.ok(ids.includes('free-ai'));
   for (const m of app.defaultModels) {
-    assert.strictEqual(m.origin, 'https://api.grexlabs.in');
+    assert.ok(m.origin === 'https://api.grexlabs.in' || m.origin === 'https://api.apiaifree.com');
     assert.strictEqual(m.protocol, 'openai');
     assert.strictEqual(m.key, '');
     assert.strictEqual(app.isAllowedGrexModel(m), true);

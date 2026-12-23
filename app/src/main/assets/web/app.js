@@ -344,6 +344,7 @@
   // ------------------------------------------------------------------ config & models
   var GREXLABS_ORIGIN = 'https://api.grexlabs.in';
   var DEFAULT_CONFIG = { format: 'fmodel-config-1', models: [
+    { label: 'APIAIFree · Free AI', origin: 'https://api.apiaifree.com', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'free-ai', enabled: true },
     { label: 'DeepSeek V4', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'deepseek/deepseek-v4:free', enabled: true },
     { label: 'Zhipu GLM 5.3', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'zhipu/glm-5.3:free', enabled: true },
     { label: 'GrexLabs Auto', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'auto', enabled: true },
@@ -384,7 +385,11 @@
   };
   var CUSTOM_MODEL_PATH_RE = new RegExp('^/api/v1/[A-Za-z0-9_-]{64}/chat$');
   function isAllowedGrexModel(raw) {
-    return !!raw && raw.protocol === 'openai' && String(raw.origin || '').replace(/\/+$/, '') === GREXLABS_ORIGIN && !String(raw.key || '').trim() && !!GREXLABS_FREE_IDS[String(raw.modelId || raw.model_id || '')];
+    if (!raw || raw.protocol !== 'openai') return false;
+    var origin = String(raw.origin || '').replace(/\/+$/, '');
+    var modelId = String(raw.modelId || raw.model_id || '');
+    if (origin === 'https://api.apiaifree.com') return modelId === 'free-ai' && !String(raw.key || '').trim();
+    return origin === GREXLABS_ORIGIN && !String(raw.key || '').trim() && !!GREXLABS_FREE_IDS[modelId];
   }
   function isAllowedCustomModel(raw) {
     if (!raw || raw.protocol !== 'legacy' || !/^sl[123]$/.test(String(raw.label || '')) || !String(raw.key || '').trim()) return false;
