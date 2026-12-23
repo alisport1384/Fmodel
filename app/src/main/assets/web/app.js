@@ -1229,11 +1229,15 @@
     host.innerHTML = state.clones.map(function (c) {
       var active = state.clone && state.clone.id === c.id ? ' active' : '';
       var initial = (c.name || 'ف').trim().charAt(0);
-      return '<button class="clone-item' + active + '" data-clone="' + esc(c.id) + '" type="button">' +
+      return '<div class="clone-item' + active + '">' +
+        '<button class="clone-open" data-clone="' + esc(c.id) + '" type="button" aria-label="بازکردن ' + esc(c.name) + '">' +
         '<span class="clone-avatar">' + esc(initial) + '</span>' +
         '<span class="clone-meta"><b>' + esc(c.name) + '</b><span>' +
         (c.messages ? fa(c.messages) + ' پیام · ' : '') + fa(c.files || 0) + ' فایل · ' + timeAgo(c.updatedAt) +
-        '</span></span></button>';
+        '</span></span></button><span class="clone-actions">' +
+        '<button class="clone-action" data-space-edit="' + esc(c.id) + '" type="button" title="ویرایش نام و پرامپت" aria-label="ویرایش ' + esc(c.name) + '">✎</button>' +
+        '<button class="clone-action danger" data-space-delete="' + esc(c.id) + '" type="button" title="حذف فضا" aria-label="حذف ' + esc(c.name) + '">×</button>' +
+        '</span></div>';
     }).join('');
   }
 
@@ -1483,7 +1487,7 @@
   }
 
   function deleteSpaceFlow(id) {
-    var current = (state.storage && state.storage.rows || []).filter(function (r) { return r.id === id; })[0];
+    var current = (state.storage && state.storage.rows || []).filter(function (r) { return r.id === id; })[0] || (state.clones || []).filter(function (r) { return r.id === id; })[0];
     openSheet({
       title: 'حذف فضا',
       bodyHtml: '<p style="margin:0;font-size:13px;color:var(--text-2)">فضای «' + esc(current ? current.name : '') +
@@ -3050,6 +3054,10 @@
     $('btnNewClone').onclick = newCloneFlow;
 
     $('cloneList').addEventListener('click', function (ev) {
+      var editBtn=ev.target.closest('[data-space-edit]');
+      if(editBtn){editSpaceFlow(editBtn.getAttribute('data-space-edit'));return;}
+      var deleteBtn=ev.target.closest('[data-space-delete]');
+      if(deleteBtn){deleteSpaceFlow(deleteBtn.getAttribute('data-space-delete'));return;}
       var btn = ev.target.closest('[data-clone]');
       if (btn) openClone(btn.getAttribute('data-clone'));
     });
