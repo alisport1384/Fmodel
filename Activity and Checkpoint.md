@@ -448,3 +448,30 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - Commit محلی `26df742` و commit روی `main` با SHA `0d423a3752a62913b7fca5b894c03bcf29a8492b`؛ گزارش و کد/تست push شدند.
 - Actions run `51418410006`: **success**؛ jobهای arm64-v8a و armeabi-v7a هر دو success.
 - APKهای ساخته‌شده و بررسی‌شده: `/home/user/Fmodel-arm64-v8a.apk` (125081 bytes، SHA-256 `42cde397c1e488a63a7edba3332659da4e6d7ccf92b401ebdbc79f9ac59053c4`) و `/home/user/Fmodel-armeabi-v7a.apk` (125079 bytes، SHA-256 `1d72f82283a483ff57ea7d7e910867aaa5a34bd78fc5edbd208b3e83e574260a`). بررسی archive هر دو APK، وجود `api.apiaifree.com` و `free-ai` در JS داخل APK را تأیید کرد.
+
+---
+
+## Checkpoint 17: ممیزی دسترسی جست‌وجوی وب برای APIAIFree در Fmodel
+
+### ۱۷٫۱ درخواست کامل و ترتیب کار
+- سؤال کاربر: آیا `https://api.apiaifree.com` خودش جستجوی وب می‌کند یا به ابزار جستجو دسترسی دارد؟ کاربر گفته در حال حاضر ندارد و خواسته بررسی شود.
+- طبق روند خواسته‌شده، ابتدا جستجوی وب دربارهٔ مستندات search/tool/function calling همین API انجام شد؛ سپس مستند رسمی خوانده شد؛ پس از آن کد اپ بررسی و مسیر جستجو با تست منطقی سنجیده شد.
+
+### ۱۷٫۲ مستند API و مثال نقض
+- جستجوی مستقیم در دامنهٔ docs برای «web search / tools / function calling» نتیجهٔ اختصاصی نداشت؛ جستجوی وب گسترده‌تر و سپس صفحهٔ رسمی `https://apiaifree.com/docs` بررسی شد.
+- مستند رسمی API مسیرهای `/v1/chat/completions`، `/ask`، `/v1/completions`، `/v1/models` و `/health` را مستند می‌کند. فهرست request fields چت شامل `messages`, `model`, sampling controls, `stream`, `reasoning`, `response_format` است؛ فیلد OpenAI `tools` یا ابزار search وب/native browsing و endpoint جستجوی وب در سند وجود ندارد. modalities هم text-in/text-out ذکر شده‌اند.
+- بنابراین فرضیهٔ «خود سرویس APIAIFree یک web-search داخلی دارد» با مستند فعلی **تأیید نمی‌شود**؛ نشانهٔ خلاف آن این است که API، endpointها و پارامترهایش را کامل فهرست کرده اما search/tool calling را ندارد. نتیجه دقیق: **مدل به‌تنهایی وب را بازدید/جستجو نمی‌کند و native search/function-calling از این API برای این اپ مستند یا پیکربندی نشده است.**
+- منبع رسمی: [APIAIFree docs](https://apiaifree.com/docs). خلاصهٔ جستجوی وب: [نتیجهٔ API docs](https://apiaifree.com/).
+
+### ۱۷٫۳ مثال نقض: لایهٔ اپ جدا از API مدل است
+- در کد خود Fmodel، جستجوی وب جداگانه در `performWebSearch()` اجرا می‌شود (EdgeSearch و سپس Tavily fallback)؛ اجرای ابزار `web_search` در `execLocalTool()` نیز همین تابع اپ را صدا می‌زند. این جستجو به قابلیت داخلی APIAIFree وابسته نیست.
+- `runChatLoop()` پیش از تماس با مدل، اگر درخواست صریحاً جستجو/سرچ/بگرد بخواهد، `shouldPreSearch()` را true می‌کند؛ برای سوال تازه/امروز هم وقتی مدل انتخابی index 0 (APIAIFree) است، مسیر pre-search فعال می‌شود. نتایج با URLها به پیام مدل افزوده می‌شوند و از مدل خواسته می‌شود بر پایهٔ آن‌ها پاسخ دهد.
+- قرارداد متنی ابزار `web_search` هم در راهنمای سیستم اپ آمده و حلقهٔ محلی Fmodel می‌تواند بلوک ابزار مدل را پارس و اجرا کند. این «ابزار خود اپ» است، نه قابلیت provider؛ APIAIFree لازم نیست سرچ را اجرا کند.
+- تست منطقی مستقیم با `selectedModel=0` برای فارسی «جستجوی وب درباره نرخ امروز» و انگلیسی `Search the web for latest API docs` نشان داد `explicitWebSearchRequest=true` و `shouldPreSearch=true`. تست «آخرین تغییرات امروز» و `latest news today` نیز برای index 0 pre-search را true کرد.
+- نتیجهٔ مثال نقض: گزارهٔ «این مدل در اپ اصلاً دسترسی به جستجو ندارد» **برای جستجوی صریح نادرست است**؛ اپ خودش قبل از درخواست به مدل سرچ می‌کند و نتیجه را context می‌کند. اما گزارهٔ «خود API مدل native search دارد» همچنان **تأییدنشده/فاقد سند** است.
+
+### ۱۷٫۴ جمع‌بندی کاربردی
+- اگر منظور جستجوی ذاتی خود APIAIFree باشد: **خیر، مستنداتش چنین قابلیتی را نشان نمی‌دهند.**
+- اگر منظور تجربه در Fmodel باشد: **بله، در نسخهٔ فعلی Fmodel ابزار جداگانهٔ خود اپ دارد**؛ درخواست صریح جستجو را اپ اجرا می‌کند و نتیجه را برای پاسخ به APIAIFree می‌دهد. جستجوی خودکار اطلاعات تازه هم برای مدل انتخاب‌شدهٔ APIAIFree فعال است.
+- هیچ تغییری در کد لازم نشد؛ پیاده‌سازی موجود مسیر را دارد. این بررسی به‌تنهایی تضمین نمی‌کند سرویس EdgeSearch/Tavily در هر لحظه آنلاین یا دارای نتیجه باشد؛ در صورت شکست جستجو، پاسخ باید آن را به‌عنوان شکست ابزار تلقی کند، نه ادعای جستجوی موفق.
+- تست آفلاین selector/helperها موفق بود؛ پاسخ واقعی سرچ در این checkpoint انجام نشد (برای پاسخ به سؤال قابلیت، تست endpointهای خود اپ یا فراخوانی provider لازم نبود). نتیجهٔ تست واقعی API قبلی فقط ثابت می‌کند چت API کار می‌کند، نه search را.
