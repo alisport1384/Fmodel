@@ -979,9 +979,17 @@
   }
   function needsWorkspaceTools(text) {
     var t = String(text || '');
-    var nouns = '(?:فایل|پوشه|فضای\\s*کاری|workspace|folder|document|clone|کلون)';
+    var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون)';
     var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|حذف\\s*کن|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|search|read|write|save|create|delete|share|list)';
     return new RegExp(nouns + '.{0,35}' + actions + '|' + actions + '.{0,35}' + nouns, 'i').test(t);
+  }
+  function canUseWorkspaceTool(text, tool) {
+    if (!/^ws_/.test(String(tool || ''))) return true;
+    if (!needsWorkspaceTools(text)) return false;
+    if (tool !== 'ws_new_clone') return true;
+    var t = String(text || '');
+    var createIntent = /(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)/i;
+    return createIntent.test(t);
   }
   function isModelNameEcho(text) {
     var value = String(text || '').trim().toLowerCase().replace(/[\s*_`]/g, '').replace(/[^a-z0-9:/.-]/g, '');
@@ -2030,6 +2038,12 @@
       // execute one local tool per round (the contract asks the model for one block)
       var call = toolCalls[0];
       logDiagnostic('tool-call', { tool: call.tool, path: call.args && call.args.path || '', query: call.args && call.args.query || '' });
+      if (/^ws_/.test(call.tool) && !canUseWorkspaceTool(userText, call.tool)) {
+        logDiagnostic('tool-ignored', { tool: call.tool, reason: 'no-explicit-workspace-intent' });
+        onTool('ابزار فضای کاری اجرا نشد؛ درخواست شما کار با فایل یا ساخت فضا نبود.', false);
+        transcript += '\n[کنترل دسترسی اپ] این درخواست کاربر مجوز کار با فایل/فضای کاری یا ساخت فضای جدید را نداده است. ابزار فضای کاری اجرا نکن؛ مستقیم به درخواست پاسخ بده.';
+        continue;
+      }
       var result = await execLocalTool(call, state.clone.id);
       logDiagnostic('tool-result', { tool: call.tool, ok: !!result.ok, error: result.error || '' });
       onTool(toolSummary(result), !!result.ok);
@@ -3336,6 +3350,7 @@
       explicitWebSearchRequest: explicitWebSearchRequest,
       isIdentityQuestion: isIdentityQuestion,
       needsWorkspaceTools: needsWorkspaceTools,
+      canUseWorkspaceTool: canUseWorkspaceTool,
       isModelNameEcho: isModelNameEcho,
       healthSectionHtml: healthSectionHtml,
       isAllowedGrexModel: isAllowedGrexModel,

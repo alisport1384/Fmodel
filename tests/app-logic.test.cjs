@@ -32,6 +32,14 @@ test('formats the deployed EdgeSearch snippets response and keeps source URLs', 
   assert.strictEqual(app.formatEdgeSearchResults({results:[]}), '');
 });
 
+test('workspace tools require relevant user intent; creating a space needs explicit creation intent', () => {
+  assert.strictEqual(app.canUseWorkspaceTool('سلام، خوبی؟', 'ws_new_clone'), false);
+  assert.strictEqual(app.canUseWorkspaceTool('این موضوع را توضیح بده', 'ws_list'), false);
+  assert.strictEqual(app.canUseWorkspaceTool('فضای جدید بساز به نام آزمایش', 'ws_new_clone'), true);
+  assert.strictEqual(app.canUseWorkspaceTool('در فایل notes.md بنویس سلام', 'ws_write'), true);
+  assert.strictEqual(app.canUseWorkspaceTool('جستجوی وب درباره هوا', 'web_search'), true);
+});
+
 test('APIAIFree is an allowed keyless OpenAI-compatible model in defaults and auto pool', () => {
   const model = app.defaultModels.find(m => m.origin === 'https://api.apiaifree.com');
   assert.ok(model, 'provider exists in the default model list');
