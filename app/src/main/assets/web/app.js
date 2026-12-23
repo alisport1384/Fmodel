@@ -940,7 +940,7 @@
     var data = typeof payload === 'string' ? JSON.parse(payload) : (payload || {});
     var rows = data.results || data.items || [];
     if (!Array.isArray(rows)) return '';
-    return rows.slice(0, 6).map(function (r, i) {
+    return rows.slice(0, 8).map(function (r, i) {
       return (i + 1) + '. ' + (r.title || '') + '\n' + (r.url || '') + '\n' + String(r.content || r.snippet || (Array.isArray(r.snippets) ? r.snippets.join('\n') : '') || '').slice(0, 900);
     }).join('\n\n');
   }
@@ -1198,7 +1198,7 @@
   function ironNorm(raw,date){var cat=String(raw.category||raw.product_name||'');var p=IRON_PRODUCTS.find(function(x){return x.aliases.some(function(a){return cat.toLowerCase().includes(a.toLowerCase());})||cat.includes(x.key);});if(!p)return null;var price=Number(String(raw.raw_price||raw.price||'').replace(/[^0-9.]/g,''));if(!price)return null;var cur=String(raw.currency||'');var unit=String(raw.price_unit||raw.unit||'');var toman=/ریال|rial/i.test(cur)?price/10:/تومان|toman/i.test(cur)?price:null;var w=Number(raw.unit_weight_kg||raw.weight_kg)||null, per=Number(raw.weight_kg_per_m)||null;var dia=Number(raw.diameter_mm)||0,len=Number(raw.length_m)||0;if(!per&&p.key==='میلگرد'&&dia)per=dia*dia/162.2;if(!w&&per&&len)w=per*len;var kg=null;if(toman!=null){if(/kg|کیلو/i.test(unit))kg=toman;else if(/تن|ton/i.test(unit))kg=toman/1000;else if(/متر|meter/i.test(unit)&&per)kg=toman/per;else if(/شاخه|عدد|قطعه|piece|sheet|ورق/i.test(unit)&&w)kg=toman/w;}return {category:p.key,product_name:String(raw.product_name||raw.name||p.key),specs:raw.specs||{},factory:raw.factory||raw.manufacturer||'',production_location:raw.production_location||raw.city||'',raw_price:price,currency:cur,price_unit:unit,weight_kg:w,weight_kg_per_m:per,price_per_kg_toman:kg,source_name:raw.source_name||raw.source||'',source_url:raw.source_url||'',observed_date:raw.observed_date||date,run_date:date,evidence:raw.evidence||'',calculation_note:kg==null?'قیمت/وزن/واحد کافی برای تبدیل موجود نیست':'تبدیل با واحد اعلامی و وزن مبنا'};}
   var IRON_RUN_STATE='آهن-وضعیت-اجرا.json';
   function ironResumeState(saved,today){
-    if(!saved||saved.runDate!==today||saved.done)return {runDate:today,phase:'search',evidence:[],fresh:null,extractIndex:0,done:false};
+    if(!saved||saved.runDate!==today||saved.done||saved.sourceMode!=='internet-search-v1')return {runDate:today,sourceMode:'internet-search-v1',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false};
     if(saved.phase==='extract'){
       if(!Number.isInteger(saved.extractIndex)||saved.extractIndex<0)saved.extractIndex=0;
       if(!Array.isArray(saved.fresh))saved.fresh=[];
@@ -1225,17 +1225,6 @@
     throw Error('مدل خروجی JSON معتبر برای قیمت‌ها نداد. جستجوها ذخیره شده‌اند؛ Play بعدی از مرحلهٔ استخراج دوباره تلاش می‌کند.');
   }
   function ironResponseText(data){return data&& (data.answer||data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content)||'';}
-  function ironRelevantSources(sources,product){
-    var aliases=product.aliases||[];
-    return (sources||[]).filter(function(item){return item&&item.readable;}).map(function(item){
-      var name=String(item.name||''),title=String(item.title||''),matched=String(item.matched_product||''),targets=Array.isArray(item.targets)?item.targets.join(' '):String(item.targets||''),content=String(item.contact||item.readable_content||item.page_content||item.content||item.text||item.description||'');
-      var head=(name+' '+title+' '+matched+' '+targets).toLowerCase(),body=content.toLowerCase(),score=0;
-      aliases.forEach(function(alias){var term=String(alias).toLowerCase();if(!term)return;if(head.includes(term))score+=6;if(body.includes(term))score+=2;if(matched.toLowerCase().includes(term))score+=8;});
-      if(item.has_table)score+=3;
-      if(/قیمت|تومان|ریال|price/i.test(content))score+=2;
-      return {score:score,item:item,name:name,title:title,matched:matched,content:content};
-    }).filter(function(row){return row.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).map(function(row){var item=row.item;return {name:row.name.slice(0,90),title:row.title.slice(0,120),matched_product:row.matched.slice(0,100),url:String(item.url||item.source_url||'').slice(0,300),content:row.content.slice(0,1800)};});
-  }
   async function ironExtractBatch(prompt,say){
     var response=await Router.request(function(model){return buildIronRequest(model,prompt);},{timeout:120000,sideEffect:false});
     var tried=Object.create(null),records=null,lastError=null,answer='';
@@ -1283,18 +1272,20 @@
       if(runState!==priorState)await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
       say(runState.phase==='search'?'دریافت فهرست منابع…':'ادامه از مرحلهٔ '+(runState.phase==='extract'?'استخراج':'ذخیره')+'…');
       if(runState.phase==='search'){
-        var sr=await transmit({url:'https://qwen.alisport0.qzz.io/api/sources?readable=1',init:{method:'GET'}},40000);
-        if(!sr.ok)throw Error('دریافت منابع ناموفق HTTP '+sr.status);
-        var sourceData=JSON.parse(sr.text),sources=Array.isArray(sourceData.sources)?sourceData.sources:[];
         for(var i=runState.evidence.length;i<IRON_PRODUCTS.length;i++){
-          var product=IRON_PRODUCTS[i];
-          say('ادامهٔ جستجو: '+product.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');
-          var search=await performWebSearch('قیمت روز '+product.key+' بازار سراسری ایران تومان هر کیلو '+today);
-          var matches=ironRelevantSources(sources,product);
-          runState.evidence.push({category:product.key,fields:product.fields,api_sources:matches,web_search:search.ok?String(search.text||'').slice(0,7000):'جستجو ناموفق: '+search.error});
+          var product=IRON_PRODUCTS[i],search=null;
+          say('جستجوی اینترنتی: '+product.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');
+          var query='قیمت امروز '+product.key+' '+product.aliases.join(' ')+' بازار آهن ایران کارخانه جدول قیمت '+today;
+          for(var attempt=0;attempt<3;attempt++){
+            search=await performWebSearch(query);
+            if(search.ok&&String(search.text||'').trim())break;
+            if(attempt<2)await sleep(700*(attempt+1));
+          }
+          if(!search||!search.ok||!String(search.text||'').trim())throw Error('جستجوی اینترنتی برای «'+product.key+'» پاسخ قابل‌استفاده نداد؛ با Play بعدی همین دسته دوباره جستجو می‌شود.');
+          runState.evidence.push({category:product.key,fields:product.fields,web_source:search.source||'internet',web_search:String(search.text||'').slice(0,8000)});
           await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
         }
-        runState.phase='extract';
+        runState.phase='extract';runState.extractIndex=0;runState.fresh=[];
         await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
       }
       if(runState.phase==='extract'){
@@ -1302,7 +1293,7 @@
         if(!Array.isArray(runState.fresh))runState.fresh=[];
         for(var ex=runState.extractIndex;ex<IRON_PRODUCTS.length;ex++){
           var product=IRON_PRODUCTS[ex];
-          var productEvidence=runState.evidence.find(function(item){return item.category===product.key;})||{category:product.key,api_sources:[],web_search:''};
+          var productEvidence=runState.evidence.find(function(item){return item.category===product.key;})||{category:product.key,web_source:'internet',web_search:''};
           say('استخراج مرحله‌ای: '+product.key+' ('+(ex+1)+'/'+IRON_PRODUCTS.length+')');
           var prompt='فقط یک JSON معتبر با قالب {"records":[...]} برگردان؛ هیچ توضیح یا Markdown ننویس. فقط قیمت‌های صریح و مستند همین دسته را استخراج کن؛ چیزی حدس نزن. اگر قیمت معتبر نیست records را خالی بگذار. هر رکورد: category, product_name, specs, factory, production_location, raw_price, currency, price_unit, unit_weight_kg, weight_kg_per_m, source_name, source_url, observed_date, evidence. category باید دقیقاً برابر '+JSON.stringify(product.key)+' باشد.\nمشخصات دسته: '+JSON.stringify(product)+'\nشواهد همین دسته: '+JSON.stringify(productEvidence);
           var records=await ironExtractBatch(prompt,say);
@@ -3483,7 +3474,6 @@
       buildIronRequest: buildIronRequest,
       parseIronRecords: parseIronRecords,
       ironResponseText: ironResponseText,
-      ironRelevantSources: ironRelevantSources,
       defaultModels: DEFAULT_CONFIG.models
     };
   }

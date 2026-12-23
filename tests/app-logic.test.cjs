@@ -23,6 +23,12 @@ function test(name, fn) {
   catch (e) { console.error('FAIL  ' + name + '\n      ' + e.message); process.exitCode = 1; }
 }
 
+test('formats up to eight internet search results for iron research', () => {
+  const text = app.formatEdgeSearchResults({results:Array.from({length:10},(_,i)=>({title:'Result '+i,url:'https://example.org/'+i,snippet:'price evidence'}))});
+  assert.ok(text.includes('Result 7'));
+  assert.ok(!text.includes('Result 8'));
+});
+
 test('formats the deployed EdgeSearch snippets response and keeps source URLs', () => {
   const text = app.formatEdgeSearchResults({query:'demo',results:[{title:'Example',url:'https://example.org',snippets:['first snippet','second snippet'],engines:['bing']}]});
   assert.ok(text.includes('Example'));
@@ -85,11 +91,12 @@ test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () =>
 });
 
 test('iron Play resumes saved work after interruption instead of resetting completed stages', () => {
-  const pending = {runDate:'2026-12-22',phase:'extract',evidence:[{category:'میلگرد'}],fresh:null,done:false};
+  const pending = {runDate:'2026-12-22',sourceMode:'internet-search-v1',phase:'extract',evidence:[{category:'میلگرد'}],fresh:null,done:false};
   assert.strictEqual(app.ironResumeState(pending,'2026-12-22'), pending);
   assert.strictEqual(pending.extractIndex, 0);
-  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',phase:'done',done:true},'2026-12-22'), {runDate:'2026-12-22',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
-  assert.deepStrictEqual(app.ironResumeState(pending,'2026-12-23'), {runDate:'2026-12-23',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
+  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',sourceMode:'registry-v0',phase:'extract',evidence:[{category:'ورق'}],done:false},'2026-12-22'), {runDate:'2026-12-22',sourceMode:'internet-search-v1',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
+  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',phase:'done',done:true},'2026-12-22'), {runDate:'2026-12-22',sourceMode:'internet-search-v1',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
+  assert.deepStrictEqual(app.ironResumeState(pending,'2026-12-23'), {runDate:'2026-12-23',sourceMode:'internet-search-v1',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
 });
 
 test('iron extractor sends legacy models the required non-empty message field', () => {
@@ -101,18 +108,6 @@ test('iron extractor sends legacy models the required non-empty message field', 
   assert.strictEqual(legacy.init.headers.Authorization, 'Bearer test');
   const openai = app.buildIronRequest({protocol:'openai',origin:'https://api.example',path:'/v1/chat/completions',key:'',modelId:'example'}, 'prompt');
   assert.strictEqual(JSON.parse(openai.init.body).messages[0].content, 'prompt');
-});
-
-test('iron source matching passes real source text and ranking-relevant content to the model', () => {
-  const product = {aliases:['میلگرد','rebar']};
-  const rows = app.ironRelevantSources([
-    {readable:true,name:'فهرست قیمت میلگرد',title:'قیمت روز',contact:'میلگرد ۱۴ آجدار، هر کیلو ۳۲۰۰۰ تومان',url:'https://example.org/a',has_table:true},
-    {readable:true,name:'خبر عمومی',title:'بازار',contact:'بدون ارتباط با کالا',url:'https://example.org/b'},
-    {readable:false,name:'میلگرد',contact:'قیمت ۹۹۹ تومان',url:'https://example.org/c'}
-  ], product);
-  assert.strictEqual(rows.length, 1);
-  assert.ok(rows[0].content.includes('۳۲۰۰۰ تومان'));
-  assert.strictEqual(rows[0].url, 'https://example.org/a');
 });
 
 test('iron extractor tolerates JSON fences and a short prose preamble', () => {
