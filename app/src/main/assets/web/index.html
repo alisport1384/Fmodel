@@ -44,7 +44,6 @@
         <span id="topSub">فضای هوشمند شخصی</span>
       </div>
       <button class="icon-btn" id="btnQuickNew" type="button" aria-label="فضای جدید" title="فضای جدید">＋</button>
-      <button class="btn primary sm" id="btnIronPlay" type="button" title="اجرای به‌روزرسانی آهن">▶ آهن</button>
       <select id="activeModelSelect" class="model-select" aria-label="انتخاب مدل" title="انتخاب مدل"></select>
       <div class="model-chip" id="modelChip" title="وضعیت مدل">
         <span class="dot"></span>
@@ -124,9 +123,6 @@
           <button class="tool-card" data-tool="status" type="button">
             <span class="t-ico">🩺</span><span><b>سلامت سرویس</b><span>وضعیت لایه‌های سرویس را ببین.</span></span>
           </button>
-          <button class="tool-card" data-tool="iron" type="button">
-            <span class="t-ico">🏭</span><span><b>آهن · اجرا / Play</b><span>منابع را بگیر، قیمت‌ها را با واحد و وزن راستی‌آزمایی کن و RAG محلی و جدول HTML را به‌روز کن.</span></span>
-          </button>
         </div>
 
         <div class="card" id="toolPanel" style="display:none">
@@ -142,10 +138,10 @@
       <div class="page">
         <div class="page-head"><h2>کارهای قابل انجام</h2><p>دستورالعمل‌ها را با عنوان و در صورت نیاز پرامپت ذخیره کن؛ هر مورد را هر وقت خواستی اجرا کن.</p></div>
         <div class="card">
-          <h3>کار تازه</h3>
+          <h3 id="todoFormTitle">کار تازه</h3>
           <div class="field"><label for="todoTitle">عنوان</label><input id="todoTitle" placeholder="مثلاً گزارش روزانه"></div>
           <div class="field"><label for="todoPrompt">پرامپت / درخواست</label><textarea id="todoPrompt" placeholder="اختیاری؛ اگر خالی باشد خود عنوان به مدل فرستاده می‌شود."></textarea></div>
-          <div class="row"><button class="btn primary sm" id="todoSave" type="button">ذخیرهٔ دستورالعمل</button></div>
+          <div class="row"><button class="btn primary sm" id="todoSave" type="button">ذخیرهٔ دستورالعمل</button><button class="btn sm" id="todoCancel" type="button" hidden>لغو ویرایش</button></div>
           <p class="todo-note">با دکمهٔ اجرا، عنوان یا پرامپت به‌عنوان پیام برای مدل فرستاده می‌شود.</p>
         </div>
         <div class="card"><h3>فهرست کارها</h3><div id="todoList"></div></div>

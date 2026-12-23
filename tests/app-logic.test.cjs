@@ -23,12 +23,6 @@ function test(name, fn) {
   catch (e) { console.error('FAIL  ' + name + '\n      ' + e.message); process.exitCode = 1; }
 }
 
-test('formats up to eight internet search results for iron research', () => {
-  const text = app.formatEdgeSearchResults({results:Array.from({length:10},(_,i)=>({title:'Result '+i,url:'https://example.org/'+i,snippet:'price evidence'}))});
-  assert.ok(text.includes('Result 7'));
-  assert.ok(!text.includes('Result 8'));
-});
-
 test('formats the deployed EdgeSearch snippets response and keeps source URLs', () => {
   const text = app.formatEdgeSearchResults({query:'demo',results:[{title:'Example',url:'https://example.org',snippets:['first snippet','second snippet'],engines:['bing']}]});
   assert.ok(text.includes('Example'));
@@ -36,6 +30,14 @@ test('formats the deployed EdgeSearch snippets response and keeps source URLs', 
   assert.ok(text.includes('first snippet'));
   assert.ok(text.includes('\nhttps://example.org\n'), 'search result lines use real newline separators');
   assert.strictEqual(app.formatEdgeSearchResults({results:[]}), '');
+});
+
+test('todos can edit their prompt/title and remove the selected item', () => {
+  const existing = [{id:'task-1',title:'Old',prompt:'old prompt',enabled:false},{id:'task-2',title:'Keep',prompt:''}];
+  const edited = app.upsertTodo(existing,{id:'task-1',title:'New',prompt:'new prompt'});
+  assert.deepStrictEqual(edited[0],{id:'task-1',title:'New',prompt:'new prompt',enabled:false});
+  assert.strictEqual(existing[0].prompt,'old prompt');
+  assert.deepStrictEqual(app.removeTodo(edited,'task-1'),[{id:'task-2',title:'Keep',prompt:''}]);
 });
 
 test('empty stale device search values do not mask build-time EdgeSearch or Tavily config', () => {
@@ -88,32 +90,6 @@ test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () =>
   assert.strictEqual(app.isAllowedCustomModel({label:'sl1',origin:'https://attacker.example',path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), false);
   assert.strictEqual(app.isAllowedCustomModel({label:'sl1',origin:origins[0],path:'/api/v1/short/chat',key:'present',protocol:'legacy'}), false);
   assert.strictEqual(app.isAllowedCustomModel({label:'sl4',origin:origins[0],path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), false);
-});
-
-test('iron Play resumes saved work after interruption instead of resetting completed stages', () => {
-  const pending = {runDate:'2026-12-22',sourceMode:'internet-search-v1',phase:'extract',evidence:[{category:'میلگرد'}],fresh:null,done:false};
-  assert.strictEqual(app.ironResumeState(pending,'2026-12-22'), pending);
-  assert.strictEqual(pending.extractIndex, 0);
-  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',sourceMode:'registry-v0',phase:'extract',evidence:[{category:'ورق'}],done:false},'2026-12-22'), {runDate:'2026-12-22',sourceMode:'internet-search-v1',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
-  assert.deepStrictEqual(app.ironResumeState({runDate:'2026-12-22',phase:'done',done:true},'2026-12-22'), {runDate:'2026-12-22',sourceMode:'internet-search-v1',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
-  assert.deepStrictEqual(app.ironResumeState(pending,'2026-12-23'), {runDate:'2026-12-23',sourceMode:'internet-search-v1',phase:'search',evidence:[],fresh:null,extractIndex:0,done:false});
-});
-
-test('iron extractor sends legacy models the required non-empty message field', () => {
-  const legacy = app.buildIronRequest({protocol:'legacy',origin:'https://worker.example',path:'/chat',key:'test'}, 'extract iron prices');
-  const payload = JSON.parse(legacy.init.body);
-  assert.strictEqual(payload.message, 'extract iron prices');
-  assert.deepStrictEqual(payload.history, []);
-  assert.strictEqual(payload.messages, undefined);
-  assert.strictEqual(legacy.init.headers.Authorization, 'Bearer test');
-  const openai = app.buildIronRequest({protocol:'openai',origin:'https://api.example',path:'/v1/chat/completions',key:'',modelId:'example'}, 'prompt');
-  assert.strictEqual(JSON.parse(openai.init.body).messages[0].content, 'prompt');
-});
-
-test('iron extractor tolerates JSON fences and a short prose preamble', () => {
-  assert.deepStrictEqual(app.parseIronRecords('```json\n{"records":[{"category":"میلگرد"}]}\n```'), [{category:'میلگرد'}]);
-  assert.deepStrictEqual(app.parseIronRecords('نتیجه:\n{"records":[{"category":"ورق"}]}'), [{category:'ورق'}]);
-  assert.throws(() => app.parseIronRecords('پاسخ متنی بدون JSON'), /JSON معتبر/);
 });
 
 test('default catalog contains only the 30 keyless GrexLabs zero-price IDs', () => {
