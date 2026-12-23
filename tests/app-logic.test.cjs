@@ -103,6 +103,18 @@ test('iron extractor sends legacy models the required non-empty message field', 
   assert.strictEqual(JSON.parse(openai.init.body).messages[0].content, 'prompt');
 });
 
+test('iron source matching passes real source text and ranking-relevant content to the model', () => {
+  const product = {aliases:['میلگرد','rebar']};
+  const rows = app.ironRelevantSources([
+    {readable:true,name:'فهرست قیمت میلگرد',title:'قیمت روز',contact:'میلگرد ۱۴ آجدار، هر کیلو ۳۲۰۰۰ تومان',url:'https://example.org/a',has_table:true},
+    {readable:true,name:'خبر عمومی',title:'بازار',contact:'بدون ارتباط با کالا',url:'https://example.org/b'},
+    {readable:false,name:'میلگرد',contact:'قیمت ۹۹۹ تومان',url:'https://example.org/c'}
+  ], product);
+  assert.strictEqual(rows.length, 1);
+  assert.ok(rows[0].content.includes('۳۲۰۰۰ تومان'));
+  assert.strictEqual(rows[0].url, 'https://example.org/a');
+});
+
 test('iron extractor tolerates JSON fences and a short prose preamble', () => {
   assert.deepStrictEqual(app.parseIronRecords('```json\n{"records":[{"category":"میلگرد"}]}\n```'), [{category:'میلگرد'}]);
   assert.deepStrictEqual(app.parseIronRecords('نتیجه:\n{"records":[{"category":"ورق"}]}'), [{category:'ورق'}]);

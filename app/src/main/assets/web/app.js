@@ -1225,30 +1225,51 @@
     throw Error('مدل خروجی JSON معتبر برای قیمت‌ها نداد. جستجوها ذخیره شده‌اند؛ Play بعدی از مرحلهٔ استخراج دوباره تلاش می‌کند.');
   }
   function ironResponseText(data){return data&& (data.answer||data.choices&&data.choices[0]&&data.choices[0].message&&data.choices[0].message.content)||'';}
+  function ironRelevantSources(sources,product){
+    var aliases=product.aliases||[];
+    return (sources||[]).filter(function(item){return item&&item.readable;}).map(function(item){
+      var name=String(item.name||''),title=String(item.title||''),matched=String(item.matched_product||''),targets=Array.isArray(item.targets)?item.targets.join(' '):String(item.targets||''),content=String(item.contact||item.readable_content||item.page_content||item.content||item.text||item.description||'');
+      var head=(name+' '+title+' '+matched+' '+targets).toLowerCase(),body=content.toLowerCase(),score=0;
+      aliases.forEach(function(alias){var term=String(alias).toLowerCase();if(!term)return;if(head.includes(term))score+=6;if(body.includes(term))score+=2;if(matched.toLowerCase().includes(term))score+=8;});
+      if(item.has_table)score+=3;
+      if(/قیمت|تومان|ریال|price/i.test(content))score+=2;
+      return {score:score,item:item,name:name,title:title,matched:matched,content:content};
+    }).filter(function(row){return row.score>0;}).sort(function(a,b){return b.score-a.score;}).slice(0,6).map(function(row){var item=row.item;return {name:row.name.slice(0,90),title:row.title.slice(0,120),matched_product:row.matched.slice(0,100),url:String(item.url||item.source_url||'').slice(0,300),content:row.content.slice(0,1800)};});
+  }
   async function ironExtractBatch(prompt,say){
     var response=await Router.request(function(model){return buildIronRequest(model,prompt);},{timeout:120000,sideEffect:false});
-    if(!response.ok){logDiagnostic('iron-extractor-model-error',{code:response.code||'',status:response.status||0,model:config.models[response.index]?config.models[response.index].label:'',message:response.error||''});throw Error(response.error||'مدل استخراج ناموفق');}
-    var tried=Object.create(null);if(Number.isInteger(response.index))tried[response.index]=true;
-    var answer=ironResponseText(response.data),records=null,lastParseError=null;
-    try{records=parseIronRecords(answer);}catch(e){lastParseError=e;}
-    if(records)return records;
-    say('پاسخ JSON نبود؛ یک‌بار از مدل می‌خواهم فقط قالب JSON را اصلاح کند…');
-    var repairPrompt='پاسخ زیر خروجی JSON معتبر نیست. آن را فقط به شیء JSON با قالب {"records":[...]} تبدیل کن؛ متن توضیحی و Markdown ننویس. فقط داده‌های صریح پاسخ را حفظ کن، چیزی را حدس نزن و اگر دادهٔ قیمت معتبر ندارد records را خالی بگذار.\nپاسخ قبلی:\n'+String(answer).slice(0,8000);
-    var repaired=await Router.request(function(model){return buildIronRequest(model,repairPrompt);},{timeout:90000,sideEffect:false});
-    if(repaired.ok){if(Number.isInteger(repaired.index))tried[repaired.index]=true;try{records=parseIronRecords(ironResponseText(repaired.data));}catch(e){lastParseError=e;}}
-    if(records)return records;
-    for(var i=0;i<config.models.length;i++){
-      var candidate=config.models[i];
-      if(!/^sl[123]$/.test(candidate.label)||tried[i])continue;
-      tried[i]=true;say('خروجی JSON نگرفتیم؛ امتحان '+candidate.label+' برای همین دسته…');
+    var tried=Object.create(null),records=null,lastError=null,answer='';
+    if(Number.isInteger(response.index))tried[response.index]=true;
+    if(response.ok){
+      answer=ironResponseText(response.data);
+      try{records=parseIronRecords(answer);}catch(e){lastError=e;}
+      if(records)return records;
+      say('پاسخ JSON نبود؛ یک‌بار از همان مدل قالب JSON خواسته می‌شود…');
+      var repairPrompt='پاسخ زیر خروجی JSON معتبر نیست. آن را فقط به شیء JSON با قالب {"records":[...]} تبدیل کن؛ متن توضیحی و Markdown ننویس. فقط داده‌های صریح پاسخ را حفظ کن، چیزی را حدس نزن و اگر دادهٔ معتبر ندارد records را خالی بگذار.\nپاسخ قبلی:\n'+String(answer).slice(0,8000);
+      var repaired=await Router.request(function(model){return buildIronRequest(model,repairPrompt);},{timeout:90000,sideEffect:false});
+      if(Number.isInteger(repaired.index))tried[repaired.index]=true;
+      if(repaired.ok){try{records=parseIronRecords(ironResponseText(repaired.data));}catch(e){lastError=e;}}
+      else lastError=Error(repaired.error||'درخواست اصلاح پاسخ ناموفق بود.');
+      if(records)return records;
+    }else{
+      lastError=Error(response.error||'درخواست استخراج ناموفق بود.');
+      logDiagnostic('iron-extractor-model-error',{code:response.code||'',status:response.status||0,model:config.models[response.index]?config.models[response.index].label:'',message:response.error||''});
+    }
+    var custom=[];
+    for(var i=0;i<config.models.length;i++)if(/^sl[123]$/.test(config.models[i].label)&&!tried[i])custom.push({model:config.models[i],index:i});
+    var selectedOrder=Router.selected>=0?Router.selected:Router.active;
+    custom.sort(function(a,b){return (a.index===selectedOrder?-1:0)-(b.index===selectedOrder?-1:0);});
+    for(var ci=0;ci<custom.length;ci++){
+      var candidate=custom[ci].model;say('ادامهٔ استخراج همین دسته با '+candidate.label+'…');
       try{
         var res=await transmit(buildIronRequest(candidate,prompt),120000);
-        if(!res.ok)continue;
-        var data=JSON.parse(res.text||'{}');records=parseIronRecords(ironResponseText(data));
-        if(records)return records;
-      }catch(e){lastParseError=e;}
+        if(!res.ok){lastError=Error('مدل '+candidate.label+' پاسخ HTTP '+res.status+' داد.');continue;}
+        var data=JSON.parse(res.text||'{}');
+        records=parseIronRecords(ironResponseText(data));
+        return records;
+      }catch(e){lastError=e;}
     }
-    throw lastParseError||Error('هیچ‌یک از مدل‌ها JSON معتبر برای این دسته برنگرداند.');
+    throw lastError||Error('مدل‌های sl نتوانستند خروجی JSON معتبر برای این دسته برگردانند.');
   }
   async function runIronUpdate(out){
     if(ironBusy)return;ironBusy=true;
@@ -1269,8 +1290,8 @@
           var product=IRON_PRODUCTS[i];
           say('ادامهٔ جستجو: '+product.key+' ('+(i+1)+'/'+IRON_PRODUCTS.length+')');
           var search=await performWebSearch('قیمت روز '+product.key+' بازار سراسری ایران تومان هر کیلو '+today);
-          var matches=sources.filter(function(item){return item.readable&&product.aliases.some(function(alias){return ((item.name||'')+' '+(item.title||'')+' '+(item.matched_product||'')).toLowerCase().includes(alias.toLowerCase());});}).slice(0,2).map(function(item){return {name:String(item.name||'').slice(0,90),title:String(item.title||'').slice(0,120),url:String(item.url||item.source_url||'').slice(0,300),snippet:String(item.snippet||item.description||item.content||item.text||'').slice(0,260)};});
-          runState.evidence.push({category:product.key,fields:product.fields,api_sources:matches,web_search:search.ok?String(search.text||'').slice(0,900):'جستجو ناموفق: '+search.error});
+          var matches=ironRelevantSources(sources,product);
+          runState.evidence.push({category:product.key,fields:product.fields,api_sources:matches,web_search:search.ok?String(search.text||'').slice(0,7000):'جستجو ناموفق: '+search.error});
           await ironWrite(c.id,IRON_RUN_STATE,JSON.stringify(runState));
         }
         runState.phase='extract';
@@ -3462,6 +3483,7 @@
       buildIronRequest: buildIronRequest,
       parseIronRecords: parseIronRecords,
       ironResponseText: ironResponseText,
+      ironRelevantSources: ironRelevantSources,
       defaultModels: DEFAULT_CONFIG.models
     };
   }
