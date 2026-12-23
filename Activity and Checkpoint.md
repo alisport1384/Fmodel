@@ -501,4 +501,6 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - تست مستقیم provider برای پیام عمومی، پاسخ ناصحیحِ ابزار `ws_list` را بازتولید کرد؛ شاهد برای خطر اجرای بی‌گارد.
 - تست‌های منطق شامل: رد `ws_new_clone` برای سلام و سؤال عادی؛ قبول ساخت فضای صریح؛ قبول نوشتن فایل در درخواست مرتبط؛ و عدم محدودکردن ابزار وب.
 - `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۴۵ بررسی موفق**؛ `git diff --check`: موفق.
-- اصلاح در سورس محلی آماده است؛ commit، push، CI و APK در ادامهٔ این checkpoint پس از اجرا ثبت می‌شوند.
+- Commit محلی `023ce17`؛ commit روی `main` با SHA `6cc2135bff43471d4ec4b42da2d40c66454ec12d` شامل app.js، تست و این گزارش push شد.
+- Actions run `51451854859`: **success**؛ هر دو job `Build arm64-v8a APK` و `Build armeabi-v7a APK` موفق شدند.
+- APKهای تازه استخراج و بررسی شدند: `/home/user/Fmodel-arm64-v8a.apk` (125506 bytes، SHA-256 `6257115043e057b52a711a260250d1b96315e53f61911457aae2b3db33b82748`) و `/home/user/Fmodel-armeabi-v7a.apk` (125504 bytes، SHA-256 `cbb4708645d94db76cf8ffd2c58758c725185f4f6396f886b8f1a1fbd0c120e1`).
