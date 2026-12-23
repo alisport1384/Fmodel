@@ -445,4 +445,6 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - تست اضافه‌شده بررسی می‌کند: provider در defaults هست، ID/path درست است، allowlist بدون کلید آن را قبول می‌کند، کلید ساختگی رد می‌شود، و normalizer origin HTTPS را می‌پذیرد.
 - `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۴۴ بررسی موفق** (شامل APIAIFree و بقیه رگرسیون‌ها)؛ `git diff --check`: موفق.
 - پاسخ واقعی API در مرحلهٔ بررسی: HTTP 200 (`free-ai`, `API TEST OK`).
-- پیاده‌سازی آمادهٔ انتشار است. commit/push و نتیجهٔ CI در ادامه ثبت می‌شود؛ در این نقطه هنوز APK تازه ادعا نمی‌شود.
+- Commit محلی `26df742` و commit روی `main` با SHA `0d423a3752a62913b7fca5b894c03bcf29a8492b`؛ گزارش و کد/تست push شدند.
+- Actions run `51418410006`: **success**؛ jobهای arm64-v8a و armeabi-v7a هر دو success.
+- APKهای ساخته‌شده و بررسی‌شده: `/home/user/Fmodel-arm64-v8a.apk` (125081 bytes، SHA-256 `42cde397c1e488a63a7edba3332659da4e6d7ccf92b401ebdbc79f9ac59053c4`) و `/home/user/Fmodel-armeabi-v7a.apk` (125079 bytes، SHA-256 `1d72f82283a483ff57ea7d7e910867aaa5a34bd78fc5edbd208b3e83e574260a`). بررسی archive هر دو APK، وجود `api.apiaifree.com` و `free-ai` در JS داخل APK را تأیید کرد.
