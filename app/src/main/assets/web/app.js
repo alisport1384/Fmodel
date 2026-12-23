@@ -1776,7 +1776,10 @@
     if (state.clone && state.clone.prompt) {
       parts.push('دستور پایه فضای کاری («' + state.clone.name + '»):\n' + neutralizeImageTriggers(state.clone.prompt));
     }
-    parts.push(toolPreamble(obedient, needsWorkspaceTools(userText)));
+    // Always expose the workspace tool contract to the model. The model must know
+    // which on-device tools exist even when a request is phrased indirectly or
+    // relies on prior conversational context; tool use itself remains model-initiated.
+    parts.push(toolPreamble(obedient, true));
     return parts.join('\n\n');
   }
 
@@ -2022,12 +2025,6 @@
       // execute one local tool per round (the contract asks the model for one block)
       var call = toolCalls[0];
       logDiagnostic('tool-call', { tool: call.tool, path: call.args && call.args.path || '', query: call.args && call.args.query || '' });
-      if (/^ws_/.test(call.tool) && !needsWorkspaceTools(userText)) {
-        logDiagnostic('tool-ignored', { tool: call.tool, reason: 'not-requested-by-user' });
-        onTool('درخواست ابزار فضای کاری با درخواست شما مرتبط نبود؛ اجرا نشد.', false);
-        transcript += '\n[یادآوری ایمنی] کاربر درخواست کار با فایل/فضای کاری نکرده است؛ ابزار فضای کاری اجرا نشد. مستقیم به سؤال کاربر پاسخ بده.';
-        continue;
-      }
       var result = await execLocalTool(call, state.clone.id);
       logDiagnostic('tool-result', { tool: call.tool, ok: !!result.ok, error: result.error || '' });
       onTool(toolSummary(result), !!result.ok);
