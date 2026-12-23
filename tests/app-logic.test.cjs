@@ -32,6 +32,12 @@ test('formats the deployed EdgeSearch snippets response and keeps source URLs', 
   assert.strictEqual(app.formatEdgeSearchResults({results:[]}), '');
 });
 
+test('legacy Iron workspace cleanup targets only the exact feature workspace', () => {
+  assert.strictEqual(app.isLegacyIronSpace({id:'x',name:'آهن'}), true);
+  assert.strictEqual(app.isLegacyIronSpace({id:'x',name:'آهن شخصی'}), false);
+  assert.strictEqual(app.isLegacyIronSpace({id:'x',name:'فولاد'}), false);
+});
+
 test('todos can edit their prompt/title and remove the selected item', () => {
   const existing = [{id:'task-1',title:'Old',prompt:'old prompt',enabled:false},{id:'task-2',title:'Keep',prompt:''}];
   const edited = app.upsertTodo(existing,{id:'task-1',title:'New',prompt:'new prompt'});

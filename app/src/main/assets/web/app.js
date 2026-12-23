@@ -1253,6 +1253,22 @@
   }
 
   // Reopens the space that was open when the app last closed, if it still exists.
+  function isLegacyIronSpace(clone){return !!clone&&String(clone.name||'').trim()==='آهن';}
+  async function removeLegacyIronSpaces(){
+    var listed=await nativeCall('store.list',{}),clones=listed.clones||[],removed=[];
+    for(var i=0;i<clones.length;i++){
+      if(!isLegacyIronSpace(clones[i]))continue;
+      var result=await nativeCall('store.delete',{id:clones[i].id});
+      if(result&&result.error)throw Error(result.error);
+      removed.push(clones[i].id);
+    }
+    if(removed.length){
+      if(removed.indexOf(lsGet('aaicl.lastSpace',''))>=0)lsSet('aaicl.lastSpace','');
+      if(state.clone&&removed.indexOf(state.clone.id)>=0)state.clone=null;
+      await refreshClones();
+    }
+    return removed.length;
+  }
   async function restoreLastSpace() {
     if (state.clone) return;
     var lastId = lsGet('aaicl.lastSpace', '');
@@ -3247,6 +3263,7 @@
     await loadConfig();
     bindFmodelExtras();
     await refreshClones();
+    try { await removeLegacyIronSpaces(); } catch (e) { logDiagnostic('legacy-iron-removal-error', { message: e.message || String(e) }); }
     await restoreLastSpace();
     Router.load();
     updateModelChip();
@@ -3303,6 +3320,7 @@
       formatEdgeSearchResults: formatEdgeSearchResults,
       upsertTodo: upsertTodo,
       removeTodo: removeTodo,
+      isLegacyIronSpace: isLegacyIronSpace,
       mergeSearchSettings: mergeSearchSettings,
       shouldPreSearch: shouldPreSearch,
       explicitWebSearchRequest: explicitWebSearchRequest,
