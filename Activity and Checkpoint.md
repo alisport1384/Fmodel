@@ -582,4 +582,4 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۲۱٫۴ تست و ثبت
 - `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۴۸ بررسی موفق**؛ `git diff --check`: موفق.
 - تفاوت IDها با API زنده: ۳۰ مدل رایگان در API و ۳۰ در اپ؛ صفر مدل جاافتاده، صفر مدل اضافه/کهنه.
-- پس از commit/push شدن تست و گزارش، SHA و نتیجهٔ CI (اگر اجرا شد) در این checkpoint ثبت می‌شود.
+- تست و گزارش روی `main` push شدند؛ remote commit `e41966dfd27dfc5b54cdc3d8dd5037db0b6e18ef`. Actions run `51750355477`: **success**؛ هر دو ABI build موفق‌اند. چون کد اپ تغییری نکرد، APK جدیدی لازم یا تحویل داده نشد.
