@@ -535,3 +535,24 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - Actions run `51748609436`: **success**؛ هر دو build `arm64-v8a` و `armeabi-v7a` موفق.
 - APKهای تازه: `/home/user/Fmodel-arm64-v8a.apk` (126144 bytes، SHA-256 `1304b701a07effbcd73118538415e524844173ae78e3d5864de4d712d71e03ac`) و `/home/user/Fmodel-armeabi-v7a.apk` (126144 bytes، SHA-256 `a0295cdf3b3edb58988bd84034381990130a15ce414efa3b07d35cea9b1cdcbb`).
 - نتیجهٔ نهایی تفکیک‌شده: نمایش JSON/ابزار و پیام false «همه مدل‌ها غیرفعال» ریشهٔ قطعی در اپ داشت و اصلاح شده؛ درخواست API روی گوشی status 0 بوده و علت شبکه‌ای دقیق از diagnostic قبلی قابل بازیابی نیست، اما در تست هم‌زمان از محیط ما API 200 و CORS سالم بودند. APK تازه علت دقیق DNS/TLS/شبکهٔ گوشی را log می‌کند تا اگر endpoint هنوز روی همان گوشی قطع باشد، diagnostic بعدی علت دقیق‌تر را نشان دهد.
+
+---
+
+## Checkpoint 20: تکمیل تشخیص اتصال مدل‌ها در گزارش عیب‌یابی
+
+### ۲۰٫۱ درخواست و تحقیق
+- کاربر خواست لاگ عیب‌یابی کامل شود تا در صورت وصل‌نشدن هر مدل، علت معلوم باشد.
+- جستجوی وب برای رفتار خطاهای Android `HttpURLConnection` انجام شد. مستند Android می‌گوید خطای HTTP باید از response code و `getErrorStream()` خوانده شود، در حالی که خطای اتصال ممکن است exception قبل از response باشد؛ در HTTPS نیز خطاهای TLS/hostname به لایهٔ `HttpsURLConnection` مربوط‌اند. منبع: [Android HttpURLConnection](https://developer.android.com/reference/java/net/HttpURLConnection) و [HttpsURLConnection](https://developer.android.com/reference/javax/net/ssl/HttpsURLConnection).
+- مثال نقض/تمایز موردنیاز: HTTP 401/429/503 یعنی پاسخ واقعی سرویس با status؛ status صفر یعنی هیچ response HTTP دریافت نشده و باید exception زنجیره‌ای (DNS/connection/TLS/timeout/stream) ثبت شود. لاگ قبلی فقط generic network می‌نوشت و علت میانی را دور می‌ریخت.
+
+### ۲۰٫۲ تکمیل لاگ
+1. هر پیام دارای `turnId` است و هر درخواست provider شناسهٔ `requestId` دارد تا انتخاب مدل، retry، نتیجه و خطا به یک نوبت وصل شوند.
+2. هر کوشش جداگانه ثبت می‌شود: `model-request-start`, `model-http-success`, `model-http-error`, `model-transport-error`, `model-completion`, `model-failed`؛ شامل index/نام مدل، provider origin، endpoint با مسیر credential-scrub، model ID، شماره تلاش، status، مدت، تعداد retry و پیام خطای provider.
+3. `NativeBridge.handleHttp()` اکنون برای status=0 نوع Exception و حداکثر چهار cause class/message را برمی‌گرداند. JS این‌ها را در `cause`/`errorType` و `model-transport-error` نگه می‌دارد؛ Socket timeout به‌صورت timeout تشخیص داده می‌شود.
+4. وقتی هیچ مدل آماده‌ای نیست، `model-pool-empty` با وضعیت هر مدل، cooldown و آخرین kind ثبت می‌شود تا «همه مدل‌ها غیرفعال‌اند» بدون علت باقی نماند.
+5. گزارش خروجی، مدل انتخابی/فعال، cooldownها و schema نسخه ۳ را دارد. Authorization/Bearer، API key/token/secret و query string URLها ماسک می‌شوند؛ headerها و body درخواست مدل در این رویدادهای جدید ثبت نمی‌شوند. رویدادهای قبلی گفتگو همچنان حداکثر ۳۰۰ نویسهٔ prompt/answer دارند و گزارش قبل از اشتراک باید بازبینی شود.
+
+### ۲۰٫۳ تست و انتشار
+- تست جدید بررسی می‌کند query string و Bearer در diagnostic redaction می‌شوند و API token پنهان‌شده در custom path نمایش داده نمی‌شود.
+- تست محلی پس از تغییر: `node --check app/src/main/assets/web/app.js` موفق؛ `node tests/app-logic.test.cjs`: **۴۸ بررسی موفق**؛ `git diff --check` موفق.
+- Java تغییر یافته (`NativeBridge`) باید در CI کامپایل شود؛ نتیجهٔ Actions و artifact APK پس از انتشار ثبت می‌شود.

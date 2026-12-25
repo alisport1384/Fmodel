@@ -754,8 +754,27 @@ public final class NativeBridge {
             JSONObject out = error(e);
             out.put("status", 0);
             out.put("ok", false);
+            out.put("errorType", e.getClass().getSimpleName());
+            out.put("causeChain", exceptionCauseChain(e));
             return out;
         }
+    }
+
+    private static String exceptionCauseChain(Throwable error) {
+        StringBuilder out = new StringBuilder();
+        Throwable current = error;
+        int depth = 0;
+        while (current != null && depth < 4) {
+            if (depth > 0) out.append(" <- ");
+            out.append(current.getClass().getSimpleName());
+            String message = current.getMessage();
+            if (message != null && !message.trim().isEmpty()) {
+                out.append(": ").append(message.trim(), 0, Math.min(message.trim().length(), 180));
+            }
+            current = current.getCause();
+            depth++;
+        }
+        return out.toString();
     }
 
     // ------------------------------------------------------------------ plumbing

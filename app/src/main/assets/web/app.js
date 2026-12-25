@@ -8,12 +8,16 @@
   var $ = function (id) { return document.getElementById(id); };
   var LS = window.localStorage;
   var diagnosticLog = [];
+  var activeTurnId = '';
+  var diagnosticSeq = 0;
   function diagText(value, max) {
     return String(value == null ? '' : value).replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
-      .replace(/(api[_-]?key|token|secret)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[REDACTED]').slice(0, max || 500);
+      .replace(/(api[_-]?key|token|secret)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[REDACTED]')
+      .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]').slice(0, max || 500);
   }
   function logDiagnostic(event, details) {
     var row = { at: new Date().toISOString(), event: event };
+    if (activeTurnId) row.turnId = activeTurnId;
     if (details) Object.keys(details).forEach(function (key) {
       var val = details[key]; row[key] = typeof val === 'string' ? diagText(val, key === 'prompt' || key === 'answer' ? 300 : 500) : val;
     });
@@ -165,7 +169,11 @@
         payload = null;
       } else {
         var failure = new Error((payload && payload.error) || 'اتصال به سرویس برقرار نشد.');
-        failure.name = payload && payload.timedOut ? 'AbortError' : 'TypeError';
+        var nativeCauseType = String(payload && payload.errorType || '');
+        var nativeCause = String(payload && payload.causeChain || '');
+        failure.name = payload && payload.timedOut || /timeout/i.test(nativeCauseType + ' ' + nativeCause) ? 'AbortError' : 'TypeError';
+        failure.causeType = nativeCauseType || failure.name;
+        failure.causeChain = nativeCause || failure.message;
         throw failure;
       }
     }
@@ -505,6 +513,12 @@
     return added;
   }
 
+  function diagnosticEndpoint(model) {
+    var origin = String(model && model.origin || '');
+    var path = String(model && model.path || '').replace(/(\/api\/v1\/)[A-Za-z0-9_-]{40,}(\/chat)/i, '$1[REDACTED]$2');
+    return (origin + path).slice(0, 240);
+  }
+
   function orderModelCandidates(models, selected, active, cooldown, now) {
     now = now || Date.now(); cooldown = cooldown || {}; models = models || [];
     var ready = [];
@@ -558,6 +572,7 @@
       if (!models.length) return { ok: false, error: 'هیچ مدلی پیکربندی نشده است.', code: 'no-config' };
       var order = this.order();
       if (!order.length) {
+        logDiagnostic('model-pool-empty', { selectedIndex: this.selected, models: models.map(function (m, i) { return { index: i, label: m.label, provider: m.origin, modelId: m.modelId || '', cooldownUntil: this.cooldown[i] || 0, lastFailure: this.lastKind[i] || '', authFault: this.authFault[i] || '' }; }, this) });
         var selectedKind = this.selected >= 0 ? this.lastKind[this.selected] : '';
         var everyKind = function (kind) { return models.length > 0 && models.every(function (_, i) { return (this.cooldown[i] || 0) > Date.now() && this.lastKind[i] === kind; }, this); }.bind(this);
         var gatewayCap = this.selected >= 0 ? selectedKind === 'gateway-daily-cap' : everyKind('gateway-daily-cap');
@@ -587,9 +602,14 @@
         var apiAiFreeModel = model.protocol === 'openai' && model.origin === 'https://api.apiaifree.com' && model.modelId === 'free-ai';
         var fallbackEligibleModel = defaultFreeModel || apiAiFreeModel;
         var attempts = fallbackEligibleModel ? 3 : 1;
+        var modelStartedAt = Date.now();
+        var diagnosticRequestId = 'm' + Date.now().toString(36) + (++diagnosticSeq).toString(36);
         for (var attempt = 0; attempt < attempts; attempt++) {
+          var attemptStartedAt = Date.now();
+          logDiagnostic('model-request-start', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', attempt: attempt + 1, maxAttempts: attempts, timeoutMs: opts.timeout || 120000 });
           try {
             res = await transmit(spec, opts.timeout || 120000);
+            logDiagnostic(res.ok ? 'model-http-success' : 'model-http-error', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', attempt: attempt + 1, status: res.status, elapsedMs: Date.now() - attemptStartedAt, providerMessage: res.ok ? '' : firstError(res.text) });
             requestError = null;
             if (res.ok && defaultFreeModel) {
               try {
@@ -601,6 +621,7 @@
             await sleep(1000 * (attempt + 1));
           } catch (e) {
             requestError = e;
+            logDiagnostic('model-transport-error', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', attempt: attempt + 1, status: 0, elapsedMs: Date.now() - attemptStartedAt, errorType: e && e.causeType || e && e.name || 'Error', cause: e && e.causeChain || e && e.message || String(e) });
             if (attempt + 1 < attempts && (!e || e.name !== 'AbortError')) { await sleep(1000 * (attempt + 1)); continue; }
             break;
           }
@@ -611,7 +632,8 @@
             return { ok: false, error: 'پاسخ در زمان مقرر نرسید؛ برای جلوگیری از تکرار عملیات، دوباره ارسال نشد.', code: 'timeout' };
           }
           this.setCooldown(i, aborted ? 45000 : 60000, aborted ? 'capacity' : 'offline');
-          last = { ok: false, error: aborted ? 'زمان پاسخ سرویس تمام شد.' : 'اتصال به سرویس برقرار نشد.', code: aborted ? 'timeout' : 'network', cause: String(requestError && requestError.message || '').slice(0, 180) };
+          last = { ok: false, error: aborted ? 'زمان پاسخ سرویس تمام شد.' : 'اتصال به سرویس برقرار نشد.', code: aborted ? 'timeout' : 'network', cause: String(requestError && (requestError.causeChain || requestError.message) || '').slice(0, 240) };
+          logDiagnostic('model-failed', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', failureKind: last.code, attempts: attempts, elapsedMs: Date.now() - modelStartedAt, cause: last.cause });
           if (fallbackEligibleModel) queueFallbacks(i);
           continue;
         }
@@ -633,9 +655,11 @@
           this.save();
           updateModelChip();
           renderModelStatus();
+          logDiagnostic('model-completion', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', status: res.status, elapsedMs: Date.now() - modelStartedAt, responseModel: responseData.model || '' });
           return { ok: true, data: responseData, index: i, fallbackFrom: this.selected >= 0 ? (i !== this.selected ? this.selected : null) : (i !== preferredIndex ? preferredIndex : null) };
         }
         var failure = classifyFailure(res.status, text);
+        logDiagnostic('model-failed', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', status: res.status, failureKind: failure.kind, elapsedMs: Date.now() - modelStartedAt, providerMessage: firstError(text) });
         if (failure.kind === 'auth') this.authFault[i] = failure.keyError ? 'key' : 'access'; else delete this.authFault[i];
         this.setCooldown(i, failure.cooldownMs, failure.kind);
         last = { ok: false, error: failure.message, code: failure.kind, status: res.status };
@@ -682,7 +706,12 @@
     return { kind: 'unknown', message: 'پاسخ نامنتظره از سرویس.', cooldownMs: 60000 };
   }
   function firstError(bodyText) {
-    try { var j = JSON.parse(bodyText); if (j && typeof j.error === 'string') return j.error; } catch (e) {}
+    try {
+      var j = JSON.parse(bodyText);
+      if (j && typeof j.error === 'string') return j.error.slice(0, 300);
+      if (j && j.error && typeof j.error.message === 'string') return j.error.message.slice(0, 300);
+      if (j && Array.isArray(j.errors) && j.errors[0]) return String(j.errors[0].message || j.errors[0].detail || j.errors[0].code || '').slice(0, 300);
+    } catch (e) {}
     return '';
   }
   function msUntilUtcMidnight() {
@@ -703,6 +732,8 @@
     if (!Number.isFinite(Router.selected)) Router.selected = -1;
     lsSet('fmodel.selectedModel', Router.selected);
     Router.resetAll();
+    var chosen = Router.selected >= 0 ? config.models[Router.selected] : null;
+    logDiagnostic('model-selection', { index: Router.selected, model: chosen && chosen.label || 'automatic', provider: chosen && chosen.origin || '', modelId: chosen && chosen.modelId || '' });
     renderActiveModelSelect();
     refreshMediaGates();
     toast(Router.selected < 0 ? 'حالت خودکار: failover بین مدل‌های رایگان روشن است.' : 'مدل انتخابی در اولویت است؛ در صورت خطای موقت، مدل رایگان بعدی امتحان می‌شود.', 'ok');
@@ -1840,6 +1871,7 @@
     text = String(text == null ? '' : text).trim();
     if (!text && !attachedImage) return;
     if (state.busy) return;
+    activeTurnId = 't' + Date.now().toString(36) + '-' + (++diagnosticSeq).toString(36);
     logDiagnostic('turn-start', { prompt: text, promptLength: text.length, selectedModel: Router.selected, mode: state.mode, hasImage: !!attachedImage });
 
     if (!state.clone) {
@@ -1920,6 +1952,7 @@
       state.busy = false;
       setComposerBusy(false);
       updateModelChip();
+      activeTurnId = '';
     }
   }
 
@@ -2964,12 +2997,13 @@
       var report = {
         title: 'Fmodel diagnostic log', generatedAt: new Date().toISOString(),
         app: { userAgent: navigator.userAgent, language: navigator.language || '', online: navigator.onLine },
-        buildInfo: window.__aaiclBuildInfo || null,
+        buildInfo: window.__aaiclBuildInfo || { app: 'Fmodel', version: '2.0', diagnosticSchema: 3 },
+        modelRouter: { selectedIndex: Router.selected, selectedModel: Router.selected >= 0 && config.models[Router.selected] ? config.models[Router.selected].label : 'automatic', activeIndex: Router.active, activeModel: Router.active >= 0 && config.models[Router.active] ? config.models[Router.active].label : '', models: config.models.map(function (m, i) { return { index: i, label: m.label, provider: m.origin, modelId: m.modelId || '', cooldownUntil: Router.cooldown[i] || 0, lastFailure: Router.lastKind[i] || '', authFault: Router.authFault[i] || '' }; }) },
         lastLoop: window.__aaiclLastLoop || null,
         recentEvents: diagnosticLog.slice(-150)
       };
       var content = '# گزارش عیب‌یابی Fmodel\n\n' +
-        '> این گزارش شامل رویدادهای فنی و حداکثر ۳۰۰ نویسه از پرسش/پاسخ‌های اخیر است. پیش از ارسال بازبینی‌اش کن و اطلاعات خصوصی را حذف کن. کلیدها/توکن‌های شناخته‌شده ماسک می‌شوند.\n\n' +
+        '> گزارش فنی شامل رخدادهای تلاش هر مدل (میزبان/مسیر سانسورشده، HTTP status، زمان، retry، نوع خطا و زنجیره علت انتقال) است. بدنه درخواست و header/کلیدها ثبت نمی‌شوند؛ رویدادهای گفتگو ممکن است تا ۳۰۰ نویسه از prompt/answer داشته باشند. پیش از اشتراک بازبینی کن.\n\n' +
         '```json\n' + JSON.stringify(report, null, 2) + '\n```\n';
       var name = 'fmodel-diagnostic-' + new Date().toISOString().replace(/[:.]/g, '-') + '.md';
       var shared = await nativeCall('share.file', { name: name, mime: 'text/markdown', content: content });
@@ -3382,7 +3416,9 @@
       isAllowedGrexModel: isAllowedGrexModel,
       isAllowedCustomModel: isAllowedCustomModel,
       defaultModels: DEFAULT_CONFIG.models,
-      orderModelCandidates: orderModelCandidates
+      orderModelCandidates: orderModelCandidates,
+      diagnosticEndpoint: diagnosticEndpoint,
+      diagText: diagText
     };
   }
 

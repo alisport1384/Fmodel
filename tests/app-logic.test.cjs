@@ -116,6 +116,11 @@ test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () =>
   assert.strictEqual(app.isAllowedCustomModel({label:'sl4',origin:origins[0],path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), false);
 });
 
+test('diagnostic details redact tokens and query strings and hide custom model path keys', () => {
+  assert.strictEqual(app.diagText('Bearer abc123 https://api.example.test/path?q=private', 500), 'Bearer [REDACTED] https://api.example.test/path?[REDACTED]');
+  assert.strictEqual(app.diagnosticEndpoint({origin:'https://example.test',path:'/api/v1/'+'A'.repeat(64)+'/chat'}), 'https://example.test/api/v1/[REDACTED]/chat');
+});
+
 test('selected model stays first but cooling it does not mark healthy alternatives disabled', () => {
   const models = [{id:'apiaifree'},{id:'grex'},{id:'other'}];
   assert.deepStrictEqual(app.orderModelCandidates(models, 0, -1, {}, 100), [0,1,2]);
