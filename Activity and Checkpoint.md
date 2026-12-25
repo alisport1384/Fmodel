@@ -530,4 +530,8 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۱۹٫۴ تست و وضعیت
 - تست‌ها اکنون parser fenced JSON از نمونهٔ diagnostic، پاک‌سازی آن از متن نهایی، allowlist ابزارها، ترتیب مدل منتخب/جایگزین و رفتار مدل cooldownشده را بررسی می‌کنند.
 - endpoint زندهٔ APIAIFree: POST 200؛ preflight CORS: 204؛ هیچ مدرکی از outage سراسری در تست حاضر دیده نشد.
-- تست‌های محلی پس از patch: node syntax check و app logic suite اجرا می‌شوند؛ commit/push/CI/APK در ادامه ثبت خواهد شد.
+- تست‌های پس از patch: `node --check app/src/main/assets/web/app.js` موفق؛ `node tests/app-logic.test.cjs`: **۴۷ بررسی موفق**؛ `git diff --check` موفق.
+- Commit محلی `5b6105f` و commit روی `main` با SHA `78559012be0b28f40c78a35affc557c36d252017` (app.js، tests و Activity report) push شد.
+- Actions run `51748609436`: **success**؛ هر دو build `arm64-v8a` و `armeabi-v7a` موفق.
+- APKهای تازه: `/home/user/Fmodel-arm64-v8a.apk` (126144 bytes، SHA-256 `1304b701a07effbcd73118538415e524844173ae78e3d5864de4d712d71e03ac`) و `/home/user/Fmodel-armeabi-v7a.apk` (126144 bytes، SHA-256 `a0295cdf3b3edb58988bd84034381990130a15ce414efa3b07d35cea9b1cdcbb`).
+- نتیجهٔ نهایی تفکیک‌شده: نمایش JSON/ابزار و پیام false «همه مدل‌ها غیرفعال» ریشهٔ قطعی در اپ داشت و اصلاح شده؛ درخواست API روی گوشی status 0 بوده و علت شبکه‌ای دقیق از diagnostic قبلی قابل بازیابی نیست، اما در تست هم‌زمان از محیط ما API 200 و CORS سالم بودند. APK تازه علت دقیق DNS/TLS/شبکهٔ گوشی را log می‌کند تا اگر endpoint هنوز روی همان گوشی قطع باشد، diagnostic بعدی علت دقیق‌تر را نشان دهد.
