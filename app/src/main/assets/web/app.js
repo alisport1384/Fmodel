@@ -356,6 +356,7 @@
     { label: 'DeepSeek V4', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'deepseek/deepseek-v4:free', enabled: true },
     { label: 'ChatJimmy · Llama 3.1 8B', origin: 'https://chatjimmy.ai', path: '/api/chat', key: '', protocol: 'chatjimmy', modelId: 'llama3.1-8B', enabled: true },
     { label: 'CJ2API Mirror · Llama 3.1 8B', origin: 'https://cj2api.keh5.workers.dev', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'cj2api/llama3.1-8B', apiModelId: 'llama3.1-8B', enabled: true },
+    { label: 'Pollinations Mirror · OpenAI route', origin: 'https://text.pollinations.ai', path: '/openai', key: '', protocol: 'openai', modelId: 'openai', enabled: true },
     { label: 'Zhipu GLM 5.3', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'zhipu/glm-5.3:free', enabled: true },
     { label: 'GrexLabs Auto', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'auto', enabled: true },
     { label: 'GrexLabs Auto Free', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'auto:free', enabled: true },
@@ -401,6 +402,7 @@
     if (raw.protocol === 'chatjimmy') return origin === 'https://chatjimmy.ai' && String(raw.path || '') === '/api/chat' && modelId === 'llama3.1-8B' && !String(raw.key || '').trim();
     if (raw.protocol === 'openai' && origin === 'https://cj2api.keh5.workers.dev') return String(raw.path || '') === '/v1/chat/completions' && modelId === 'cj2api/llama3.1-8B' && String(raw.apiModelId || '') === 'llama3.1-8B' && !String(raw.key || '').trim();
     if (raw.protocol !== 'openai') return false;
+    if (origin === 'https://text.pollinations.ai') return String(raw.path || '') === '/openai' && modelId === 'openai' && !String(raw.key || '').trim();
     if (origin === 'https://api.apiaifree.com') return modelId === 'free-ai' && !String(raw.key || '').trim();
     return origin === GREXLABS_ORIGIN && !String(raw.key || '').trim() && !!GREXLABS_FREE_IDS[modelId];
   }

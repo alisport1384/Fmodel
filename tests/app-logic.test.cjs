@@ -131,13 +131,21 @@ test('selected model stays first but cooling it does not mark healthy alternativ
 test('default catalog includes live-free GrexLabs IDs, APIAIFree, and ChatJimmy routes', () => {
   assert.strictEqual(app.defaultModels.filter(m => m.origin === 'https://api.grexlabs.in').length, 30);
   const ids = app.defaultModels.map(m => m.modelId);
-  assert.strictEqual(new Set(ids).size, 33);
+  assert.strictEqual(new Set(ids).size, 34);
+  const pollinations = app.defaultModels.find(m => m.origin === 'https://text.pollinations.ai');
+  assert.ok(pollinations, 'Pollinations remains an explicitly labeled third-party mirror');
+  assert.strictEqual(pollinations.label, 'Pollinations Mirror · OpenAI route');
+  assert.strictEqual(pollinations.path, '/openai');
+  assert.strictEqual(pollinations.modelId, 'openai');
+  assert.strictEqual(app.isAllowedGrexModel(pollinations), true);
+  assert.strictEqual(app.isAllowedGrexModel({...pollinations, path:'/v1/chat/completions'}), false);
+  assert.strictEqual(app.isAllowedGrexModel({...pollinations, key:'unexpected'}), false);
   assert.ok(ids.includes('auto'));
   assert.ok(ids.includes('auto:free'));
   assert.ok(ids.includes('free-ai'));
   assert.ok(ids.includes('llama3.1-8B'));
   for (const m of app.defaultModels) {
-    assert.ok(m.origin === 'https://api.grexlabs.in' || m.origin === 'https://api.apiaifree.com' || m.origin === 'https://chatjimmy.ai' || m.origin === 'https://cj2api.keh5.workers.dev');
+    assert.ok(m.origin === 'https://api.grexlabs.in' || m.origin === 'https://api.apiaifree.com' || m.origin === 'https://chatjimmy.ai' || m.origin === 'https://cj2api.keh5.workers.dev' || m.origin === 'https://text.pollinations.ai');
     assert.strictEqual(m.key, '');
     assert.strictEqual(app.isAllowedGrexModel(m), true);
   }
