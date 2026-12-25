@@ -187,6 +187,23 @@ test('renders health sections by model and preserves per-check connected state',
 });
 
 // ---------------------------------------------------------------- tool protocol
+test('plain TOOL directives are parsed as known calls instead of displayed as answer text', () => {
+  const calls = app.parseToolBlocks('deepseek-v4\nTOOL: ws_list {"path":"/","depth":2}');
+  assert.strictEqual(calls.length, 1);
+  assert.deepStrictEqual(calls[0], {tool:'ws_list',args:{path:'/',depth:2}});
+  assert.deepStrictEqual(app.parseToolBlocks('TOOL: run_shell {"command":"id"}'), []);
+});
+
+test('workspace tools are hidden for unrelated web research and included for explicit file requests', () => {
+  const research = app.chatSystemContext('میتونی منابعی رو که ناودانی در مشهد میفروشن رو پیدا کنی');
+  assert.ok(!research.includes('[قرارداد ابزار فضای کاری]'));
+  assert.strictEqual(app.canUseWorkspaceTool('میتونی منابعی رو که ناودانی در مشهد میفروشن رو پیدا کنی','ws_list'), false);
+  assert.strictEqual(app.shouldPreSearch('میتونی منابعی رو که ناودانی در مشهد میفروشن رو پیدا کنی', 1), true);
+  const file = app.chatSystemContext('لطفاً یک فایل گزارش بساز');
+  assert.ok(file.includes('[قرارداد ابزار فضای کاری]'));
+  assert.strictEqual(app.canUseWorkspaceTool('لطفاً یک فایل گزارش بساز','ws_write'), true);
+});
+
 test('parses a fenced local tool block', () => {
   const text = 'باشه انجام می‌دهم.\n```aaicl-tool\n{"tool":"ws_write","args":{"path":"plan.md","content":"سلام"}}\n```';
   const calls = app.parseToolBlocks(text);

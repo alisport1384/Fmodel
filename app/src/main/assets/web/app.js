@@ -925,6 +925,22 @@
       }
     }
     if (!calls.length) {
+      // A few models ignore the fenced protocol and emit the legacy plain-text form:
+      // TOOL: ws_list {"path":"/"}. Parse only allowlisted tool names.
+      var directive = /(?:^|\n)\s*TOOL\s*:\s*([a-z_]+)\s*/gi;
+      while ((m = directive.exec(String(text || ''))) !== null) {
+        var toolName = String(m[1] || '').toLowerCase();
+        var startObj = directive.lastIndex;
+        if (!KNOWN_APP_TOOLS[toolName] || String(text || '').charAt(startObj) !== '{') continue;
+        var endObj = findJsonObjectEnd(String(text || ''), startObj);
+        if (endObj < 0) continue;
+        try {
+          var argsObj = JSON.parse(String(text || '').slice(startObj, endObj + 1));
+          calls.push({ tool: toolName, args: (argsObj.args && typeof argsObj.args === 'object') ? argsObj.args : argsObj });
+        } catch (e) { /* malformed legacy directive remains plain text */ }
+      }
+    }
+    if (!calls.length) {
       // tolerate a raw JSON object named "tool" without a fence, but never
       // re-read an echoed result block as a new instruction
       var stripped = String(text || '').replace(/```[\s\S]*?```/g, ' ');
@@ -953,6 +969,22 @@
       }
     }
     return calls;
+  }
+  function findJsonObjectEnd(source, start) {
+    var depth = 0, inString = false, escaped = false;
+    for (var i = start; i < source.length; i++) {
+      var ch = source.charAt(i);
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) return i;
+    }
+    return -1;
   }
   function tryParseTool(payload) {
     var cleaned = payload.replace(/^```[a-z]*\n?/i, '').replace(/```$/, '').trim();
@@ -1066,7 +1098,7 @@
     } catch (e) { return { ok: false, error: 'اتصال جستجوی Tavily ناموفق بود.' }; }
   }
   function explicitWebSearchRequest(text) {
-    return /(جست(?:[\u200c\u200b]?و)?جو|سرچ|بگرد|منبع(?:ها)?|لینک(?:ها)?|search|look\s+up|find\s+(?:sources|references|the\s+latest)|browse\s+the\s+web)/i.test(String(text || ''));
+    return /(جست(?:[\u200c\u200b]?و)?جو|سرچ|بگرد|منبع(?:ها)?|منابع(?:ی|ها)?|لینک(?:ها)?|پیدا\s*(?:کن|کنید|کردن)|search|look\s+up|find\s+(?:sources|references|the\s+latest)|browse\s+the\s+web)/i.test(String(text || ''));
   }
   function isIdentityQuestion(text) {
     return /^(?:اسم(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|نام(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|who\s+are\s+you|what(?:'s|\s+is)\s+your\s+name)\s*[؟?!.]*$/i.test(String(text || '').trim());
@@ -1883,10 +1915,9 @@
     if (state.clone && state.clone.prompt) {
       parts.push('دستور پایه فضای کاری («' + state.clone.name + '»):\n' + neutralizeImageTriggers(state.clone.prompt));
     }
-    // Always expose the workspace tool contract to the model. The model must know
-    // which on-device tools exist even when a request is phrased indirectly or
-    // relies on prior conversational context; tool use itself remains model-initiated.
-    parts.push(toolPreamble(obedient, true));
+    // Do not advertise device-file tools during ordinary research/chat: smaller models
+    // otherwise hallucinate ws_list for unrelated requests and can loop on denials.
+    parts.push(toolPreamble(obedient, needsWorkspaceTools(userText)));
     return parts.join('\n\n');
   }
 
@@ -2011,6 +2042,7 @@
     var visionDone = false;
     var nudged = false;
     var modelEchoNudged = false;
+    var deniedWorkspaceCalls = 0;
 
     if (!attachedImage && wantsImageRequest(userText)) {
       onTool('ساخت تصویر با مدل انتخاب‌شده…', true);
@@ -2136,9 +2168,14 @@
       var call = toolCalls[0];
       logDiagnostic('tool-call', { tool: call.tool, path: call.args && call.args.path || '', query: call.args && call.args.query || '' });
       if (/^ws_/.test(call.tool) && !canUseWorkspaceTool(userText, call.tool)) {
-        logDiagnostic('tool-ignored', { tool: call.tool, reason: 'no-explicit-workspace-intent' });
-        onTool('ابزار فضای کاری اجرا نشد؛ درخواست شما کار با فایل یا ساخت فضا نبود.', false);
-        transcript += '\n[کنترل دسترسی اپ] این درخواست کاربر مجوز کار با فایل/فضای کاری یا ساخت فضای جدید را نداده است. ابزار فضای کاری اجرا نکن؛ مستقیم به درخواست پاسخ بده.';
+        deniedWorkspaceCalls++;
+        logDiagnostic('tool-ignored', { tool: call.tool, reason: 'no-explicit-workspace-intent', deniedCount: deniedWorkspaceCalls });
+        onTool('ابزار فضای کاری اجرا نشد؛ درخواست کاربر کار با فایل یا ساخت فضا نبود.', false);
+        if (deniedWorkspaceCalls >= 2) {
+          logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'repeated-denied-workspace-tool' });
+          return { ok: true, answer: 'این درخواست به فضای کاری یا فایل‌های دستگاه مربوط نبود؛ بنابراین ابزار محلی اجرا نشد. نتوانستم پاسخ را بدون آن ابزار کامل کنم؛ لطفاً درخواست را دوباره بفرست.' , thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools };
+        }
+        transcript += '\n[کنترل دسترسی اپ] کاربر کار با فایل یا فضای کاری نخواسته است؛ ابزار محلی اجرا نشد. فقط به درخواست اصلی پاسخ بده و هیچ ابزار ws_* را تکرار نکن.';
         continue;
       }
       var result = await execLocalTool(call, state.clone.id);
@@ -3434,6 +3471,7 @@
     module.exports = {
       parseToolBlocks: parseToolBlocks,
       stripToolBlocks: stripToolBlocks,
+      chatSystemContext: chatSystemContext,
       classifyFailure: classifyFailure,
       appendModelFallbacks: appendModelFallbacks,
       appendAvailableCrossOriginFallbacks: appendAvailableCrossOriginFallbacks,
