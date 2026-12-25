@@ -205,6 +205,29 @@ test('plain TOOL directives are parsed as known calls instead of displayed as an
   assert.deepStrictEqual(app.parseToolBlocks('TOOL: run_shell {"command":"id"}'), []);
 });
 
+test('search planner is provider-independent for explicit, fresh, and local seller lookups', () => {
+  const query = 'میتونی منابعی رو که ناودانی در مشهد میفروشن رو پیدا کنی';
+  const explicit = app.classifySearchIntent(query, 12);
+  assert.deepStrictEqual(explicit, {needed:true,required:true,reason:'explicit-search'});
+  const local = app.classifySearchIntent('کجا در مشهد ناودانی میفروشن؟', 12);
+  assert.deepStrictEqual(local, {needed:true,required:true,reason:'local-business-lookup'});
+  assert.strictEqual(app.shouldPreSearch('قیمت امروز ورق در هلسینکی', 12), true);
+  assert.strictEqual(app.classifySearchIntent('سلام، خوبی؟', 12).needed, false);
+  assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 0), true);
+  assert.strictEqual(app.shouldPreSearch('Explain why the sky is blue', 12), false);
+  assert.strictEqual(app.explicitWebSearchRequest('Find sources about Helsinki transit'), true);
+});
+
+test('search status is explicit in the system context and no longer advertises duplicate web_search', () => {
+  const done = app.chatSystemContext('جستجو کن فروشندگان ناودانی مشهد', 'done');
+  const failed = app.chatSystemContext('قیمت امروز ناودانی', 'failed');
+  assert.ok(done.includes('قبلاً توسط خود اپ انجام شده'));
+  assert.ok(done.includes('جستجو را تکرار نکن'));
+  assert.ok(!done.includes('web_search'));
+  assert.ok(failed.includes('ناموفق بود'));
+  assert.ok(failed.includes('دوباره ابزار را صدا نزن'));
+});
+
 test('workspace tools are hidden for unrelated web research and included for explicit file requests', () => {
   const research = app.chatSystemContext('میتونی منابعی رو که ناودانی در مشهد میفروشن رو پیدا کنی');
   assert.ok(!research.includes('[قرارداد ابزار فضای کاری]'));
