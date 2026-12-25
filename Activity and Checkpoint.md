@@ -555,4 +555,6 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۲۰٫۳ تست و انتشار
 - تست جدید بررسی می‌کند query string و Bearer در diagnostic redaction می‌شوند و API token پنهان‌شده در custom path نمایش داده نمی‌شود.
 - تست محلی پس از تغییر: `node --check app/src/main/assets/web/app.js` موفق؛ `node tests/app-logic.test.cjs`: **۴۸ بررسی موفق**؛ `git diff --check` موفق.
-- Java تغییر یافته (`NativeBridge`) باید در CI کامپایل شود؛ نتیجهٔ Actions و artifact APK پس از انتشار ثبت می‌شود.
+- Java تغییر یافته (`NativeBridge`) در Actions کامپایل شد؛ run `51749760393`: **success**، jobهای arm64 و armeabi-v7a هر دو موفق شدند.
+- APKهای نهایی این تغییر: `/home/user/Fmodel-arm64-v8a.apk` (127785 bytes، SHA-256 `604e335b01883e2bbead1812169762ea8e284109ea41310be8fb71822bc6d44f`) و `/home/user/Fmodel-armeabi-v7a.apk` (127785 bytes، SHA-256 `57229fca84d505710e6c0d363d687c5a6cd6e586d4415ae29d495d54c48c53e7`).
+- Commit محلی `8e9f1d3`; commit source/report روی main `925444a324ebd3ffddc206f20269df08685492a0`; نتیجه و checksumها در این گزارش افزوده و جداگانه push می‌شوند.
