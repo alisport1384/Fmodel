@@ -645,3 +645,10 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۲۳٫۴ انتشار
 - این checkpoint پس از آزمون ثبت شد؛ commit/push در همین مرحله انجام می‌شود و SHA/نتیجهٔ CI بلافاصله پس از دریافت نتیجه در ادامه درج خواهد شد.
 - انتشار واقعی: commit محلی روی `main` با پیام `Add optional CJ2API ChatJimmy mirror` و SHA کوتاه `ab91777` ساخته شد. `git push origin main` تلاش شد اما Git پاسخ داد `could not read Username for 'https://github.com': No such device or address`؛ بررسی امن وضعیت نشان داد GitHub CLI نصب نیست، credential helper پیکربندی نشده و connector GitHub در Arena unsupported است. بنابراین **push انجام نشد و CI اجرا نشد**؛ هیچ دور زدن احراز هویت یا تغییر remote انجام ندادم. برای تکمیل push باید نشست/credential GitHub در محیط فراهم شود؛ سپس commit موجود را push می‌کنم.
+
+### ۲۳٫۵ دسترسی و push نهایی
+- کاربر فایل `Token2.txt` را پیوست کرد. فایل فقط در حافظهٔ فرایند خوانده شد؛ مقدار credential در خروجی، history، URL یا گزارش ثبت نشد. از آن برای احراز هویت HTTPS استفاده شد.
+- اولین push به دلیل جلو بودن remote رد شد؛ remote `main` روی commit `0f59712` بود و local history هم‌زمان diverged شده بود. هیچ force-push انجام نشد. تغییر task جاری به‌صورت مستقل روی remote `main` جدید بازپایه‌گذاری شد؛ دو commit محلی نامرتبطِ قبلی (بازگرداندن مدل‌های legacy و ادامهٔ iron refresh) عمداً در push این task وارد نشدند تا تغییرات کاربر/remote بازنویسی یا خارج از درخواست منتشر نشوند.
+- push موفق: `0f59712..0b5ed2d main -> main`. commit نهایی پیاده‌سازی `0b5ed2dbc8cd887bd35dccbdc296ad50da8e3b87` است.
+- پس از push، Actions run `51759689920` با نام `Android APKs` برای SHA فوق از `queued` به **`in_progress`** رسید؛ نتیجهٔ نهایی هنوز در لحظهٔ ثبت این checkpoint معلوم نیست. لینک run: `https://github.com/alisport1384/Fmodel/actions/runs/51759689920`.
+- در rebase، `node --check`, `node tests/app-logic.test.cjs` (**۵۰ passed**) و `git diff --check` دوباره موفق شدند. فایل token به repo اضافه نشد.
