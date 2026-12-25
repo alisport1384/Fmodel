@@ -713,3 +713,4 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - تست وضعیت done/failed در system context و عدم advertise جستجوی تکراری.
 - در پایان: `node --check app/src/main/assets/web/app.js` موفق؛ `node tests/app-logic.test.cjs`: **۵۵ بررسی موفق**؛ `git diff --check` موفق.
 - این مرحله هنوز commit/push نشده؛ باید پس از بازبینی diff و push، Actions run جدید چک شود. نتیجهٔ واقعی run قبلی Checkpoint 24 برای commit `ab838f3` هنگام ثبت: queued (نتیجه هنوز نامعلوم).
+- انتشار Checkpoint 25: commit کد/تست/گزارش `a9fa0103417eab17a058955738ad63035f84e76e` با پیام `Make search and tool routing deterministic` روی `main` push شد. تست محلی همان commit: ۵۵/۵۵ موفق. GitHub Actions run `51808187440` برای همین SHA در لحظهٔ بررسی `in_progress` بود؛ هر دو job `arm64-v8a` و `armeabi-v7a` نیز in progress بودند. لینک: https://github.com/alisport1384/Fmodel/actions/runs/51808187440
