@@ -128,10 +128,12 @@ test('selected model stays first but cooling it does not mark healthy alternativ
   assert.deepStrictEqual(app.orderModelCandidates(models, -1, 2, {0:200}, 100), [2,1]);
 });
 
-test('default catalog contains all keyless GrexLabs zero-price IDs plus the APIAIFree model', () => {
+test('default catalog includes every live-free GrexLabs ID (including both auto routes) plus APIAIFree', () => {
   assert.strictEqual(app.defaultModels.filter(m => m.origin === 'https://api.grexlabs.in').length, 30);
   const ids = app.defaultModels.map(m => m.modelId);
   assert.strictEqual(new Set(ids).size, 31);
+  assert.ok(ids.includes('auto'));
+  assert.ok(ids.includes('auto:free'));
   assert.ok(ids.includes('free-ai'));
   for (const m of app.defaultModels) {
     assert.ok(m.origin === 'https://api.grexlabs.in' || m.origin === 'https://api.apiaifree.com');
@@ -140,6 +142,8 @@ test('default catalog contains all keyless GrexLabs zero-price IDs plus the APIA
     assert.strictEqual(app.isAllowedGrexModel(m), true);
   }
   assert.strictEqual(app.isAllowedGrexModel({origin:'https://worker.example',protocol:'legacy',key:'x',modelId:'private'}), false);
+  assert.strictEqual(app.isAllowedGrexModel({origin:'https://api.grexlabs.in',protocol:'openai',key:'',modelId:'openai/gpt-4o'}), false, 'paid catalog models are not in the allowlist');
+  assert.strictEqual(app.isAllowedGrexModel({origin:'https://api.grexlabs.in',protocol:'openai',key:'',modelId:'anthropic/claude-sonnet-5'}), false);
 });
 
 test('renders health sections by model and preserves per-check connected state', () => {
