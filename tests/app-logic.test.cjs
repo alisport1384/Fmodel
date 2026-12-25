@@ -116,6 +116,13 @@ test('allows only the three named legacy model endpoints for sl1/sl2/sl3', () =>
   assert.strictEqual(app.isAllowedCustomModel({label:'sl4',origin:origins[0],path:'/api/v1/'+'A'.repeat(64)+'/chat',key:'present',protocol:'legacy'}), false);
 });
 
+test('selected model stays first but cooling it does not mark healthy alternatives disabled', () => {
+  const models = [{id:'apiaifree'},{id:'grex'},{id:'other'}];
+  assert.deepStrictEqual(app.orderModelCandidates(models, 0, -1, {}, 100), [0,1,2]);
+  assert.deepStrictEqual(app.orderModelCandidates(models, 0, -1, {0:200}, 100), [1,2]);
+  assert.deepStrictEqual(app.orderModelCandidates(models, -1, 2, {0:200}, 100), [2,1]);
+});
+
 test('default catalog contains all keyless GrexLabs zero-price IDs plus the APIAIFree model', () => {
   assert.strictEqual(app.defaultModels.filter(m => m.origin === 'https://api.grexlabs.in').length, 30);
   const ids = app.defaultModels.map(m => m.modelId);
@@ -163,6 +170,15 @@ test('parses a nested JSON body with backticks inside content', () => {
   assert.strictEqual(calls.length, 1);
   assert.strictEqual(calls[0].tool, 'ws_write');
   assert.ok(calls[0].args.content.indexOf('`hi`') >= 0);
+});
+
+test('parses generic JSON-fenced tool calls and removes them from visible text', () => {
+  const text = '```json\n{\n  "tool": "ws_new_clone",\n  "args": {"name": "ws_new_clone"}\n}\n```';
+  const calls = app.parseToolBlocks(text);
+  assert.strictEqual(calls.length, 1);
+  assert.strictEqual(calls[0].tool, 'ws_new_clone');
+  assert.strictEqual(app.stripToolBlocks(text), '');
+  assert.strictEqual(app.parseToolBlocks('```json\n{"tool":"not_a_real_tool","args":{}}\n```').length, 0);
 });
 
 test('tolerates a bare JSON object without a fence', () => {

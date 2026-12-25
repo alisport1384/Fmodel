@@ -505,6 +505,22 @@
     return added;
   }
 
+  function orderModelCandidates(models, selected, active, cooldown, now) {
+    now = now || Date.now(); cooldown = cooldown || {}; models = models || [];
+    var ready = [];
+    for (var i = 0; i < models.length; i++) if ((cooldown[i] || 0) <= now) ready.push(i);
+    if (selected >= 0 && selected < models.length) {
+      var selectedAt = ready.indexOf(selected);
+      if (selectedAt > 0) ready.unshift(ready.splice(selectedAt, 1)[0]);
+      return ready; // selected first, then healthy fallbacks; cooled selections do not disable the rest
+    }
+    if (active >= 0 && active < models.length) {
+      var activeAt = ready.indexOf(active);
+      if (activeAt > 0) ready.unshift(ready.splice(activeAt, 1)[0]);
+    }
+    return ready;
+  }
+
   var Router = {
     cooldown: lsGet('aaicl.cooldown', {}) || {},
     active: Number(lsGet('aaicl.activeModel', -1)),
@@ -533,18 +549,8 @@
       this.cooldown = {}; this.lastKind = {}; this.authFault = {}; this.active = -1; this.save();
       updateModelChip(); renderModelStatus();
     },
-    order: function () {
-      var now = Date.now();
-      var models = config.models;
-      if (this.selected >= 0) return this.selected < models.length && (this.cooldown[this.selected] || 0) <= now ? [this.selected] : [];
-      var ready = [];
-      for (var i = 0; i < models.length; i++) if ((this.cooldown[i] || 0) <= now) ready.push(i);
-      if (this.active >= 0 && this.active < models.length) {
-        var activeAt = ready.indexOf(this.active);
-        if (activeAt > 0) ready.unshift(ready.splice(activeAt, 1)[0]);
-      }
-      return ready;
-    },
+    order: function () { return orderModelCandidates(config.models, this.selected, this.active, this.cooldown, Date.now()); },
+
     /** Performs a request against the model services with ordered failover. */
     request: async function (buildRequest, opts) {
       opts = opts || {};
@@ -562,6 +568,7 @@
       var preferredIndex = order.length ? order[0] : -1;
       // Bound automatic retries; start with the last known-good provider, then a diverse small pool.
       if (this.selected < 0 && order.length > 8) order = order.slice(0, 8);
+      else if (this.selected >= 0 && order.length > 6) order = order.slice(0, 6);
       var fallbackQueued = false;
       var self = this;
       function queueFallbacks(failedIndex, exhaustive) {
@@ -577,7 +584,9 @@
         if (!spec) continue;
         var res, requestError = null;
         var defaultFreeModel = model.protocol === 'openai' && model.origin === 'https://api.grexlabs.in' && !model.key;
-        var attempts = defaultFreeModel ? 3 : 1;
+        var apiAiFreeModel = model.protocol === 'openai' && model.origin === 'https://api.apiaifree.com' && model.modelId === 'free-ai';
+        var fallbackEligibleModel = defaultFreeModel || apiAiFreeModel;
+        var attempts = fallbackEligibleModel ? 3 : 1;
         for (var attempt = 0; attempt < attempts; attempt++) {
           try {
             res = await transmit(spec, opts.timeout || 120000);
@@ -602,8 +611,8 @@
             return { ok: false, error: 'پاسخ در زمان مقرر نرسید؛ برای جلوگیری از تکرار عملیات، دوباره ارسال نشد.', code: 'timeout' };
           }
           this.setCooldown(i, aborted ? 45000 : 60000, aborted ? 'capacity' : 'offline');
-          last = { ok: false, error: aborted ? 'زمان پاسخ سرویس تمام شد.' : 'اتصال به سرویس برقرار نشد.', code: aborted ? 'timeout' : 'network' };
-          if (defaultFreeModel) queueFallbacks(i);
+          last = { ok: false, error: aborted ? 'زمان پاسخ سرویس تمام شد.' : 'اتصال به سرویس برقرار نشد.', code: aborted ? 'timeout' : 'network', cause: String(requestError && requestError.message || '').slice(0, 180) };
+          if (fallbackEligibleModel) queueFallbacks(i);
           continue;
         }
         var text = res.text || '';
@@ -642,8 +651,8 @@
           if (appendAvailableCrossOriginFallbacks(order, models, i, this.cooldown, Date.now()) > 0) continue;
           return last;
         }
-        if (defaultFreeModel && failure.kind === 'quota') queueFallbacks(i, true);
-        else if (defaultFreeModel && (failure.kind === 'server' || failure.kind === 'timeout' || failure.kind === 'network' || failure.kind === 'capacity')) queueFallbacks(i, false);
+        if (fallbackEligibleModel && failure.kind === 'quota') queueFallbacks(i, true);
+        else if (fallbackEligibleModel && (failure.kind === 'server' || failure.kind === 'timeout' || failure.kind === 'network' || failure.kind === 'capacity')) queueFallbacks(i, false);
         if (opts.sideEffect && failure.kind === 'timeout') break;
       }
       return last;
@@ -823,6 +832,8 @@
   var TOOL_FENCE = 'a{2,3}i{1,2}cl[-_ ]?tool';
   var TOOL_LANG = new RegExp('```\\s*' + TOOL_FENCE + '\\s*\n?([\\s\\S]*?)```', 'gi');
   var TOOL_LANG_LOOSE = new RegExp('```\\s*' + TOOL_FENCE + '[^\n]*\n([\\s\\S]*?)```', 'gi');
+  var KNOWN_APP_TOOLS = { ws_new_clone: true, ws_list: true, ws_read: true, ws_write: true, ws_share: true, ws_append: true, ws_mkdir: true, ws_delete: true, ws_move: true, ws_search: true, web_search: true, rag_search: true };
+  function isKnownToolCall(call) { return !!(call && KNOWN_APP_TOOLS[call.tool]); }
   function parseToolBlocks(text) {
     var calls = [];
     var m;
@@ -834,6 +845,17 @@
       }
       return calls.length > 0;
     });
+    if (!calls.length) {
+      // Some models ignore the requested aaicl-tool tag and wrap a tool object in ```json.
+      // Accept only known app tool names; echoed result blocks remain non-executable.
+      var fenced = /```([a-z0-9_-]*)\s*\n?([\s\S]*?)```/gi;
+      while ((m = fenced.exec(String(text || ''))) !== null) {
+        var lang = String(m[1] || '').toLowerCase();
+        if (lang && lang !== 'json') continue;
+        var fencedCall = tryParseTool(m[2].trim());
+        if (isKnownToolCall(fencedCall)) calls.push(fencedCall);
+      }
+    }
     if (!calls.length) {
       // tolerate a raw JSON object named "tool" without a fence, but never
       // re-read an echoed result block as a new instruction
@@ -889,6 +911,10 @@
     var out = String(text || '');
     out = out.replace(TOOL_LANG, '').replace(TOOL_LANG_LOOSE, '');
     out = out.replace(/```\s*a{2,3}i{1,2}cl[-_ ]?result[\s\S]*?```/gi, '');
+    out = out.replace(/```([a-z0-9_-]*)\s*\n?([\s\S]*?)```/gi, function (block, lang, body) {
+      var name = String(lang || '').toLowerCase();
+      return (!name || name === 'json') && isKnownToolCall(tryParseTool(body.trim())) ? '' : block;
+    });
     out = out.replace(/```\s*a{2,3}i{1,2}cl[-_ ]?tool[\s\S]*$/i, '');
     out = out.replace(/\n{3,}/g, '\n\n');
     return out.trim();
@@ -1981,7 +2007,7 @@
 
       if (!res.ok) {
         window.__aaiclLastLoop = { round: round, error: res.error, code: res.code, at: Date.now() };
-        logDiagnostic('model-error', { round: round, code: res.code || '', status: res.status || 0, error: res.error || '', selectedModel: Router.selected });
+        logDiagnostic('model-error', { round: round, code: res.code || '', status: res.status || 0, error: res.error || '', cause: res.cause || '', selectedModel: Router.selected });
         if (res.code === 'auth' || res.code === 'quota' || res.code === 'capacity' || res.code === 'server' || res.code === 'network' || res.code === 'timeout' || res.code === 'unavailable') {
           // Router already tried every configured model.
           return { ok: false, error: res.error || 'ارتباط با سرویس برقرار نشد.' };
@@ -3355,7 +3381,8 @@
       healthSectionHtml: healthSectionHtml,
       isAllowedGrexModel: isAllowedGrexModel,
       isAllowedCustomModel: isAllowedCustomModel,
-      defaultModels: DEFAULT_CONFIG.models
+      defaultModels: DEFAULT_CONFIG.models,
+      orderModelCandidates: orderModelCandidates
     };
   }
 
