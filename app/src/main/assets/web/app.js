@@ -697,6 +697,11 @@
     if (status === 429 && /(?:error code:\s*1027|\b1027\b)/i.test(String(bodyText || ''))) {
       return { kind: 'gateway-daily-cap', message: 'درگاه GrexLabs به سقف روزانهٔ درخواست Cloudflare رسیده است (1027)؛ مدل‌های همین درگاه همگی موقتاً مسدودند. تلاش مجدد تا بازنشانی سقف کمکی نمی‌کند.', cooldownMs: msUntilUtcMidnight() };
     }
+    if (status === 402 && /free_limit/.test(lower)) {
+      var retryMatch = /retry after\s+(\d+)s/i.exec(String(bodyText || ''));
+      var retryMs = retryMatch ? Math.max(1000, Math.min(120000, Number(retryMatch[1]) * 1000)) : 45000;
+      return { kind: 'capacity', message: 'سهمیهٔ رایگان Pollinations برای این شبکه موقتاً محدود است؛ کمی بعد دوباره تلاش کن.', cooldownMs: retryMs };
+    }
     if (status === 429 || status === 402) {
       var quota = /(neuron|daily|allocation|quota|3036|4006|account limited|limit|محدود|سهمیه)/.test(lower);
       var capacity = /(3040|capacity|busy|overload|ظرفیت)/.test(lower);

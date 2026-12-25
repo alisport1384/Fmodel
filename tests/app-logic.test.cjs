@@ -321,6 +321,15 @@ test('Cloudflare 1027 is a shared gateway daily cap, not an individual model quo
   assert.match(f.message, /درگاه GrexLabs/);
 });
 
+test('Pollinations per-network FREE_LIMIT cools down for retry-after, not until UTC midnight', () => {
+  const f = app.classifyFailure(402, '{"error":{"code":"FREE_LIMIT","message":"Free limit reached: 1 reply every 45 seconds per network. Retry after 34s"}}');
+  assert.strictEqual(f.kind, 'capacity');
+  assert.strictEqual(f.cooldownMs, 34000);
+  assert.ok(f.message.includes('Pollinations'));
+  const noRetry = app.classifyFailure(402, '{"error":{"code":"FREE_LIMIT","message":"Free limit reached"}}');
+  assert.strictEqual(noRetry.cooldownMs, 45000);
+});
+
 test('429 with daily allocation text is a quota failure until UTC midnight', () => {
   const f = app.classifyFailure(429, '{"errors":[{"code":3036,"message":"you have used up your daily free allocation of 10,000 neurons"}]}');
   assert.strictEqual(f.kind, 'quota');
