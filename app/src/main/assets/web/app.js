@@ -354,6 +354,8 @@
   var DEFAULT_CONFIG = { format: 'fmodel-config-1', models: [
     { label: 'APIAIFree · Free AI', origin: 'https://api.apiaifree.com', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'free-ai', enabled: true },
     { label: 'DeepSeek V4', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'deepseek/deepseek-v4:free', enabled: true },
+    { label: 'ChatJimmy · Llama 3.1 8B', origin: 'https://chatjimmy.ai', path: '/api/chat', key: '', protocol: 'chatjimmy', modelId: 'llama3.1-8B', enabled: true },
+    { label: 'CJ2API Mirror · Llama 3.1 8B', origin: 'https://cj2api.keh5.workers.dev', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'cj2api/llama3.1-8B', apiModelId: 'llama3.1-8B', enabled: true },
     { label: 'Zhipu GLM 5.3', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'zhipu/glm-5.3:free', enabled: true },
     { label: 'GrexLabs Auto', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'auto', enabled: true },
     { label: 'GrexLabs Auto Free', origin: 'https://api.grexlabs.in', path: '/v1/chat/completions', key: '', protocol: 'openai', modelId: 'auto:free', enabled: true },
@@ -393,9 +395,12 @@
   };
   var CUSTOM_MODEL_PATH_RE = new RegExp('^/api/v1/[A-Za-z0-9_-]{64}/chat$');
   function isAllowedGrexModel(raw) {
-    if (!raw || raw.protocol !== 'openai') return false;
+    if (!raw) return false;
     var origin = String(raw.origin || '').replace(/\/+$/, '');
     var modelId = String(raw.modelId || raw.model_id || '');
+    if (raw.protocol === 'chatjimmy') return origin === 'https://chatjimmy.ai' && String(raw.path || '') === '/api/chat' && modelId === 'llama3.1-8B' && !String(raw.key || '').trim();
+    if (raw.protocol === 'openai' && origin === 'https://cj2api.keh5.workers.dev') return String(raw.path || '') === '/v1/chat/completions' && modelId === 'cj2api/llama3.1-8B' && String(raw.apiModelId || '') === 'llama3.1-8B' && !String(raw.key || '').trim();
+    if (raw.protocol !== 'openai') return false;
     if (origin === 'https://api.apiaifree.com') return modelId === 'free-ai' && !String(raw.key || '').trim();
     return origin === GREXLABS_ORIGIN && !String(raw.key || '').trim() && !!GREXLABS_FREE_IDS[modelId];
   }
@@ -412,7 +417,7 @@
 
   function normalizeModel(raw, index) {
     if (!raw || typeof raw !== 'object') return null;
-    var protocol = raw.protocol === 'openai' ? 'openai' : 'legacy';
+    var protocol = raw.protocol === 'openai' ? 'openai' : raw.protocol === 'chatjimmy' ? 'chatjimmy' : 'legacy';
     var origin = String(raw.origin || '').replace(/\/+$/, '');
     if (!/^https:\/\//.test(origin)) return null;
     var path = String(raw.path || '').trim();
@@ -421,8 +426,8 @@
     var key = String(raw.key || '').trim();
     var modelId = String(raw.modelId || raw.model_id || '').trim();
     if (protocol === 'legacy' && !key) return null;
-    if (protocol === 'openai' && !modelId) return null;
-    return { index: index, label: String(raw.label || (index + 1)), origin: origin, path: path, key: key, protocol: protocol, modelId: modelId };
+    if ((protocol === 'openai' || protocol === 'chatjimmy') && !modelId) return null;
+    return { index: index, label: String(raw.label || (index + 1)), origin: origin, path: path, key: key, protocol: protocol, modelId: modelId, apiModelId: String(raw.apiModelId || '') };
   }
 
   function setConfig(rawCfg, source) {
@@ -600,7 +605,8 @@
         var res, requestError = null;
         var defaultFreeModel = model.protocol === 'openai' && model.origin === 'https://api.grexlabs.in' && !model.key;
         var apiAiFreeModel = model.protocol === 'openai' && model.origin === 'https://api.apiaifree.com' && model.modelId === 'free-ai';
-        var fallbackEligibleModel = defaultFreeModel || apiAiFreeModel;
+        var chatJimmyModel = model.protocol === 'chatjimmy' && model.origin === 'https://chatjimmy.ai';
+        var fallbackEligibleModel = defaultFreeModel || apiAiFreeModel || chatJimmyModel;
         var attempts = fallbackEligibleModel ? 3 : 1;
         var modelStartedAt = Date.now();
         var diagnosticRequestId = 'm' + Date.now().toString(36) + (++diagnosticSeq).toString(36);
@@ -639,7 +645,8 @@
         }
         var text = res.text || '';
         var data = null;
-        if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
+        if (model.protocol === 'chatjimmy') data = parseChatJimmyResponse(text);
+        else if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
         if (res.ok) {
           var responseData = data || {};
           var answerText = responseData.answer || (responseData.choices && responseData.choices[0] && responseData.choices[0].message && responseData.choices[0].message.content) || '';
@@ -794,6 +801,36 @@
   function cleanActive() { return Router.active >= 0; }
 
   function apiUrl(model, path) { return model.origin + path; }
+  function chatJimmyRequest(model, content, history) {
+    var messages = (history || []).slice(-6).map(function (m) {
+      return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(-900) };
+    });
+    messages.push({ role: 'user', content: String(content || '').slice(0, 8500) });
+    return { url: apiUrl(model, model.path), init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: messages, chatOptions: { selectedModel: model.modelId || 'llama3.1-8B', systemPrompt: '', topK: 8 }, attachment: null }) } };
+  }
+  function parseChatJimmyResponse(raw) {
+    var body = String(raw || ''), extracted = '';
+    var rows = body.split(/\r?\n/);
+    if (rows.some(function (line) { return /^data:\s*/.test(line); })) {
+      rows.forEach(function (line) {
+        var m = line.match(/^data:\s*(.*)$/);
+        if (!m || m[1] === '[DONE]') return;
+        try {
+          var chunk = JSON.parse(m[1]);
+          var choice = chunk.choices && chunk.choices[0];
+          extracted += (choice && choice.delta && choice.delta.content) || (choice && choice.message && choice.message.content) || chunk.text || '';
+        } catch (e) { extracted += m[1]; }
+      });
+    }
+    if (!extracted) {
+      var statsAt = body.indexOf('<|stats|>');
+      extracted = (statsAt >= 0 ? body.slice(0, statsAt) : body).replace(/<\|stats\|>[\s\S]*?<\|\/stats\|>/g, '').trim();
+    }
+    return { model: 'llama3.1-8B', choices: [{ index: 0, message: { role: 'assistant', content: extracted }, finish_reason: 'stop' }] };
+  }
+  function isChatCompletionModel(model) { return !!model && (model.protocol === 'openai' || model.protocol === 'chatjimmy'); }
+
 
   // ------------------------------------------------------------------ markdown
   function renderMarkdown(raw) {
@@ -2029,10 +2066,11 @@
       var res = await Router.request(function (model) {
         var headers = { 'Content-Type': 'application/json' };
         if (model.key) headers.Authorization = 'Bearer ' + model.key;
+        if (model.protocol === 'chatjimmy') return chatJimmyRequest(model, builtMessage, historyForApi());
         if (model.protocol === 'openai') {
           var messages = historyForApi().concat([{ role: 'user', content: builtMessage }]);
           return { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
-            body: JSON.stringify({ model: model.modelId, messages: messages, temperature: 0.4, max_tokens: 2048 }) } };
+            body: JSON.stringify({ model: model.apiModelId || model.modelId, messages: messages, temperature: 0.4, max_tokens: 2048 }) } };
         }
         return { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
           body: JSON.stringify({ message: builtMessage, history: historyForApi(), mode: state.mode }) } };
@@ -2143,6 +2181,7 @@
     var res = await Router.request(function (model) {
       var headers = { 'Content-Type': 'application/json' };
       if (model.key) headers.Authorization = 'Bearer ' + model.key;
+      if (model.protocol === 'chatjimmy' || model.origin === 'https://cj2api.keh5.workers.dev') return null;
       if (model.protocol === 'openai') {
         return { url: model.origin + model.path, init: { method: 'POST', headers: headers,
           body: JSON.stringify({ model: 'meta/llama-4-maverick:free', max_tokens: 500, messages: [{ role: 'user', content: [
@@ -2198,7 +2237,9 @@
     if (!fa) return String(text || '').trim();
     var res = await Router.request(function (model) {
       var headers={'Content-Type':'application/json'}; if(model.key)headers.Authorization='Bearer '+model.key;
-      if(model.protocol==='openai') return {url:apiUrl(model,model.path),init:{method:'POST',headers:headers,body:JSON.stringify({model:model.modelId,temperature:0,max_tokens:300,messages:[{role:'user',content:'Translate this request into concise English without adding details: '+String(text)}]})}};
+      var translatePrompt = 'Translate this request into concise English without adding details: ' + String(text);
+      if(model.protocol==='chatjimmy') return chatJimmyRequest(model, translatePrompt, []);
+      if(model.protocol==='openai') return {url:apiUrl(model,model.path),init:{method:'POST',headers:headers,body:JSON.stringify({model:model.apiModelId||model.modelId,temperature:0,max_tokens:300,messages:[{role:'user',content:translatePrompt}]})}};
       return { url: model.origin + '/translate', init: { method: 'POST', headers: headers, body: JSON.stringify({ text: String(text), target_lang: 'en' }) } };
     }, { timeout: 90000 });
     if (!res.ok || (res.data && res.data.error)) return String(text || '').trim();
@@ -2221,7 +2262,8 @@
   }
   function mediaModelAllowed() {
     var idx = Router.selected >= 0 ? Router.selected : (Router.active >= 0 ? Router.active : 0);
-    return idx === 0 || idx === 1;
+    var model = config.models[idx];
+    return !!model && (model.origin === 'https://api.apiaifree.com' || (model.origin === GREXLABS_ORIGIN && model.modelId === 'deepseek/deepseek-v4:free'));
   }
   async function generateImageFromPrompt(prompt) {
     if (!mediaModelAllowed()) return { ok: false, error: 'ساخت تصویر در این نسخه فقط هنگام انتخاب DeepSeek یا GLM فعال است.' };
@@ -3043,12 +3085,15 @@
     var isOpenAI = model.protocol === 'openai';
     var headers = {};
     if (model.key) headers.Authorization = 'Bearer ' + model.key;
-    var url = isOpenAI ? model.origin + '/v1/models' : model.origin + '/connection-status';
+    var url = model.protocol === 'chatjimmy' ? model.origin + '/api/health' : isOpenAI ? model.origin + '/v1/models' : model.origin + '/connection-status';
     try {
       var res = await transmit({ url: url, init: { method: 'GET', headers: headers } }, 90000);
       if (!res.ok) return { ok: false, error: 'HTTP ' + res.status + (firstError(res.text) ? ' · ' + firstError(res.text) : '') };
       var data;
       try { data = JSON.parse(res.text || '{}'); } catch (e) { return { ok: false, error: 'پاسخ سلامت JSON معتبر نبود.' }; }
+      if (model.protocol === 'chatjimmy') {
+        return data.status === 'ok' ? { ok: true, checks: [{ id: 'api', status: 'connected', message: 'ChatJimmy متصل است؛ llama3.1-8B آماده است.' }] } : { ok: false, error: 'سلامت ChatJimmy تأیید نشد.' };
+      }
       if (isOpenAI) {
         if (!Array.isArray(data.data)) return { ok: false, error: 'پاسخ فهرست مدل‌ها قالب مورد انتظار نداشت.' };
         return { ok: true, checks: [{ id: 'api', status: 'connected', message: 'API متصل است؛ ' + fa(data.data.length) + ' مدل در دسترس.' }] };
@@ -3367,9 +3412,11 @@
     for (var i = 0; i < config.models.length; i++) {
       var m = config.models[i];
       try {
-        var spec = m.protocol === 'openai'
-          ? { url: m.origin + '/v1/models', init: { method: 'GET', headers: m.key ? { 'Authorization': 'Bearer ' + m.key } : {} } }
-          : { url: apiUrl(m, m.path), init: { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + m.key }, body: '{}' } };
+        var spec = m.protocol === 'chatjimmy'
+          ? { url: m.origin + '/api/health', init: { method: 'GET', headers: {} } }
+          : m.protocol === 'openai'
+            ? { url: m.origin + '/v1/models', init: { method: 'GET', headers: m.key ? { 'Authorization': 'Bearer ' + m.key } : {} } }
+            : { url: apiUrl(m, m.path), init: { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + m.key }, body: '{}' } };
         var res = await transmit(spec, 15000);
         if (res.status === 401 || res.status === 403) { Router.authFault[i] = 'key'; keyRejected = true; }
         else if (res.ok) { delete Router.authFault[i]; break; }
@@ -3416,6 +3463,9 @@
       isAllowedGrexModel: isAllowedGrexModel,
       isAllowedCustomModel: isAllowedCustomModel,
       defaultModels: DEFAULT_CONFIG.models,
+      chatJimmyRequest: chatJimmyRequest,
+      parseChatJimmyResponse: parseChatJimmyResponse,
+      isChatCompletionModel: isChatCompletionModel,
       orderModelCandidates: orderModelCandidates,
       diagnosticEndpoint: diagnosticEndpoint,
       diagText: diagText

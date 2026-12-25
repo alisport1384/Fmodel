@@ -128,22 +128,52 @@ test('selected model stays first but cooling it does not mark healthy alternativ
   assert.deepStrictEqual(app.orderModelCandidates(models, -1, 2, {0:200}, 100), [2,1]);
 });
 
-test('default catalog includes every live-free GrexLabs ID (including both auto routes) plus APIAIFree', () => {
+test('default catalog includes live-free GrexLabs IDs, APIAIFree, and ChatJimmy routes', () => {
   assert.strictEqual(app.defaultModels.filter(m => m.origin === 'https://api.grexlabs.in').length, 30);
   const ids = app.defaultModels.map(m => m.modelId);
-  assert.strictEqual(new Set(ids).size, 31);
+  assert.strictEqual(new Set(ids).size, 33);
   assert.ok(ids.includes('auto'));
   assert.ok(ids.includes('auto:free'));
   assert.ok(ids.includes('free-ai'));
+  assert.ok(ids.includes('llama3.1-8B'));
   for (const m of app.defaultModels) {
-    assert.ok(m.origin === 'https://api.grexlabs.in' || m.origin === 'https://api.apiaifree.com');
-    assert.strictEqual(m.protocol, 'openai');
+    assert.ok(m.origin === 'https://api.grexlabs.in' || m.origin === 'https://api.apiaifree.com' || m.origin === 'https://chatjimmy.ai' || m.origin === 'https://cj2api.keh5.workers.dev');
     assert.strictEqual(m.key, '');
     assert.strictEqual(app.isAllowedGrexModel(m), true);
   }
   assert.strictEqual(app.isAllowedGrexModel({origin:'https://worker.example',protocol:'legacy',key:'x',modelId:'private'}), false);
   assert.strictEqual(app.isAllowedGrexModel({origin:'https://api.grexlabs.in',protocol:'openai',key:'',modelId:'openai/gpt-4o'}), false, 'paid catalog models are not in the allowlist');
   assert.strictEqual(app.isAllowedGrexModel({origin:'https://api.grexlabs.in',protocol:'openai',key:'',modelId:'anthropic/claude-sonnet-5'}), false);
+});
+
+test('ChatJimmy native route stays constrained, maps messages, and strips its stats suffix', () => {
+  const model = app.defaultModels.find(m => m.protocol === 'chatjimmy');
+  assert.ok(model);
+  assert.strictEqual(app.normalizeModel(model, 0).protocol, 'chatjimmy');
+  assert.strictEqual(app.isAllowedGrexModel({...model, path:'/v1/chat/completions'}), false);
+  assert.strictEqual(app.isAllowedGrexModel({...model, modelId:'paid-model'}), false);
+  const req = app.chatJimmyRequest(model, 'hello', [{role:'assistant',content:'earlier'}]);
+  assert.strictEqual(req.url, 'https://chatjimmy.ai/api/chat');
+  const body = JSON.parse(req.init.body);
+  assert.strictEqual(body.chatOptions.selectedModel, 'llama3.1-8B');
+  assert.deepStrictEqual(body.messages.map(m => m.role), ['assistant','user']);
+  const parsed = app.parseChatJimmyResponse('Answer text<|stats|>{"tokens":2}<|/stats|>');
+  assert.strictEqual(parsed.choices[0].message.content, 'Answer text');
+  const sse = app.parseChatJimmyResponse('data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: [DONE]');
+  assert.strictEqual(sse.choices[0].message.content, 'Hi');
+  assert.strictEqual(app.isChatCompletionModel(model), true);
+});
+
+test('CJ2API is a separate keyless mirror route mapped to the actual Llama model ID', () => {
+  const mirror = app.defaultModels.find(m => m.origin === 'https://cj2api.keh5.workers.dev');
+  assert.ok(mirror);
+  assert.strictEqual(mirror.modelId, 'cj2api/llama3.1-8B');
+  assert.strictEqual(mirror.apiModelId, 'llama3.1-8B');
+  assert.strictEqual(app.isAllowedGrexModel(mirror), true);
+  assert.strictEqual(app.normalizeModel(mirror, 0).apiModelId, 'llama3.1-8B');
+  assert.strictEqual(app.isAllowedGrexModel({...mirror, apiModelId:'gpt-4o'}), false);
+  assert.strictEqual(app.isAllowedGrexModel({...mirror, key:'filled'}), false);
+  assert.strictEqual(app.isAllowedGrexModel({...mirror, origin:'https://evil.example'}), false);
 });
 
 test('renders health sections by model and preserves per-check connected state', () => {

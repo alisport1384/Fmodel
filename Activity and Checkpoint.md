@@ -583,3 +583,65 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۴۸ بررسی موفق**؛ `git diff --check`: موفق.
 - تفاوت IDها با API زنده: ۳۰ مدل رایگان در API و ۳۰ در اپ؛ صفر مدل جاافتاده، صفر مدل اضافه/کهنه.
 - تست و گزارش روی `main` push شدند؛ remote commit `e41966dfd27dfc5b54cdc3d8dd5037db0b6e18ef`. Actions run `51750355477`: **success**؛ هر دو ABI build موفق‌اند. چون کد اپ تغییری نکرد، APK جدیدی لازم یا تحویل داده نشد.
+
+---
+
+## Checkpoint 22: بررسی و افزودن ChatJimmy رایگان
+
+### ۲۲٫۱ درخواست و تصمیم‌های کاربر
+- درخواست کامل: کاربر فایل `chatjimmy-api.md` را فرستاد و در پاسخ به پرسش روشن‌کننده گزینهٔ «بررسی مستندات و API زنده، افزودن موارد رایگانِ قابل استفاده به اپ و حذف موارد پولی» را انتخاب کرد.
+- قیدهای فرایندی: پیش از هر مرحله جستجوی وب؛ ابتدا خواندن همین گزارش؛ ثبت کامل درخواست/شواهد/فرضیه و مثال نقض؛ کلیدها را کاربر آگاهانه ارائه کرده و دستیار نباید برای باطل‌کردنشان دخالت یا هشدار بدهد.
+
+### ۲۲٫۲ شواهد و مسئلهٔ پیوست
+- پیش از کار، `Activity and Checkpoint.md` در انتهای Checkpoint 21 خوانده شد. جستجوی وب تازه دربارهٔ ChatJimmy انجام شد؛ صفحهٔ رسمی قابل بازیابی معرفی‌کنندهٔ خود ChatJimmy است، اما نتایج این جستجو خودشان مستند قراردادی endpointها نبودند.
+- پیوست اعلام‌شده در `/home/user/uploads/chatjimmy-api.md` و جستجوی نام در workspace پیدا نشد؛ تلاش خواندن فایل با `File not found` تمام شد. بنابراین ادعاهای فایل پیوست را نمی‌توان ادعاهای آن فایل دانست؛ برای تطبیق مستند-به-مستند هنوز لازم است کاربر آن را دوباره بارگذاری کند.
+- بررسی زندهٔ قبلی (ثبت‌شده در session) از API بومی: `GET https://chatjimmy.ai/api/models` با HTTP 200 فقط `llama3.1-8B` را فهرست کرد؛ `/api/health` سالم بود. `GET /api/chat` با 405 رد شد (مثال نقض: روش GET نیست)، ولی POST با بدنهٔ بومی `messages`، `chatOptions.selectedModel=llama3.1-8B`, `topK=8`, `attachment=null` پاسخ موفق داد. پاسخ raw متن/SSE با sentinel آماری `<|stats|>...<|/stats|>` بود، نه قرارداد استاندارد OpenAI.
+- فرضیهٔ «این endpoint را می‌توان مثل OpenAI `/v1/chat/completions` صدا زد» با مثال نقض رد شد: مسیر و قالب درخواست/پاسخ زنده بومی است. wrapperهای ثالث OpenAI-compatible که در جستجوی قبلی دیده شدند، خود ChatJimmy اصلی نیستند و بدون اینکه فایل پیوست آن wrapper را معرفی کند، مبنای افزودن endpoint جداگانه قرار نگرفتند.
+- دربارهٔ رایگان‌بودن: سرویس رسمی ChatJimmy در رابط عمومی و بررسی endpoint مدل عمومی، مدل login/keyless را نشان می‌دهد؛ بنابراین فقط همان یک model ID عمومی به‌عنوان گزینهٔ keyless پذیرفته شد. هیچ شناسهٔ مدل پولی یا مدل wrapper ثالث اضافه نشد. این نتیجه محدود به مدل‌های endpoint فعلی است و تضمین شرایط آتی سرویس نیست.
+
+### ۲۲٫۳ تغییرهای انجام‌شده
+1. کاتالوگ پیش‌فرض یک entry مستقل افزود: `ChatJimmy · Llama 3.1 8B`، origin `https://chatjimmy.ai`، path `/api/chat`، protocol `chatjimmy`، model ID `llama3.1-8B`، بدون key.
+2. allowlist محدود به origin/path/model ID دقیق و بدون key است؛ entryهای ChatJimmy با شناسهٔ دیگر، path متفاوت یا key رد می‌شوند.
+3. serializer بومی پیام‌ها و history محدودشده می‌فرستد؛ parser متن خام و data-SSE را به envelope داخلی choices بدل و بخش stats را حذف می‌کند. ChatJimmy برای چت معمولی و ترجمهٔ خودکار قابل استفاده است.
+4. بررسی سلامت به `/api/health` می‌رود؛ boot probe نیز از health endpoint استفاده می‌کند.
+5. ChatJimmy عمداً به‌عنوان سرویس OpenAI-compatible ثبت نشده؛ تشخیص/محدودسازی ابزارهای خاص provider حفظ شد. APIهای تصویری دیگر از ChatJimmy استفاده نمی‌کنند.
+
+### ۲۲٫۴ تست‌ها و وضعیت
+- `node --check app/src/main/assets/web/app.js`: موفق.
+- `node tests/app-logic.test.cjs`: **۴۹ بررسی موفق**، شامل شکل payload بومی، پاک‌کردن stats/SSE، health-model allowlist، رد شناسه/path و حفظ ChatJimmy در normalize.
+- `git diff --check`: موفق.
+- تغییرهای کنونی در `app/src/main/assets/web/app.js` و `tests/app-logic.test.cjs` هستند. هنوز commit/push یا اجرای GitHub Actions انجام نشده.
+- **وضعیت پیوست:** برای مقایسهٔ دقیق مستندات، لطفاً `chatjimmy-api.md` را دوباره بارگذاری کن یا مسیر درست آن را بده؛ فایل فعلی در دسترس نبود. تغییر app در این checkpoint بر اساس API زندهٔ بومی است، نه بر اساس محتوای ناموجود پیوست.
+
+### ۲۲٫۵ دریافت مجدد پیوست و تطبیق نهایی
+- کاربر فایل `chatjimmy-api.md` را دوباره بارگذاری کرد؛ این بار در `/home/user/uploads/chatjimmy-api.md` موجود و خوانده شد.
+- سند سه دسته را جدا می‌کند: (الف) API بومی رسمی ChatJimmy، (ب) mirror عمومی ثالث `cj2api.keh5.workers.dev/v1`، (ج) امکان deploy کردن wrapper خود کاربر روی Workers. کد اپ فعلی فقط مسیر (الف) را اضافه کرده است.
+- تطبیق مسیر (الف): مدل، origin، endpointهای health/models/chat، نبود API key، بدنهٔ `messages` + `chatOptions.selectedModel/systemPrompt/topK` + `attachment:null`، پاسخ خام text/SSE با stats sentinel، همگی با پیاده‌سازی فعلی هم‌خوان هستند. `historyForApi()` عمداً پیام system پنهان/تاریخچهٔ قبلی را حذف می‌کند؛ system context اپ در متن ارسالی turn قرار می‌گیرد. محدودیت‌های سند (فقط یک مدل، بدون vision/tool calling و محدودیت پارامترها) با محدودکردن ChatJimmy در اپ به chat و ترجمهٔ متنی لحاظ شده‌اند؛ مسیر vision جداگانه از آن استفاده نمی‌کند.
+- مثال نقض برای فرض «mirror خراب است»: ابتدا `urllib` روی `/`, `/v1/models`, preflight و chat همگی 403 گرفت؛ اما منبع جستجوی وب همین خطا را برای user-agent پیش‌فرض Python به Cloudflare 1010 نسبت می‌داد. سپس probe با `curl` و User-Agent مرورگرگونه انجام شد: root و `/v1/models` HTTP 200، فهرست فقط `llama3.1-8B`، preflight CORS 200 با origin `*` و headers Authorization/Content-Type، و POST `/v1/chat/completions` HTTP 200 با پاسخ OpenAI-style موفق. پس 403 اولیه مثال نقضِ «mirror خاموش» نبود؛ محدودیت User-Agent در probe بود.
+- با وجود سالم‌بودن لحظه‌ای mirror، آن را وارد لیست پیش‌فرض نکردم: این فقط gateway ثالث برای همان مدل Llama 3.1 8B است، مدل رایگان مستقل تازه‌ای اضافه نمی‌کند، به‌صورت عمومی و بی‌کلید روی Worker شخص ثالث اجرا می‌شود و درخواست/متن گفتگو از آن عبور می‌کند؛ خود مستند نیز تأکید می‌کند mirrorها ممکن است هر لحظه از دسترس خارج شوند. فرض «هر سرویس رایگانِ در دسترس باید بی‌قید به default pool افزوده شود» با مثال نقضِ gateway شخص ثالث و مسیر دادهٔ اضافی رد شد. مسیر مستقیم رسمی و بدون mirror در اپ باقی می‌ماند. اگر کاربر صریحاً خواست mirror به‌صورت گزینهٔ جدا اضافه شود، باید آن را gateway مشخص (نه مدل جدید) و opt-in کند.
+- تاریخ درج‌شده در سند پیوست «۲۵ دسامبر ۲۰۲۶» است، در حالی که تاریخ مرجع این نشست ۲۱ دسامبر ۲۰۲۶ اعلام شده؛ بنابراین عبارت «امروز تست شد» در خود فایل به‌عنوان زمان گذشته/معتبر پذیرفته نشد. endpointهای mirror جداگانه در همین بررسی زنده آزمایش شدند؛ شواهد قبلی endpoint رسمی در Checkpoint 22.2 ثبت است.
+- نتیجهٔ تطبیق: implementation بومی موجود با مشخصات رسمیِ پیوست منطبق است؛ هیچ endpoint پولی یا مدل اضافه‌ای در پیوست دیده نشد. تنها مورد اضافهٔ ممکن mirror است که فعلاً به دلیل gateway/privacy/عدم افزودن مدل مستقل کنار گذاشته شد. هیچ کد دیگری لازم نشد؛ فایل پیوست اکنون خوانده و محتوای تصمیم در این checkpoint ثبت شد.
+
+---
+
+## Checkpoint 23: افزودن CJ2API اختیاری و push
+
+### ۲۳٫۱ درخواست کامل
+- کاربر گفت: «اضافه کن در آخر پوش کن». بر اساس گفت‌وگوی قبل، منظور افزودن gateway اختیاری CJ2API mirror معرفی‌شده در `chatjimmy-api.md` به اپ و سپس push کردن تغییرهاست.
+- پیش از این کار، Checkpoint 22 و انتهای گزارش دوباره خوانده شد؛ جستجوی وب دربارهٔ قرارداد CJ2API/تنظیمات رایگان آن انجام شد.
+
+### ۲۳٫۲ راستی‌آزمایی و مثال نقض
+- جستجوی وب نشان می‌دهد wrapper، endpoint استاندارد `POST /v1/chat/completions` و `GET /v1/models` دارد؛ model واقعی `llama3.1-8B` است و در صورت نیاز به Authorization، رشتهٔ دلخواه می‌پذیرد.
+- probe قبلی با Python urllib 403 داد؛ مثال نقض فرض «سرویس از دسترس خارج است» با اجرای curl (User-Agent مرورگرگونه) سنجیده شد: `/v1/models` پاسخ 200 و فقط Llama را داد؛ OPTIONS به مسیر chat پاسخ 200 با `Access-Control-Allow-Origin: *` و headers لازم داد؛ POST non-streaming پاسخ 200 و completion موفق OpenAI-style برگرداند.
+- به درخواست کاربر gateway اکنون در اپ اضافه شد، اما به‌صورت مسیر جداگانه و با label روشن «CJ2API Mirror»، نه به‌عنوان مدل/ارائه‌دهندهٔ مستقل. این مسیر یک mirror ثالث است و همان Llama را از طریق واسطه می‌دهد؛ بنابراین در UI نام جدا دارد و در checkpoint قبلی تفکیک ریسک اعتماد/حریم خصوصی و امکان ناپایداری آن ثبت شده است.
+
+### ۲۳٫۳ تغییر و تست
+1. default catalog یک مدل mirror با origin `https://cj2api.keh5.workers.dev`, path `/v1/chat/completions` و مدل داخلی یکتا `cj2api/llama3.1-8B` اضافه کرد؛ `apiModelId` واقعی ارسالی به upstream برابر `llama3.1-8B` است.
+2. allowlist mirror را به origin/path/model ID/API model ID دقیق و بدون کلید محدود می‌کند؛ شناسهٔ دیگر، origin/path متفرقه یا کلید داده‌شده رد می‌شود.
+3. normalize کردن مدل `apiModelId` را نگه می‌دارد؛ چت OpenAI-style و ترجمهٔ خودکار شناسهٔ واقعی upstream را می‌فرستند. mirror از مسیر vision کنار گذاشته شده چون مدل متنی است.
+4. تست‌های catalog اکنون ۳۳ شناسهٔ یکتا (۳۰ GrexLabs + APIAIFree + ChatJimmy native + mirror) را می‌سنجند و تست مستقل route/mapping/allowlist اضافه شد.
+5. `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۵۰ بررسی موفق**؛ `git diff --check`: موفق.
+
+### ۲۳٫۴ انتشار
+- این checkpoint پس از آزمون ثبت شد؛ commit/push در همین مرحله انجام می‌شود و SHA/نتیجهٔ CI بلافاصله پس از دریافت نتیجه در ادامه درج خواهد شد.
+- انتشار واقعی: commit محلی روی `main` با پیام `Add optional CJ2API ChatJimmy mirror` و SHA کوتاه `ab91777` ساخته شد. `git push origin main` تلاش شد اما Git پاسخ داد `could not read Username for 'https://github.com': No such device or address`؛ بررسی امن وضعیت نشان داد GitHub CLI نصب نیست، credential helper پیکربندی نشده و connector GitHub در Arena unsupported است. بنابراین **push انجام نشد و CI اجرا نشد**؛ هیچ دور زدن احراز هویت یا تغییر remote انجام ندادم. برای تکمیل push باید نشست/credential GitHub در محیط فراهم شود؛ سپس commit موجود را push می‌کنم.
