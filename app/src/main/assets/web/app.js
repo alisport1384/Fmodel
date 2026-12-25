@@ -986,6 +986,24 @@
     }
     return -1;
   }
+  function canonicalToolArgs(value) {
+    if (Array.isArray(value)) return value.map(canonicalToolArgs);
+    if (value && typeof value === 'object') {
+      var out = {};
+      Object.keys(value).sort().forEach(function (key) { out[key] = canonicalToolArgs(value[key]); });
+      return out;
+    }
+    return value;
+  }
+  function toolCallSignature(call) {
+    return String(call && call.tool || '') + ':' + JSON.stringify(canonicalToolArgs(call && call.args || {}));
+  }
+  function recordToolCall(seen, call) {
+    var signature = toolCallSignature(call);
+    var count = (seen[signature] || 0) + 1;
+    seen[signature] = count;
+    return { signature: signature, count: count, repeated: count > 1 };
+  }
   function tryParseTool(payload) {
     var cleaned = payload.replace(/^```[a-z]*\n?/i, '').replace(/```$/, '').trim();
     try {
@@ -2043,6 +2061,8 @@
     var nudged = false;
     var modelEchoNudged = false;
     var deniedWorkspaceCalls = 0;
+    var seenToolCalls = Object.create(null);
+    var previousToolResults = Object.create(null);
 
     if (!attachedImage && wantsImageRequest(userText)) {
       onTool('ساخت تصویر با مدل انتخاب‌شده…', true);
@@ -2178,7 +2198,21 @@
         transcript += '\n[کنترل دسترسی اپ] کاربر کار با فایل یا فضای کاری نخواسته است؛ ابزار محلی اجرا نشد. فقط به درخواست اصلی پاسخ بده و هیچ ابزار ws_* را تکرار نکن.';
         continue;
       }
+      var toolCallState = recordToolCall(seenToolCalls, call);
+      var callSignature = toolCallState.signature;
+      var repeatCount = toolCallState.count - 1;
+      if (toolCallState.repeated) {
+        logDiagnostic('tool-repeat-blocked', { tool: call.tool, repeatCount: toolCallState.count });
+        if (repeatCount >= 2) {
+          logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'same-tool-and-args-repeated' });
+          return { ok: true, answer: 'در این پاسخ، ابزار «' + call.tool + '» با ورودی یکسان تکرار شد. برای جلوگیری از تکرار کار، اجرای دوباره متوقف شد؛ لطفاً نتیجهٔ قبلی را بررسی کن یا درخواست را دقیق‌تر بفرست.', thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools };
+        }
+        onTool('اجرای تکراری ابزار مسدود شد؛ نتیجهٔ قبلی دوباره ارائه شد.', false);
+        transcript += '\n[کنترل تکرار ابزار] این ابزار با همین ورودی قبلاً اجرا شده و نتیجهٔ قبلی کافی است؛ آن را دوباره اجرا نکن. نتیجه: ' + JSON.stringify(previousToolResults[callSignature] || {}).slice(0, 5000) + '\nاکنون پاسخ نهایی را بنویس.';
+        continue;
+      }
       var result = await execLocalTool(call, state.clone.id);
+      previousToolResults[callSignature] = result;
       logDiagnostic('tool-result', { tool: call.tool, ok: !!result.ok, error: result.error || '' });
       onTool(toolSummary(result), !!result.ok);
       onPartial(answer);
@@ -2191,6 +2225,10 @@
       if (!stripToolBlocks(answer)) liveSetBubble('<span class="typing"><i></i><i></i><i></i></span>');
     }
 
+    if (round >= MAX_ROUNDS && (parseToolBlocks(lastAnswer).length || /(?:^|\n)\s*TOOL\s*:/i.test(String(lastAnswer || '')) || !String(stripToolBlocks(lastAnswer) || '').trim())) {
+      logDiagnostic('tool-loop-stopped', { reason: 'max-rounds-without-final-answer', round: round });
+      return { ok: true, answer: 'برای جلوگیری از ادامهٔ حلقه، اجرای ابزارها متوقف شد؛ مدل در این نوبت پاسخ نهایی نداد. لطفاً درخواست را دوباره بفرست یا دقیق‌ترش کن.', thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools };
+    }
     return { ok: true, answer: lastAnswer, thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools };
   }
 
@@ -3472,6 +3510,8 @@
       parseToolBlocks: parseToolBlocks,
       stripToolBlocks: stripToolBlocks,
       chatSystemContext: chatSystemContext,
+      toolCallSignature: toolCallSignature,
+      recordToolCall: recordToolCall,
       classifyFailure: classifyFailure,
       appendModelFallbacks: appendModelFallbacks,
       appendAvailableCrossOriginFallbacks: appendAvailableCrossOriginFallbacks,

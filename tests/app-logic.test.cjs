@@ -187,6 +187,17 @@ test('renders health sections by model and preserves per-check connected state',
 });
 
 // ---------------------------------------------------------------- tool protocol
+test('identical tool calls with reordered JSON keys share a per-turn repeat signature', () => {
+  const seen = Object.create(null);
+  const first = app.recordToolCall(seen, {tool:'web_search',args:{query:'vendors',depth:2}});
+  const second = app.recordToolCall(seen, {tool:'web_search',args:{depth:2,query:'vendors'}});
+  const third = app.recordToolCall(seen, {tool:'ws_list',args:{query:'vendors',depth:2}});
+  assert.strictEqual(first.repeated, false);
+  assert.strictEqual(second.repeated, true);
+  assert.strictEqual(second.count, 2);
+  assert.strictEqual(third.repeated, false);
+});
+
 test('plain TOOL directives are parsed as known calls instead of displayed as answer text', () => {
   const calls = app.parseToolBlocks('deepseek-v4\nTOOL: ws_list {"path":"/","depth":2}');
   assert.strictEqual(calls.length, 1);
