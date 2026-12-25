@@ -677,3 +677,4 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - تست prompt ثابت می‌کند درخواست فروشندگان محلی قرارداد workspace نمی‌گیرد، اما درخواست ساخت فایل می‌گیرد.
 - `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۵۲ بررسی موفق**؛ `git diff --check`: موفق.
 - اصلاح هنوز commit/push نشده است؛ باید در commit مستقل روی `main` منتشر شود و build Android Actions بررسی گردد.
+- انتشار اصلاح: commit `0bd9e479b2e59808b345c4ee80839b7d1f95c111` با پیام `Stop workspace tool loop on research requests` روی `main` push شد. Android Actions run `51767696102` برای این SHA وضعیت `in_progress` دارد: https://github.com/alisport1384/Fmodel/actions/runs/51767696102 . تست محلی پیش از push: ۵۲/۵۲ موفق.
