@@ -50,6 +50,23 @@ test('APIAIFree is an allowed keyless OpenAI-compatible model in defaults and au
   assert.strictEqual(app.normalizeModel(model, 0).origin, 'https://api.apiaifree.com');
 });
 
+test('document tools are exposed only for explicit workspace Word/PDF work', () => {
+  assert.strictEqual(app.needsDocumentTools('فایل Word را ویرایش کن'), true);
+  assert.strictEqual(app.needsDocumentTools('متن این PDF را بخوان'), true);
+  assert.strictEqual(app.needsDocumentTools('فایل پی دی اف را ویرایش کن'), true);
+  assert.strictEqual(app.needsDocumentTools('خبر امروز درباره PDF چیست؟'), false);
+  assert.strictEqual(app.canUseWorkspaceTool('فایل Word را ویرایش کن', 'docx_replace'), true);
+  assert.strictEqual(app.canUseWorkspaceTool('این را توضیح بده', 'pdf_append_page'), false);
+  assert.strictEqual(app.canUseWorkspaceTool('فایل PDF را بخوان', 'pdf_read'), true);
+  assert.strictEqual(app.canUseWorkspaceTool('فایل PDF را بخوان', 'ws_delete'), false);
+  assert.strictEqual(app.canUseWorkspaceTool('فایل Word را بخوان', 'docx_create'), false);
+  assert.strictEqual(app.canUseWorkspaceTool('یک صفحه به PDF اضافه کن', 'pdf_append_page'), true);
+  assert.strictEqual(app.canUseWorkspaceTool('یک صفحه به PDF اضافه کن', 'pdf_replace'), false);
+  assert.strictEqual(app.canUseWorkspaceTool('فایل notes.md را حذف کن', 'ws_delete'), true);
+  assert.deepStrictEqual(app.parseToolBlocks('```aaicl-tool\\n{"tool":"docx_replace","args":{}}\\n```'), [{tool:'docx_replace',args:{}}]);
+  assert.deepStrictEqual(app.parseToolBlocks('TOOL: pdf_append_page {"path":"a.pdf"}'), [{tool:'pdf_append_page',args:{path:'a.pdf'}}]);
+});
+
 test('legacy Iron workspace cleanup targets only the exact feature workspace', () => {
   assert.strictEqual(app.isLegacyIronSpace({id:'x',name:'آهن'}), true);
   assert.strictEqual(app.isLegacyIronSpace({id:'x',name:'آهن شخصی'}), false);

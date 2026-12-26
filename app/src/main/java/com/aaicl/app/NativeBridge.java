@@ -6,6 +6,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -280,12 +282,32 @@ public final class NativeBridge {
         }
         io.execute(() -> {
             JSONObject payload = new JSONObject();
-            try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new IllegalStateException("فایل قابل خواندن نیست.");
-                String text = WorkspaceStore.readText(in, WorkspaceStore.MAX_TRANSFER_BYTES);
-                payload.put("kind", "document");
-                payload.put("name", "backup.json");
-                payload.put("content", text);
+            try {
+                String name = "document";
+                Cursor cursor = activity.getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+                if (cursor != null) {
+                    try { if (cursor.moveToFirst()) { int col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (col >= 0) name = cursor.getString(col); } }
+                    finally { cursor.close(); }
+                }
+                String lowerName = name == null ? "" : name.toLowerCase(Locale.ROOT);
+                String mime = activity.getContentResolver().getType(uri);
+                boolean pdfDoc = lowerName.endsWith(".pdf") || "application/pdf".equalsIgnoreCase(mime);
+                boolean wordDoc = lowerName.endsWith(".docx") || "application/vnd.openxmlformats-officedocument.wordprocessingml.document".equalsIgnoreCase(mime);
+                if (pdfDoc || wordDoc) {
+                    if (!lowerName.endsWith(".pdf") && !lowerName.endsWith(".docx")) name = name + (pdfDoc ? ".pdf" : ".docx");
+                    try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new IllegalStateException("سند قابل خواندن نیست.");
+                        byte[] bytes = readLimited(in, WorkspaceStore.MAX_FILE_BYTES);
+                        if (mime == null) mime = pdfDoc ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+                        payload.put("kind", "binary-document").put("name", name).put("mime", mime).put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                    }
+                } else {
+                    try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new IllegalStateException("فایل قابل خواندن نیست.");
+                        String text = WorkspaceStore.readText(in, WorkspaceStore.MAX_TRANSFER_BYTES);
+                        payload.put("kind", "document").put("name", name).put("content", text);
+                    }
+                }
             } catch (Exception e) {
                 payload = error(e);
                 try {
@@ -457,6 +479,14 @@ public final class NativeBridge {
         respond(requestId, result);
     }
 
+    private static String documentPath(String raw, String extension) {
+        String path = String.valueOf(raw == null ? "" : raw).trim();
+        if (path.isEmpty() || !path.toLowerCase(Locale.ROOT).endsWith(extension)) {
+            throw new IllegalArgumentException("مسیر فایل باید پسوند " + extension + " داشته باشد.");
+        }
+        return path;
+    }
+
     private JSONObject handleBlocking(String method, JSONObject p) throws Exception {
         switch (method) {
             case "http.request":
@@ -504,6 +534,37 @@ public final class NativeBridge {
                 byte[] bytes = store.readBytes(p.getString("id"), p.optString("path", ""));
                 String mime = p.optString("mime", "image/jpeg");
                 return new JSONObject().put("dataUrl", "data:" + mime + ";base64," + Base64.encodeToString(bytes, Base64.NO_WRAP));
+            }
+            case "docx.read": {
+                String path = documentPath(p.optString("path", ""), ".docx");
+                return new JSONObject().put("path", path).put("text", DocumentEditor.readDocx(store.readBytes(p.getString("id"), path)));
+            }
+            case "docx.create": {
+                String path = documentPath(p.optString("path", ""), ".docx");
+                byte[] bytes = DocumentEditor.createDocx(p.optString("content", ""));
+                return store.writeBytes(p.getString("id"), path, bytes).put("format", "docx");
+            }
+            case "docx.replace": {
+                String source = documentPath(p.optString("path", ""), ".docx");
+                String output = documentPath(p.optString("outputPath", ""), ".docx");
+                if (source.equals(output)) throw new IllegalArgumentException("برای حفظ نسخهٔ اصلی، مسیر خروجی DOCX باید جدا باشد.");
+                DocumentEditor.EditResult result = DocumentEditor.replaceDocx(store.readBytes(p.getString("id"), source), p.optString("find", ""), p.optString("replace", ""));
+                return store.writeBytes(p.getString("id"), output, result.data).put("replacements", result.replacements).put("source", source);
+            }
+            case "pdf.read": {
+                String path = documentPath(p.optString("path", ""), ".pdf");
+                return new JSONObject().put("path", path).put("text", DocumentEditor.readPdf(activity, store.readBytes(p.getString("id"), path)));
+            }
+            case "pdf.create": {
+                String path = documentPath(p.optString("path", ""), ".pdf");
+                return store.writeBytes(p.getString("id"), path, DocumentEditor.createPdf(p.optString("content", ""))).put("format", "pdf");
+            }
+            case "pdf.appendPage": {
+                String source = documentPath(p.optString("path", ""), ".pdf");
+                String output = documentPath(p.optString("outputPath", ""), ".pdf");
+                if (source.equals(output)) throw new IllegalArgumentException("برای حفظ نسخهٔ اصلی، مسیر خروجی PDF باید جدا باشد.");
+                byte[] changed = DocumentEditor.appendPdfPage(activity, store.readBytes(p.getString("id"), source), p.optString("content", ""));
+                return store.writeBytes(p.getString("id"), output, changed).put("source", source).put("appendedPage", true);
             }
             case "file.saveImage": {
                 byte[] bytes = Base64.decode(p.optString("base64", ""), Base64.DEFAULT);

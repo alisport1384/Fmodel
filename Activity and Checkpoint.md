@@ -714,3 +714,54 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - در پایان: `node --check app/src/main/assets/web/app.js` موفق؛ `node tests/app-logic.test.cjs`: **۵۵ بررسی موفق**؛ `git diff --check` موفق.
 - این مرحله هنوز commit/push نشده؛ باید پس از بازبینی diff و push، Actions run جدید چک شود. نتیجهٔ واقعی run قبلی Checkpoint 24 برای commit `ab838f3` هنگام ثبت: queued (نتیجه هنوز نامعلوم).
 - انتشار Checkpoint 25: commit کد/تست/گزارش `a9fa0103417eab17a058955738ad63035f84e76e` با پیام `Make search and tool routing deterministic` روی `main` push شد. تست محلی همان commit: ۵۵/۵۵ موفق. GitHub Actions run `51808187440` برای همین SHA در لحظهٔ بررسی `in_progress` بود؛ هر دو job `arm64-v8a` و `armeabi-v7a` نیز in progress بودند. لینک: https://github.com/alisport1384/Fmodel/actions/runs/51808187440
+
+---
+
+## Checkpoint 26: جستجو و افزودن ابزارهای Word/PDF برای فضای کاری
+
+### ۲۶٫۱ متن درخواست و قیود کاربر
+- کاربر خواست قبل از هر اقدام، جستجوی وب کامل انجام شود؛ سپس با مثال نقض فرض‌ها آزموده شوند؛ اگر فرض رد شد، دوباره جستجو شود؛ تمام فعالیت‌ها و علت تأیید/رد در همین فایل ثبت شود.
+- نیاز: قابلیت و ابزارهای ویرایش سند Word و PDF داخل اپ افزوده شود و مدل‌ها فقط پس از تشخیص intent مناسب توسط اپ اجازهٔ استفاده از ابزار را بگیرند.
+- کاربر محدوده را «فقط فضای کاری Fmodel» انتخاب کرد، نه دسترسی آزاد به فایل‌های بیرونی/SAF. دربارهٔ قالب‌بندی گفت هم عملیات متنی و هم حفظ دقیق قالب‌بندی را می‌خواهد، اگر عملی باشد.
+
+### ۲۶٫۲ جستجوی وب قبل از تغییر
+1. مستند رسمی Apache POI، [XWPF Quick Guide](https://poi.apache.org/components/document/quick-guide-xwpf.html) و [API `XWPFParagraph`](https://poi.apache.org/apidocs/dev/org/apache/poi/xwpf/usermodel/XWPFParagraph.html): سند Word از paragraph/run/text ساخته می‌شود؛ برای جستجوی بین runها API `searchText`/`TextSegment` وجود دارد. مستند [XWPFRun](https://poi.apache.org/apidocs/dev/org/apache/poi/xwpf/usermodel/XWPFRun.html) توضیح می‌دهد run بخش متن با خواص قالب‌بندی مشترک است.
+2. Apache PDFBox، [Migration Guide: Why was ReplaceText removed?](https://pdfbox.apache.org/2.0/migration.html#why-was-the-replacetext-example-removed): واژه‌ها ممکن است به چند عملگر `Tj/TJ` و فونت subset تقسیم شوند و glyph code الزاماً Unicode نیست؛ جایگزینی عمومی قابل‌اعتماد نیست. فرم‌های AcroForm قابل‌پرکردن و افزودن محتوای جدید رویکردهای محدودتر و مناسب‌تری هستند.
+3. Android Developers، [PdfDocument](https://developer.android.com/reference/android/graphics/pdf/PdfDocument): تولید PDF صفحه‌به‌صفحه و نوشتن به stream؛ API از ۱۹ وجود دارد. در اپ minSdk=23 است. برای دسترسی بیرونی، [SAF](https://developer.android.com/training/data-storage/shared/documents-files) واسط امن انتخاب سند می‌دهد؛ ولی کاربر صریحاً فقط فضای خصوصی clone را خواست، پس SAF در این تغییر رد شد.
+4. مخزن رسمی [TomRoush/PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) مستند می‌کند پورت Android از PDFBox را با `PDFBoxResourceLoader.init` و dependency Maven Central `com.tom-roush:pdfbox-android:2.0.27.0` استفاده کنید. از آن برای استخراج متن و واردکردن صفحه استفاده شد؛ Android `PdfDocument` برای رندر متن جدید.
+5. جستجوی دوم، پس از مثال نقض runهای DOCX: مستند POI `XWPFParagraph.searchText` و نمونهٔ پیاده‌سازی paragraph replacement نشان می‌دهد امکان شناسایی span بین runها هست، اما حفظ دقیق استایل بخش جایگزین به mapping بین runها نیاز دارد و حتی این API مثال‌هایی با محدودیت/باگ دارد. تصمیم به الگوریتم محدود DOM در سطح `w:p` گرفته شد: جایگزینی متنی ممکن است از چند `w:t` عبور کند؛ رشتهٔ جایگزین استایل اولین `w:t` را می‌گیرد و runهای دیگر خالی می‌شوند، در حالی که بقیهٔ عناصر/package حفظ می‌شوند. استایل اصلی چندگانهٔ عبارت جایگزین‌شده دقیقاً قابل نگهداری نیست.
+6. بازبینی زنجیرهٔ dependency پس از یافتن پورت PDFBox: metadata/POM منتشرشده `pdfbox-android:2.0.27.0` وابستگی‌های Bouncy Castle 1.72 را اعلام می‌کند. OSV برای CVE-2026-8763 می‌گوید نسخه‌های bcprov-jdk15to18 پیش از 1.85 آسیب‌پذیرند؛ اعلام رسمی Bouncy Castle از 1.87 (۱۱ نوامبر ۲۰۲۶) و Maven docs وجود artifactهای `-jdk15to18` را تأیید می‌کنند. بنابراین dependencyهای `bcprov`, `bcpkix`, `bcutil` صریحاً به 1.87 align شدند. **تأیید محدود:** این انتخاب CVE مشخص را از بازهٔ اثر خارج می‌کند؛ ممیزی همهٔ CVEها یا graph نهایی بدون build/SBOM انجام نشده و این ادعا نمی‌شود.
+7. NVD CVE-2021-27807 مشخصاً PDFBox ≤2.0.22 را دربارهٔ infinite-loop در PDF crafted فهرست می‌کند؛ نسخهٔ 2.0.27 از همان بازهٔ گزارش‌شده بالاتر است، اما این فقط همان CVE را پوشش می‌دهد و اثبات بی‌نقص/بدون‌آسیب‌پذیری بودن پورت یا وابستگی‌های دیگر نیست.
+
+### ۲۶٫۳ مثال نقض و تصمیم نهایی (تأیید/رد)
+- فرض اولیهٔ «می‌شود هر متن Word/PDF را ویرایش کرد و صفحه‌آرایی دقیق را هم حفظ کرد» **با مثال نقض رد شد**: در Word یک کلمه می‌تواند بین چند run با استایل‌های مختلف شکسته شود (حتی بدون تغییر ظاهری)، و در PDF رشته‌ها ممکن است split/encoded/فونت subset باشند. منابع POI و PDFBox این محدودیت را تأیید می‌کنند.
+- پس شرط «حفظ دقیق ظاهر در هر ورودی» **تأیید نشد** و به‌عنوان قابلیت قطعی پیاده‌سازی/وعده داده نشد.
+- فرض ضعیف‌تر «ابزارهای مفید و محدود می‌توانند فایل‌های workspace را بخوانند/بسازند و برخی تغییرات را در نسخهٔ تازه ذخیره کنند، در حالی‌که محتوای نامرتبط را تا حد امکان حفظ می‌کنند» **رد نشد**؛ در همین دامنه پیاده‌سازی شد.
+- راهکار DOCX: جایگزینی literal در محدودهٔ پاراگراف و حتی بین چند node متنی، با حفظ قطعات package و متن قبل/بعد؛ خروجی مسیر جداگانه؛ در صورت شکستن قالب‌بندی خود عبارت، استایل آن از اولین run می‌آید. ساخت DOCX ساده از متن.
+- راهکار PDF: خواندن متن؛ ساخت PDF چندصفحه‌ای متنی؛ افزودن یک صفحهٔ متنی به نسخه‌ای جدید با حفظ صفحات اصلی. ویرایش متن صفحهٔ موجود **عمداً ابزار نشده** چون روش generic قابل‌اتکا نیست؛ PDF رمزدار/OCR نشده پشتیبانی نمی‌شود. سقف پردازش PDF روی ۲۰۰ صفحه قرار داده شد.
+- مثال نقض امنیتی/کیفیتی مستقل: مستند PDFBox می‌گوید روش generic replace متن PDF گمراه‌کننده است (چند اپراتور، encoding subset، ligatures)؛ بنابراین قابلیت «ویرایش دقیق همهٔ PDFها» رد شد. استخراج متن و افزودن صفحه جداگانه باقی ماند تا منبع خراب نشود.
+- سیاست دسترسی: فقط وقتی پیام Word/PDF را نام ببرد و intent فایل/خواندن/ویرایش/ساخت روشن باشد، ابزارها معرفی می‌شوند؛ runtime دوباره per-operation کنترل می‌کند؛ `NativeBridge` در نهایت فقط به `WorkspaceStore` همان clone می‌رسد. ابزار model هیچ URI بیرونی ندارد.
+- بررسی کد UI نشان داد workspace قبلاً فقط متن از pick.document می‌گرفت و DOCX/PDF باینری را نمی‌شد وارد clone کرد؛ این مثال نقض کاربردپذیری پیدا شد. جریان اصلاح شد: کاربر با دکمهٔ «افزودن فایل» خودش از Android document picker فایل `.docx`/`.pdf` را انتخاب می‌کند؛ bridge فقط همان انتخاب را (سقف ۲MB) می‌خواند و `fs.writeBinary` در clone جاری کپی می‌کند. مجوز بیرونی موقتی و user-selected است؛ مدل بعداً فقط کپی workspace را می‌بیند. فایل‌های بیرونی قابل فهرست/پیمایش خودکار نیستند. ویرایشگر متن خام برای فایل‌های DOCX/PDF toast راهنمایی می‌دهد و آن‌ها را به‌صورت UTF-8 باز نمی‌کند.
+
+### ۲۶٫۴ تغییرات اجراشده در مخزن (وضعیت فعلی تا قبل از انتشار)
+- `app/build.gradle`: dependency PdfBox-Android افزوده شد.
+- `DocumentEditor.java`: DOCX read/create/literal replace (cross-run در سطح پاراگراف)، PDF text extraction/create/append page؛ محدودیت‌های اندازه/decompression، XML DTD/external entities غیرفعال، رمزگذاری PDF رد، فایل اصلی برای edit حفظ می‌شود.
+- `NativeBridge.java`: عملیات docx/pdf با پسوند اجباری و مسیر relative workspace؛ خروجی replace/append مسیر جداگانه.
+- `WorkspaceStore.java`: `writeBytes` اکنون سقف تعداد فایل و حجم کل clone را نیز enforce می‌کند.
+- `app.js`: شش ابزار `docx_*`/`pdf_*` به allowlist و executor اضافه شدند؛ در prompt سند ابزارها فقط در intent مناسب حاضرند و runtime آن‌ها را مستقل از prompt رد می‌کند. در review نهایی مجوز per-operation هم اضافه شد: مثلاً قصد خواندن نمی‌تواند `create` یا `delete` را مجاز کند؛ PDF append فقط با درخواست افزودن صفحه مجاز است. نام `pdf_append_page` snake_case شد تا parser خط legacy هم آن را بخواند.
+- `tests/app-logic.test.cjs`: تست مجوز ابزار براساس intent و parsing ابزار سند اضافه شد.
+- `docs/ابزارهای-ورد-و-pdf.md`: دامنه، tradeoff قالب‌بندی، سیاست دسترسی و منابع مستند شد.
+
+### ۲۶٫۵ آزمون‌ها و وضعیت build
+- `node --check app/src/main/assets/web/app.js`: موفق.
+- `node tests/app-logic.test.cjs`: **۵۷ بررسی موفق** (شامل intent فارسی «پی دی اف»، parsing legacy و رد create/delete نامرتبط با intent).
+- `PathPolicyTest`: **۲۷ بررسی موفق**.
+- در بازبینی parser، برای سازگاری با فرم legacy `TOOL: name {...}` نام PDF append از camelCase به `pdf_append_page` تغییر یافت؛ تست فارسی «پی دی اف» و همین قالب legacy اضافه شد.
+- یک JVM harness موقت (stub APIهای Android/PDFBox) فایل DOCX نمونه ساخت، خواند و عبارت `hello` را که میان دو run شکسته بود با حفظ متن پیرامونی به `WORLD` جایگزین کرد؛ نتیجه `Say WORLD!` و یک جایگزینی بود. این harness در repo ذخیره نشده.
+- AAR واقعی PdfBox-Android 2.0.27.0 از Maven Central گرفته شد و `DocumentEditor.java` با javac علیه API واقعی PDFBox (و stubهای Android graphics) compile شد؛ compile موفق. تلاش `javap` برای بازرسی تک‌تک امضاها به‌علت نبود ابزار javap در sandbox ناکام ماند، ولی compile واقعیِ API جایگزین آن شد.
+- `git diff --check`: باید پیش از push دوباره اجرا شود.
+- build کامل Android فعلاً محلی ممکن نیست: این sandbox `gradle` و `gradlew` ندارد. بنابراین dependency resolve، build واقعی APK، آزمون PDFBox روی دستگاه و هر دو ABI هنوز **نامعلوم** هستند و باید با Actions بعد از push بررسی شوند؛ تست stub جایگزین build/device test نیست.
+
+### ۲۶٫۶ انتشار/ادامه
+- کاربر صریحاً خواست پس از تست push شود تا خودش امتحان کند. پس از بازبینی diff و تست‌های محلی بالا، commit و push انجام می‌شود؛ سپس Actions run برای هر دو ABI با SHA همان commit ثبت و نتیجهٔ واقعی گزارش می‌شود.
+- هیچ secret/token در این گزارش یا فایل‌های مخزن نوشته نمی‌شود.

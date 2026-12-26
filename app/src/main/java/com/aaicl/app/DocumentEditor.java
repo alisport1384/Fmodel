@@ -1,0 +1,199 @@
+package com.aaicl.app;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.pdf.PdfDocument;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader;
+import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.text.PDFTextStripper;
+
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.OutputKeys;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+
+/** Minimal, bounded Word/PDF text editing for the app's private workspace. */
+public final class DocumentEditor {
+    private static final int MAX_DOC_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_UNPACKED_BYTES = 12 * 1024 * 1024;
+    private static final int MAX_TEXT_CHARS = 60000;
+    private static final int MAX_PDF_PAGES = 200;
+    private DocumentEditor() {}
+
+    public static String readDocx(byte[] data) throws Exception {
+        byte[] xml = zipEntry(data, "word/document.xml");
+        if (xml == null) throw new IllegalArgumentException("ساختار فایل DOCX معتبر نیست.");
+        Document d = parseXml(xml);
+        NodeList ps = d.getElementsByTagNameNS("*", "p");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < ps.getLength(); i++) {
+            NodeList ts = ((Element) ps.item(i)).getElementsByTagNameNS("*", "t");
+            StringBuilder line = new StringBuilder();
+            for (int j = 0; j < ts.getLength(); j++) line.append(ts.item(j).getTextContent());
+            if (line.length() > 0) { if (out.length() > 0) out.append('\n'); out.append(line); }
+            if (out.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن سند برای ابزار مدل بیش از حد مجاز است.");
+        }
+        return out.toString();
+    }
+
+    /** Literal replacement within the DOCX package, preserving all unrelated package parts and run formatting. */
+    public static EditResult replaceDocx(byte[] data, String find, String replacement) throws Exception {
+        if (find == null || find.isEmpty()) throw new IllegalArgumentException("عبارت جستجو خالی است.");
+        if (find.length() > 2000 || (replacement != null && replacement.length() > 10000)) throw new IllegalArgumentException("متن جایگزینی بیش از حد مجاز است.");
+        if (replacement == null) replacement = "";
+        byte[] xml = zipEntry(data, "word/document.xml");
+        if (xml == null) throw new IllegalArgumentException("ساختار فایل DOCX معتبر نیست.");
+        Document d = parseXml(xml);
+        NodeList paragraphs = d.getElementsByTagNameNS("*", "p");
+        int count = 0;
+        for (int p = 0; p < paragraphs.getLength(); p++) {
+            NodeList texts = ((Element) paragraphs.item(p)).getElementsByTagNameNS("*", "t");
+            List<Node> nodes = new ArrayList<>(); StringBuilder joined = new StringBuilder();
+            for (int i = 0; i < texts.getLength(); i++) { nodes.add(texts.item(i)); joined.append(texts.item(i).getTextContent()); }
+            int cursor = 0, at;
+            while ((at = joined.indexOf(find, cursor)) >= 0) {
+                int end = at + find.length(); int first = -1, last = -1, firstOffset = 0, lastOffset = 0, pos = 0;
+                for (int i = 0; i < nodes.size(); i++) {
+                    int len = nodes.get(i).getTextContent().length();
+                    if (first < 0 && at < pos + len) { first = i; firstOffset = at - pos; }
+                    if (end <= pos + len) { last = i; lastOffset = end - pos; break; }
+                    pos += len;
+                }
+                if (first < 0 || last < 0) break;
+                Node firstNode = nodes.get(first); String firstText = firstNode.getTextContent();
+                if (first == last) {
+                    firstNode.setTextContent(firstText.substring(0, firstOffset) + replacement + firstText.substring(lastOffset));
+                } else {
+                    String lastText = nodes.get(last).getTextContent();
+                    firstNode.setTextContent(firstText.substring(0, firstOffset) + replacement);
+                    for (int i = first + 1; i < last; i++) nodes.get(i).setTextContent("");
+                    nodes.get(last).setTextContent(lastText.substring(lastOffset));
+                }
+                count++; joined.replace(at, end, replacement); cursor = at + replacement.length();
+            }
+        }
+        if (count == 0) throw new IllegalArgumentException("عبارت در متن اصلی سند پیدا نشد.");
+        byte[] changed = serializeXml(d);
+        return new EditResult(rewriteZip(data, "word/document.xml", changed), count);
+    }
+
+    public static byte[] createDocx(String text) throws Exception {
+        if (text == null) text = "";
+        if (text.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن ورودی بیش از حد مجاز است.");
+        StringBuilder body = new StringBuilder();
+        for (String line : text.split("\\r?\\n", -1)) {
+            body.append("<w:p><w:r><w:t xml:space=\"preserve\">").append(xmlEscape(line)).append("</w:t></w:r></w:p>");
+        }
+        String document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" + body + "<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr></w:body></w:document>";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ZipOutputStream zip = new ZipOutputStream(out);
+        put(zip, "[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>");
+        put(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>");
+        put(zip, "word/document.xml", document); zip.close();
+        return out.toByteArray();
+    }
+
+    public static byte[] appendPdfPage(Context context, byte[] original, String text) throws Exception {
+        if (original == null || original.length > MAX_DOC_BYTES) throw new IllegalArgumentException("حجم PDF از حد مجاز بیشتر است.");
+        PDFBoxResourceLoader.init(context.getApplicationContext());
+        byte[] added = createPdf(text);
+        try (PDDocument target = PDDocument.load(original); PDDocument source = PDDocument.load(added)) {
+            if (target.isEncrypted()) throw new IllegalArgumentException("PDF رمزگذاری‌شده پشتیبانی نمی‌شود.");
+            if (target.getNumberOfPages() + source.getNumberOfPages() > MAX_PDF_PAGES) throw new IllegalArgumentException("تعداد صفحه‌های PDF از سقف ۲۰۰ بیشتر می‌شود.");
+            for (int i = 0; i < source.getNumberOfPages(); i++) target.importPage(source.getPage(i));
+            ByteArrayOutputStream out = new ByteArrayOutputStream(); target.save(out);
+            if (out.size() > MAX_DOC_BYTES) throw new IllegalArgumentException("نسخهٔ ویرایش‌شده از سقف فایل بیشتر است.");
+            return out.toByteArray();
+        }
+    }
+
+    public static String readPdf(Context context, byte[] bytes) throws Exception {
+        PDFBoxResourceLoader.init(context.getApplicationContext());
+        try (PDDocument doc = PDDocument.load(bytes)) {
+            if (doc.isEncrypted()) throw new IllegalArgumentException("PDF رمزگذاری‌شده پشتیبانی نمی‌شود.");
+            if (doc.getNumberOfPages() > MAX_PDF_PAGES) throw new IllegalArgumentException("تعداد صفحه‌های PDF از سقف ۲۰۰ بیشتر است.");
+            String text = new PDFTextStripper().getText(doc);
+            if (text.length() > MAX_TEXT_CHARS) text = text.substring(0, MAX_TEXT_CHARS) + "\n[متن برای ابزار کوتاه شد]";
+            return text;
+        }
+    }
+
+    /** Build a simple text PDF using Android's bidi/shaping-capable text layout. */
+    public static byte[] createPdf(String text) throws Exception {
+        if (text == null) text = "";
+        if (text.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن ورودی بیش از حد مجاز است.");
+        final int width = 595, height = 842, margin = 42;
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG); paint.setColor(0xff111111); paint.setTextSize(12); paint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        PdfDocument pdf = new PdfDocument();
+        StaticLayout layout = StaticLayout.Builder.obtain(text.isEmpty() ? " " : text, 0, text.isEmpty() ? 1 : text.length(), paint, width - margin * 2)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build();
+        int firstLine = 0, pageNo = 1, lineCount = layout.getLineCount();
+        int availableHeight = height - margin * 2;
+        while (firstLine < lineCount) {
+            int top = layout.getLineTop(firstLine), nextLine = firstLine;
+            while (nextLine < lineCount && layout.getLineBottom(nextLine) - top <= availableHeight) nextLine++;
+            if (nextLine == firstLine) nextLine++;
+            PdfDocument.Page page = pdf.startPage(new PdfDocument.PageInfo.Builder(width, height, pageNo++).create());
+            Canvas canvas = page.getCanvas();
+            canvas.save(); canvas.clipRect(margin, margin, width - margin, height - margin);
+            canvas.translate(margin, margin - top); layout.draw(canvas); canvas.restore();
+            pdf.finishPage(page); firstLine = nextLine;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream(); pdf.writeTo(out); pdf.close(); return out.toByteArray();
+    }
+
+    public static final class EditResult { public final byte[] data; public final int replacements; EditResult(byte[] d, int n) { data=d; replacements=n; } }
+    private static Document parseXml(byte[] bytes) throws Exception {
+        DocumentBuilderFactory f=DocumentBuilderFactory.newInstance(); f.setNamespaceAware(true);
+        f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        f.setFeature("http://xml.org/sax/features/external-general-entities", false); f.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        try { f.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", ""); f.setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", ""); } catch (Exception ignored) { /* DTD and external entities are already disabled above. */ }
+        return f.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
+    }
+    private static byte[] serializeXml(Document d) throws Exception {
+        TransformerFactory tf=TransformerFactory.newInstance(); try { tf.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", ""); tf.setAttribute("http://javax.xml.XMLConstants/property/accessExternalStylesheet", ""); } catch (Exception ignored) { /* no external XML is loaded */ }
+        javax.xml.transform.Transformer t=tf.newTransformer(); t.setOutputProperty(OutputKeys.ENCODING,"UTF-8"); t.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION,"no");
+        ByteArrayOutputStream out=new ByteArrayOutputStream(); t.transform(new DOMSource(d),new StreamResult(out)); return out.toByteArray();
+    }
+    private static byte[] zipEntry(byte[] data, String wanted) throws Exception {
+        if (data == null || data.length > MAX_DOC_BYTES) throw new IllegalArgumentException("حجم سند از حد مجاز بیشتر است.");
+        try (ZipInputStream in=new ZipInputStream(new ByteArrayInputStream(data))) {
+            ZipEntry e; int total=0;
+            while ((e=in.getNextEntry())!=null) { if (e.isDirectory()) continue; ByteArrayOutputStream out=new ByteArrayOutputStream(); byte[] b=new byte[8192]; int n;
+                while((n=in.read(b))!=-1){total+=n;if(total>MAX_UNPACKED_BYTES)throw new IllegalArgumentException("محتوای فشرده‌شده از سقف ایمنی بیشتر است.");out.write(b,0,n);} if(wanted.equals(e.getName()))return out.toByteArray(); }
+        } return null;
+    }
+    private static byte[] rewriteZip(byte[] data,String wanted,byte[] replacement)throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream(); ZipOutputStream zout=new ZipOutputStream(out);
+        try(ZipInputStream in=new ZipInputStream(new ByteArrayInputStream(data))){ZipEntry e;byte[] b=new byte[8192];int total=0;while((e=in.getNextEntry())!=null){if(e.isDirectory())continue;ByteArrayOutputStream part=new ByteArrayOutputStream();int n;while((n=in.read(b))!=-1){total+=n;if(total>MAX_UNPACKED_BYTES)throw new IllegalArgumentException("محتوای فشرده‌شده از سقف ایمنی بیشتر است.");part.write(b,0,n);}putBytes(zout,e.getName(),e.getName().equals(wanted)?replacement:part.toByteArray());}}
+        zout.close();if(out.size()>MAX_DOC_BYTES)throw new IllegalArgumentException("نسخهٔ ویرایش‌شده از سقف فایل بیشتر است.");return out.toByteArray();
+    }
+    private static void put(ZipOutputStream z,String name,String content)throws Exception{putBytes(z,name,content.getBytes(StandardCharsets.UTF_8));}
+    private static void putBytes(ZipOutputStream z,String name,byte[] bytes)throws Exception{z.putNextEntry(new ZipEntry(name));z.write(bytes);z.closeEntry();}
+    private static String xmlEscape(String s){return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&apos;");}
+}

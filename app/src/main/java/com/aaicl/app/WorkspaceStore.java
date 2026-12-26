@@ -307,6 +307,12 @@ public final class WorkspaceStore {
             File target = fileFor(id, normalized);
             File parent = target.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("ساخت پوشه ممکن نشد.");
+            if (target.isDirectory()) throw new IOException("این مسیر یک پوشه است.");
+            Stats stats = stats(id);
+            long before = target.isFile() ? target.length() : 0;
+            int beforeCount = target.isFile() ? 1 : 0;
+            if (stats.files - beforeCount + 1 > MAX_FILES_PER_CLONE) throw new IOException("تعداد فایل‌های این فضا به سقف رسیده است.");
+            if (stats.bytes - before + bytes.length > MAX_TOTAL_BYTES_PER_CLONE) throw new IOException("حجم کل فضای کاری به سقف رسیده است.");
             try (FileOutputStream out = new FileOutputStream(target, false)) {
                 out.write(bytes);
             }

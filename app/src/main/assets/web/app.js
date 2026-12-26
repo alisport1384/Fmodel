@@ -907,7 +907,7 @@
   var TOOL_FENCE = 'a{2,3}i{1,2}cl[-_ ]?tool';
   var TOOL_LANG = new RegExp('```\\s*' + TOOL_FENCE + '\\s*\n?([\\s\\S]*?)```', 'gi');
   var TOOL_LANG_LOOSE = new RegExp('```\\s*' + TOOL_FENCE + '[^\n]*\n([\\s\\S]*?)```', 'gi');
-  var KNOWN_APP_TOOLS = { ws_new_clone: true, ws_list: true, ws_read: true, ws_write: true, ws_share: true, ws_append: true, ws_mkdir: true, ws_delete: true, ws_move: true, ws_search: true, web_search: true, rag_search: true };
+  var KNOWN_APP_TOOLS = { ws_new_clone: true, ws_list: true, ws_read: true, ws_write: true, ws_share: true, ws_append: true, ws_mkdir: true, ws_delete: true, ws_move: true, ws_search: true, docx_read: true, docx_create: true, docx_replace: true, pdf_read: true, pdf_create: true, pdf_append_page: true, web_search: true, rag_search: true };
   function isKnownToolCall(call) { return !!(call && KNOWN_APP_TOOLS[call.tool]); }
   function parseToolBlocks(text) {
     var calls = [];
@@ -1153,17 +1153,33 @@
   }
   function needsWorkspaceTools(text) {
     var t = String(text || '');
-    var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون)';
-    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|حذف\\s*کن|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|search|read|write|save|create|delete|share|list)';
-    return new RegExp(nouns + '.{0,35}' + actions + '|' + actions + '.{0,35}' + nouns, 'i').test(t);
+    var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
+    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:\\s*کن)?|تغییر\\s*بده|اضافه(?:\\s*کن)?|افزودن|جایگزین|حذف\\s*کن|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|search|read|open|extract|write|save|create|generate|edit|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
+    return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
+  }
+  function needsDocumentTools(text) {
+    var t = String(text || '');
+    return /(?:docx|word|pdf|پی\s*دی\s*اف|ورد)/i.test(t) && needsWorkspaceTools(t);
   }
   function canUseWorkspaceTool(text, tool) {
-    if (!/^ws_/.test(String(tool || ''))) return true;
-    if (!needsWorkspaceTools(text)) return false;
-    if (tool !== 'ws_new_clone') return true;
-    var t = String(text || '');
-    var createIntent = /(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)/i;
-    return createIntent.test(t);
+    var t = String(text || ''), name = String(tool || '');
+    if (!/^(?:ws_|docx_|pdf_)/.test(name)) return true;
+    if (!needsWorkspaceTools(t)) return false;
+    var docIntent = needsDocumentTools(t);
+    var has = function (rx) { return rx.test(t); };
+    if (/^(?:docx_|pdf_)/.test(name) && !docIntent) return false;
+    if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') return has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش)/i);
+    if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i);
+    if (name === 'docx_replace') return has(/(?:edit|modify|replace|update|ویرایش|اصلاح|جایگزین|تغییر\s*بده)/i);
+    if (name === 'pdf_append_page') return has(/(?:append|add|افزودن|اضافه\s*کن).{0,25}(?:page|صفحه)|(?:page|صفحه).{0,25}(?:append|add|افزودن|اضافه\s*کن)/i);
+    if (name === 'ws_new_clone') return has(/(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)/i);
+    if (name === 'ws_mkdir') return has(/(?:create|make|بساز|ایجاد|ساخت).{0,30}(?:folder|directory|پوشه)|(?:folder|directory|پوشه).{0,30}(?:create|make|بساز|ایجاد|ساخت)/i);
+    if (name === 'ws_delete') return has(/(?:delete|remove|حذف)/i);
+    if (name === 'ws_move') return has(/(?:move|rename|جابه\s*جا|انتقال|تغییر\s*نام)/i);
+    if (name === 'ws_share') return has(/(?:share|اشتراک)/i);
+    if (name === 'ws_list') return has(/(?:list|browse|فهرست|لیست|چه\s+فایل|کدام\s+فایل)/i);
+    if (name === 'ws_search') return has(/(?:search|find|جستجو|پیدا\s*کن)/i);
+    return false;
   }
   function isModelNameEcho(text) {
     var value = String(text || '').trim().toLowerCase().replace(/[\s*_`]/g, '').replace(/[^a-z0-9:/.-]/g, '');
@@ -1258,6 +1274,7 @@
       'ws_delete {"path":"x"} حذف؛ ' +
       'ws_move {"from":"x","to":"y"} جابه‌جایی؛ ' +
       'ws_search {"query":"..."} جستجو در فایل‌های فضای کاری. ' +
+      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","content":"..."} ساخت DOCX؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
       searchNote +
       'درخواست خارج از فایل/فضای کاری را عادی پاسخ بده و هیچ ابزار محلی نساز. ابزارهای نوشتن/حذف را فقط با خواستهٔ روشن کاربر اجرا کن. ' + tail;
   }
@@ -1274,6 +1291,22 @@
     switch (call.tool) {
       case 'web_search': { var wr=await performWebSearch(String(args.query || '')); return {tool:call.tool,ok:wr.ok,text:wr.text,error:wr.error,source:wr.source}; }
       case 'rag_search': { if(!mediaModelAllowed())return {tool:call.tool,ok:false,error:'RAG فقط برای مدل‌های ۱ و ۲ فعال است.'}; var rr=await queryExternalRag(String(args.query || '')); return {tool:call.tool,ok:rr.ok,text:rr.text,error:rr.error}; }
+      case 'docx_read': case 'pdf_read': {
+        var readDoc = await nativeCall(call.tool === 'docx_read' ? 'docx.read' : 'pdf.read', { id: cloneId, path: cleanToolPath(args.path) });
+        return readDoc.error ? {tool:call.tool,ok:false,error:readDoc.error} : {tool:call.tool,ok:true,path:readDoc.path,text:readDoc.text};
+      }
+      case 'docx_create': case 'pdf_create': {
+        var createdDoc = await nativeCall(call.tool === 'docx_create' ? 'docx.create' : 'pdf.create', { id: cloneId, path: cleanToolPath(args.path), content: String(args.content || '') });
+        return createdDoc.error ? {tool:call.tool,ok:false,error:createdDoc.error} : {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes};
+      }
+      case 'docx_replace': {
+        var replacedDoc = await nativeCall('docx.replace', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), find:String(args.find || ''), replace:String(args.replace == null ? '' : args.replace) });
+        return replacedDoc.error ? {tool:call.tool,ok:false,error:replacedDoc.error} : {tool:call.tool,ok:true,path:replacedDoc.path,source:replacedDoc.source,replacements:replacedDoc.replacements,bytes:replacedDoc.bytes};
+      }
+      case 'pdf_append_page': {
+        var appendedPage = await nativeCall('pdf.appendPage', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:String(args.content || '') });
+        return appendedPage.error ? {tool:call.tool,ok:false,error:appendedPage.error} : {tool:call.tool,ok:true,path:appendedPage.path,source:appendedPage.source,appendedPage:true,bytes:appendedPage.bytes};
+      }
       case 'ws_new_clone': {
         var created = await nativeCall('store.create', { name: args.name || 'فضای جدید', prompt: args.prompt || '' });
         if (created.error) return { tool: call.tool, ok: false, error: created.error };
@@ -1341,6 +1374,10 @@
     if (!result) return 'ابزار';
     if (!result.ok) return 'ناموفق: ' + (result.error || 'خطا');
     switch (result.tool) {
+      case 'docx_read': case 'pdf_read': return 'متن سند خوانده شد: ' + result.path;
+      case 'docx_create': case 'pdf_create': return 'سند ساخته شد: ' + result.path;
+      case 'docx_replace': return 'نسخهٔ Word ویرایش‌شده ذخیره شد: ' + result.path + ' (' + fa(result.replacements || 0) + ' جایگزینی)';
+      case 'pdf_append_page': return 'صفحه به نسخهٔ PDF افزوده شد: ' + result.path;
       case 'ws_new_clone': return 'فضای جدید ساخته شد: ' + result.name;
       case 'ws_list': return 'فهرست فایل‌ها (' + fa(result.total || (result.entries || []).length) + ')';
       case 'ws_read': return 'خوانده شد: ' + result.path;
@@ -2213,7 +2250,7 @@
       // execute one local tool per round (the contract asks the model for one block)
       var call = toolCalls[0];
       logDiagnostic('tool-call', { tool: call.tool, path: call.args && call.args.path || '', query: call.args && call.args.query || '' });
-      if (/^ws_/.test(call.tool) && !canUseWorkspaceTool(userText, call.tool)) {
+      if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(userText, call.tool)) {
         deniedWorkspaceCalls++;
         logDiagnostic('tool-ignored', { tool: call.tool, reason: 'no-explicit-workspace-intent', deniedCount: deniedWorkspaceCalls });
         onTool('ابزار فضای کاری اجرا نشد؛ درخواست کاربر کار با فایل یا ساخت فضا نبود.', false);
@@ -2950,6 +2987,8 @@
   }
 
   function fileIcon(path) {
+    if (/\.docx$/i.test(path)) return '📝';
+    if (/\.pdf$/i.test(path)) return '📕';
     if (/\.(png|jpe?g|webp|gif)$/i.test(path)) return '🖼';
     if (/\.(md|txt)$/i.test(path)) return '📄';
     if (/\.(json|ya?ml)$/i.test(path)) return '🧾';
@@ -2958,6 +2997,10 @@
   }
 
   async function openFileForEdit(path) {
+    if (/\.(?:docx|pdf)$/i.test(path)) {
+      toast('این سند را نمی‌توان در ویرایشگر متن خام باز کرد؛ در گفتگو بخواه Word/PDF را بخوان یا ویرایش کند.');
+      return;
+    }
     var res = await nativeCall('fs.read', { id: state.clone.id, path: path, maxBytes: 400000 });
     if (res.error) { toast(res.error, 'err'); return; }
     state.editingPath = path;
@@ -3016,12 +3059,14 @@
       if (!state.clone) { toast('اول یک فضا بساز.', 'err'); return; }
       if (nativeAvailable()) {
         onNativeEvent('pick', async function handler(payload) {
-          if (payload.kind !== 'document' || payload.cancelled || payload.error) return;
+          if ((payload.kind !== 'document' && payload.kind !== 'binary-document') || payload.cancelled || payload.error) return;
           var name = cleanToolPath(payload.name || ('file-' + Date.now() + '.txt')).split('/').pop();
           var path = (state.currentDir ? state.currentDir + '/' : '') + name;
-          var res = await nativeCall('fs.write', { id: state.clone.id, path: path, content: payload.content || '', append: false });
+          var res = payload.kind === 'binary-document'
+            ? await nativeCall('fs.writeBinary', { id: state.clone.id, path: path, base64: payload.base64 || '' })
+            : await nativeCall('fs.write', { id: state.clone.id, path: path, content: payload.content || '', append: false });
           if (res.error) { toast(res.error, 'err'); return; }
-          toast('فایل افزوده شد.', 'ok');
+          toast('فایل به فضای کاری افزوده شد.', 'ok');
           renderFiles();
         });
         nativeCall('pick.document', {});
@@ -3573,6 +3618,7 @@
       explicitWebSearchRequest: explicitWebSearchRequest,
       isIdentityQuestion: isIdentityQuestion,
       needsWorkspaceTools: needsWorkspaceTools,
+      needsDocumentTools: needsDocumentTools,
       canUseWorkspaceTool: canUseWorkspaceTool,
       isModelNameEcho: isModelNameEcho,
       healthSectionHtml: healthSectionHtml,
