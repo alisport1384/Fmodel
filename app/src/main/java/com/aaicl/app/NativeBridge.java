@@ -544,6 +544,14 @@ public final class NativeBridge {
                 byte[] bytes = DocumentEditor.createDocx(p.optString("content", ""));
                 return store.writeBytes(p.getString("id"), path, bytes).put("format", "docx");
             }
+            case "docx.toPdf": {
+                String source = documentPath(p.optString("path", ""), ".docx");
+                String output = documentPath(p.optString("outputPath", ""), ".pdf");
+                if (source.equals(output)) throw new IllegalArgumentException("مسیر فایل ورودی و خروجی نمی‌توانند یکی باشند.");
+                String text = DocumentEditor.readDocx(store.readBytes(p.getString("id"), source));
+                byte[] pdf = DocumentEditor.createPdf(text);
+                return store.writeBytes(p.getString("id"), output, pdf).put("source", source).put("format", "pdf");
+            }
             case "docx.replace": {
                 String source = documentPath(p.optString("path", ""), ".docx");
                 String output = documentPath(p.optString("outputPath", ""), ".docx");

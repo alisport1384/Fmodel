@@ -765,3 +765,27 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۲۶٫۶ انتشار/ادامه
 - کاربر صریحاً خواست پس از تست push شود تا خودش امتحان کند. پس از بازبینی diff و تست‌های محلی بالا، commit و push انجام می‌شود؛ سپس Actions run برای هر دو ABI با SHA همان commit ثبت و نتیجهٔ واقعی گزارش می‌شود.
 - هیچ secret/token در این گزارش یا فایل‌های مخزن نوشته نمی‌شود.
+
+### ۲۶٫۷ تغییرهای تکمیلی، انتشار و وضعیت جاری
+- جستجوی تکمیلی امنیت زنجیرهٔ dependency انجام شد؛ مطابق OSV/CVE-2026-8763 و اعلام رسمی Bouncy Castle 1.87، dependencyهای Bouncy Castle از نسخهٔ ترانزیتی 1.72 به 1.87 هم‌تراز شدند. این فقط رفع CVE مشخص/کاهش ریسک است، نه ادعای ممیزی کامل.
+- در review intent، خطر مثال نقض «کاربر فقط خواسته PDF را بخواند ولی مدل ws_delete/docx_create بسازد» پیدا شد؛ سیاست per-tool در `canUseWorkspaceTool` اضافه شد تا ابزار باید با فعل همان عملیات (read/create/delete/append/edit…) تطبیق کند. تست‌های رد/قبول این مسیرند.
+- `pdf_append_page` snake_case شد تا parser legacy `TOOL: name {...}` هم دقیقاً همان allowlist را تشخیص دهد.
+- ورودی باینری DOCX/PDF اکنون از مسیر «افزودن فایل» با انتخاب صریح کاربر وارد clone خصوصی می‌شود؛ سقف ۲MB. فایل‌های Word/PDF در ویرایشگر متن خام باز نمی‌شوند؛ پیام راهنما می‌دهد تا از چت و ابزار سند استفاده شود.
+- صفحه‌بندی PDF تازه با یک `StaticLayout` پیوسته در صفحات مجزا اصلاح شد تا متن بی‌فاصلهٔ بلند هم از پایین صفحه بیرون نزند؛ سقف ورودی ۶۰هزار نویسه و کل PDF حداکثر ۲۰۰ صفحه است.
+- آخرین تست محلی پیش از commit: JS syntax موفق؛ Node logic **۵۷/۵۷**؛ `PathPolicyTest` **۲۷/۲۷**؛ compile `DocumentEditor.java` با javac در برابر AAR واقعی PdfBox-Android موفق؛ JVM cross-run DOCX test قبلی `Say WORLD!` موفق؛ `git diff --check` موفق.
+- Commit: `f957107a` (`Add workspace Word and PDF editing tools`). Push واقعی `8126a69..f957107 main -> main` موفق. پس از `git fetch`, `HEAD=origin/main=f957107` و working tree پاک بود.
+- Android Actions run برای همین SHA پیدا شد: `52000301234`, status=`queued`, conclusion فعلاً null. لینک: https://github.com/alisport1384/Fmodel/actions/runs/52000301234 . نتیجهٔ نهایی APKهای `arm64-v8a`/`armeabi-v7a` هنوز نامعلوم است و success گزارش نمی‌شود؛ تا نتیجهٔ Actions باید دوباره بررسی شود.
+
+### وضعیت فعلی
+- درخواست کاربر push/test بود؛ کد و سند آموزشی روی `main` push شده‌اند. کاربر می‌تواند APK حاصل را بعد از کامل‌شدن Actions تست کند.
+- محدودهٔ قابلیت: ابزارهای مدل فقط برای اسناد clone جاری و فقط بعد از intent/operation validation؛ انتخاب فایل بیرونی فقط با دست‌کاری مستقیم کاربر و copy به workspace. حفظ دقیقِ کل قالب DOCX/PDF برای هر سند رد شده است؛ PDF text replacement در صفحهٔ موجود عمدی پشتیبانی ندارد.
+- TODOهای لازم برای تأیید release: دریافت conclusion نهایی Actions run `52000301234`; اگر موفق بود اعلام؛ اگر شکست داشت علت را از log دقیق بنویس و اصلاح/تست/commit/push کن.
+
+## Checkpoint 27 — «ابزارها وجود ندارند / مدل انجام نمی‌دهد» (تشخیص و اصلاح)
+- گزارش تشخیصی کاربر (۲۷ دسامبر) خوانده شد؛ توکن ارسالی در بررسی استفاده نشد. ۴ نوبت کاربر برای «فایل final را به PDF تبدیل کن»، از جمله `final.docx` و سپس «تو انجام بده»، همه با `APIAIFree` پاسخ HTTP 200 گرفتند؛ `lastLoop.tools=[]` و هیچ tool-call رخ نداده است. پس مشکل شبکه/مدل در دسترس نبودن نبوده؛ اپ اصلاً قرارداد ابزار را در prompt نمی‌گنجاند.
+- علت ریشه‌ای در regex `needsWorkspaceTools`: واژهٔ «تبدیل/convert/export» در افعال intent نبود. در نتیجه درخواست تبدیل نه workspace intent داشت نه document tools؛ مدل به‌صورت پیش‌فرض راهنمای دستی داده است. مثال نقض: درخواست «فایل final.docx رو به پی‌دی‌اف تبدیل کن» باید دقیقاً intent سند و مسیر عملیات را فعال کند.
+- یافتهٔ دوم: صفحهٔ «ابزارها» هیچ کارت Word/PDF نداشت؛ قابلیت‌ها فقط از مسیر چت و prompt پنهان قابل استفاده بودند. همچنین در tool catalog هیچ `docx_to_pdf` نبود، پس حتی بعد از fix intent مدل نمی‌توانست درخواست تبدیل واقعی را اجرا کند.
+- اصلاح اعمال‌شده: واژگان تبدیل به intent اضافه شد؛ کارت قابل مشاهدهٔ «Word و PDF» در تب ابزارها افزوده شد که با انتخاب صریح کاربر DOCX/PDF را به workspace جاری کپی و درخواست عمل را به چت می‌فرستد؛ ابزار جدید `docx_to_pdf` متن DOCX را استخراج و یک PDF متنی می‌سازد. محدودیت: تبدیل سادهٔ متن است و وفاداری page layout، عکس، جدول و استایل‌های Word را تضمین نمی‌کند. عملیات ساخت/ویرایش سند پیش از dispatch به بومی، با dialog بومی تأیید کاربر می‌خواهد.
+- منبع وب تازه (جستجوی همین رسیدگی): مستند رسمی Android WebView می‌گوید پل JavaScript/native در WebView باید با JavaScript فعال و interfaceهای محدود و صفحهٔ قابل‌اعتماد استفاده شود؛ `addJavascriptInterface` هم فقط روش تبادل است و خودبه‌خود ابزار را به مدل معرفی نمی‌کند. همین تفاوت مرز UI/bridge و اعلان ابزار به مدل را برای علت‌یابی تقویت کرد. مثال نقض (WebView bridge به‌تنهایی کافی است) با شرح معماری مخالف بود: bridge بومی وجود داشت، اما prompt gating و tool catalog مانع رسیدن درخواست شدند.
+- تست‌ها پس از اصلاح: `node --check` سالم؛ `node tests/app-logic.test.cjs` **۵۷ passed** (شامل تبدیل فارسی و پذیرش `docx_to_pdf` / رد ابزار نامربوط)؛ `PathPolicyTest` **۲۷ passed**؛ `git diff --check` سالم. Build کامل Android هنوز باید از CI تأیید شود.
+- TODO جاری: commit/push این اصلاح‌ها و مشاهدهٔ Action برای SHA تازه تا conclusion نهایی. تا نتیجهٔ CI، build APK را تأییدشده تلقی نکن.

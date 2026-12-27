@@ -907,7 +907,7 @@
   var TOOL_FENCE = 'a{2,3}i{1,2}cl[-_ ]?tool';
   var TOOL_LANG = new RegExp('```\\s*' + TOOL_FENCE + '\\s*\n?([\\s\\S]*?)```', 'gi');
   var TOOL_LANG_LOOSE = new RegExp('```\\s*' + TOOL_FENCE + '[^\n]*\n([\\s\\S]*?)```', 'gi');
-  var KNOWN_APP_TOOLS = { ws_new_clone: true, ws_list: true, ws_read: true, ws_write: true, ws_share: true, ws_append: true, ws_mkdir: true, ws_delete: true, ws_move: true, ws_search: true, docx_read: true, docx_create: true, docx_replace: true, pdf_read: true, pdf_create: true, pdf_append_page: true, web_search: true, rag_search: true };
+  var KNOWN_APP_TOOLS = { ws_new_clone: true, ws_list: true, ws_read: true, ws_write: true, ws_share: true, ws_append: true, ws_mkdir: true, ws_delete: true, ws_move: true, ws_search: true, docx_read: true, docx_create: true, docx_replace: true, pdf_read: true, pdf_create: true, pdf_append_page: true, docx_to_pdf: true, web_search: true, rag_search: true };
   function isKnownToolCall(call) { return !!(call && KNOWN_APP_TOOLS[call.tool]); }
   function parseToolBlocks(text) {
     var calls = [];
@@ -1154,7 +1154,7 @@
   function needsWorkspaceTools(text) {
     var t = String(text || '');
     var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
-    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:\\s*کن)?|تغییر\\s*بده|اضافه(?:\\s*کن)?|افزودن|جایگزین|حذف\\s*کن|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|search|read|open|extract|write|save|create|generate|edit|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
+    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:\\s*کن)?|تغییر\\s*بده|اضافه(?:\\s*کن)?|افزودن|جایگزین|حذف\\s*کن|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:\\s*کن)?|صادر(?:\\s*کن)?|convert|transform|export|search|read|open|extract|write|save|create|generate|edit|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
   }
   function needsDocumentTools(text) {
@@ -1171,6 +1171,7 @@
     if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') return has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش)/i);
     if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i);
     if (name === 'docx_replace') return has(/(?:edit|modify|replace|update|ویرایش|اصلاح|جایگزین|تغییر\s*بده)/i);
+    if (name === 'docx_to_pdf') return has(/(?:convert|transform|export|تبدیل|صادر)/i);
     if (name === 'pdf_append_page') return has(/(?:append|add|افزودن|اضافه\s*کن).{0,25}(?:page|صفحه)|(?:page|صفحه).{0,25}(?:append|add|افزودن|اضافه\s*کن)/i);
     if (name === 'ws_new_clone') return has(/(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)/i);
     if (name === 'ws_mkdir') return has(/(?:create|make|بساز|ایجاد|ساخت).{0,30}(?:folder|directory|پوشه)|(?:folder|directory|پوشه).{0,30}(?:create|make|بساز|ایجاد|ساخت)/i);
@@ -1274,7 +1275,7 @@
       'ws_delete {"path":"x"} حذف؛ ' +
       'ws_move {"from":"x","to":"y"} جابه‌جایی؛ ' +
       'ws_search {"query":"..."} جستجو در فایل‌های فضای کاری. ' +
-      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","content":"..."} ساخت DOCX؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
+      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","content":"..."} ساخت DOCX؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل متن DOCX به PDF ساده (بدون تضمین حفظ صفحه‌آرایی/تصاویر/جدول‌ها). همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
       searchNote +
       'درخواست خارج از فایل/فضای کاری را عادی پاسخ بده و هیچ ابزار محلی نساز. ابزارهای نوشتن/حذف را فقط با خواستهٔ روشن کاربر اجرا کن. ' + tail;
   }
@@ -1298,6 +1299,10 @@
       case 'docx_create': case 'pdf_create': {
         var createdDoc = await nativeCall(call.tool === 'docx_create' ? 'docx.create' : 'pdf.create', { id: cloneId, path: cleanToolPath(args.path), content: String(args.content || '') });
         return createdDoc.error ? {tool:call.tool,ok:false,error:createdDoc.error} : {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes};
+      }
+      case 'docx_to_pdf': {
+        var convertedDoc = await nativeCall('docx.toPdf', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath) });
+        return convertedDoc.error ? {tool:call.tool,ok:false,error:convertedDoc.error} : {tool:call.tool,ok:true,path:convertedDoc.path,source:convertedDoc.source,bytes:convertedDoc.bytes};
       }
       case 'docx_replace': {
         var replacedDoc = await nativeCall('docx.replace', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), find:String(args.find || ''), replace:String(args.replace == null ? '' : args.replace) });
@@ -1376,6 +1381,7 @@
     switch (result.tool) {
       case 'docx_read': case 'pdf_read': return 'متن سند خوانده شد: ' + result.path;
       case 'docx_create': case 'pdf_create': return 'سند ساخته شد: ' + result.path;
+      case 'docx_to_pdf': return 'نسخهٔ PDF متنی ساخته شد: ' + result.path + ' (چیدمان پیچیدهٔ DOCX لزوماً حفظ نمی‌شود)';
       case 'docx_replace': return 'نسخهٔ Word ویرایش‌شده ذخیره شد: ' + result.path + ' (' + fa(result.replacements || 0) + ' جایگزینی)';
       case 'pdf_append_page': return 'صفحه به نسخهٔ PDF افزوده شد: ' + result.path;
       case 'ws_new_clone': return 'فضای جدید ساخته شد: ' + result.name;
@@ -2284,6 +2290,13 @@
         transcript += '\n[کنترل تکرار ابزار] این ابزار با همین ورودی قبلاً اجرا شده و نتیجهٔ قبلی کافی است؛ آن را دوباره اجرا نکن. نتیجه: ' + JSON.stringify(previousToolResults[callSignature] || {}).slice(0, 5000) + '\nاکنون پاسخ نهایی را بنویس.';
         continue;
       }
+      if (/^(?:docx_create|docx_replace|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
+        var approvalText = 'مدل می‌خواهد عملیات «' + call.tool + '» را روی فضای کاری انجام دهد و فایل خروجی بسازد/تغییر دهد. مسیر: ' + String(call.args && (call.args.outputPath || call.args.path) || '') + '\\nفقط با تأیید تو اجرا می‌شود. اجازه می‌دهی؟';
+        if (typeof window.confirm !== 'function' || !window.confirm(approvalText)) {
+          onTool('عملیات سند لغو شد؛ اجازه داده نشد.', false);
+          return { ok:true, answer:'عملیات سند انجام نشد چون اجازهٔ اجرا داده نشد؛ هیچ تغییری در فایل‌ها اعمال نشد.', thinking:lastThinking, images:images, mode:serverMode, codes:codes, notebooks:notebooks, serverTools:serverTools };
+        }
+      }
       var result = await execLocalTool(call, state.clone.id);
       if (call.tool === 'web_search') searchState = result.ok ? 'done' : 'failed';
       previousToolResults[callSignature] = result;
@@ -2566,6 +2579,11 @@
 
   function toolFormHtml(tool) {
     switch (tool) {
+      case 'documents':
+        return '<p style="margin:0 0 10px;color:var(--muted);font-size:13px">اول سند را انتخاب کن تا کپی‌اش در فضای کاری جاری ذخیره شود؛ سپس عملیات را بنویس و ارسال کن. مدل به فایل‌های دیگر گوشی دسترسی ندارد.</p>' +
+          '<div class="row"><button class="btn sm" id="toolDocPick" type="button">انتخاب DOCX/PDF</button><span id="toolDocPath" class="out">هنوز فایلی انتخاب نشده</span></div>' +
+          '<div class="field"><label>چه کاری انجام شود؟</label><textarea id="toolDocTask" placeholder="مثلاً به PDF تبدیل کن، متن را بخوان، یا عبارت X را با Y جایگزین کن"></textarea></div>' +
+          '<div class="row"><button class="btn primary sm" id="toolDocRun" type="button" disabled>ارسال به مدل</button></div>';
       case 'image':
         return '<div class="field"><label>توصیف تصویر</label><textarea id="toolImagePrompt" placeholder="یک منظره آرام از کوه‌های برفی در سپیده‌دم"></textarea></div>' +
           '<div class="row"><button class="btn primary sm" id="toolImageRun" type="button">ساخت تصویر</button></div>' +
@@ -2626,6 +2644,31 @@
 
   function bindToolForm(tool, body) {
     function q(sel) { return body.querySelector(sel); }
+    if (tool === 'documents') {
+      var selectedPath = '';
+      var pick = q('#toolDocPick'), run = q('#toolDocRun');
+      pick.onclick = function () {
+        if (!state.clone) { toast('ابتدا یک فضای کاری بساز یا باز کن.', 'err'); return; }
+        onNativeEvent('pick', async function handler(payload) {
+          if (payload.cancelled || payload.error) { if (payload.error) toast(payload.error, 'err'); return; }
+          if (payload.kind !== 'binary-document') { toast('فقط DOCX و PDF پشتیبانی می‌شوند.', 'err'); return; }
+          var fileName = cleanToolPath(payload.name || 'document.docx').split('/').pop();
+          var saved = await nativeCall('fs.writeBinary', { id:state.clone.id, path:fileName, base64:payload.base64 || '' });
+          if (saved.error) { toast(saved.error, 'err'); return; }
+          selectedPath = saved.path || fileName;
+          q('#toolDocPath').textContent = selectedPath;
+          run.disabled = false;
+        });
+        nativeCall('pick.document', {});
+      };
+      run.onclick = function () {
+        var task = String(q('#toolDocTask').value || '').trim();
+        if (!selectedPath || !task) { toast('فایل را انتخاب کن و عملیات را بنویس.', 'err'); return; }
+        switchView('chat');
+        sendMessage('در فایل موجود در فضای کاری به مسیر «' + selectedPath + '»، این کار را انجام بده: ' + task, null);
+      };
+      return;
+    }
     if (tool === 'image') {
       q('#toolImageRun').onclick = async function () {
         var prompt = q('#toolImagePrompt').value.trim();

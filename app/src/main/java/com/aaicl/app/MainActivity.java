@@ -2,6 +2,7 @@ package com.aaicl.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -103,6 +104,19 @@ public class MainActivity extends Activity implements NativeBridge.Host {
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(() -> handleWebPermission(request));
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, android.webkit.JsResult result) {
+                if (!START_URL.equals(url)) { result.cancel(); return true; }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("تأیید عملیات سند")
+                        .setMessage(message)
+                        .setNegativeButton("لغو", (dialog, which) -> result.cancel())
+                        .setPositiveButton("اجازه می‌دهم", (dialog, which) -> result.confirm())
+                        .setOnCancelListener(dialog -> result.cancel())
+                        .show();
+                return true;
             }
         });
 
