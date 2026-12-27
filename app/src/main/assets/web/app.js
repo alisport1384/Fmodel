@@ -1154,7 +1154,7 @@
   function needsWorkspaceTools(text) {
     var t = String(text || '');
     var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
-    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:\\s*کن)?|تغییر\\s*بده|اضافه(?:\\s*کن)?|افزودن|جایگزین|حذف\\s*کن|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:\\s*کن)?|صادر(?:\\s*کن)?|convert|transform|export|search|read|open|extract|write|save|create|generate|edit|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
+    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
   }
   function needsDocumentTools(text) {
@@ -1170,8 +1170,8 @@
     if (/^(?:docx_|pdf_)/.test(name) && !docIntent) return false;
     if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') return has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش)/i);
     if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i);
-    if (name === 'docx_replace') return has(/(?:edit|modify|replace|update|ویرایش|اصلاح|جایگزین|تغییر\s*بده)/i);
-    if (name === 'docx_to_pdf') return has(/(?:convert|transform|export|تبدیل|صادر)/i);
+    if (name === 'docx_replace') return has(/(?:edit|revise|rewrite|correct|modify|replace|update|ویرایش|ادیت|اصلاح|بازنویسی|بازنویس|دستکاری|اعمال|قالب(?:بندی)?|تجدیدنظر|بازبینی|جایگزین|تغییر|عوض|درست)/i);
+    if (name === 'docx_to_pdf') return has(/(?:convert|transform|transcode|reformat|export|save[\s_-]*as|change[\s_-]+format|تبدیل|برگردون|برگردان|خروجی|صادر|فرمت|پی[\s‌]*دی[\s‌]*اف(?:ش)?[\s‌]*کن|pdf(?:ش)?[\s‌]*کن|در(?:بیار|آور))/i);
     if (name === 'pdf_append_page') return has(/(?:append|add|افزودن|اضافه\s*کن).{0,25}(?:page|صفحه)|(?:page|صفحه).{0,25}(?:append|add|افزودن|اضافه\s*کن)/i);
     if (name === 'ws_new_clone') return has(/(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)/i);
     if (name === 'ws_mkdir') return has(/(?:create|make|بساز|ایجاد|ساخت).{0,30}(?:folder|directory|پوشه)|(?:folder|directory|پوشه).{0,30}(?:create|make|بساز|ایجاد|ساخت)/i);
