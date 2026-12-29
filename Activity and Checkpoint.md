@@ -927,4 +927,5 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - محتوای مکالمه و فایل در گزارش قابل مشاهده خواهد بود؛ متن/آرگومان‌ها برای عیب‌یابی ثبت می‌شوند، پس خروجی را فقط پس از مرور و با گیرندهٔ موردنظر به اشتراک بگذار.
 
 ### ۳۲٫۶ انتشار
-- تغییرها و این checkpoint پس از تست در commit مستقل روی `main` push می‌شوند؛ run Android Actions همان SHA باید برای نتیجهٔ دو ABI بررسی شود. تا conclusion واقعی build را successful نمی‌نامم.
+- تغییرها و این checkpoint در commit `e52a52469beb264de4b04308ed167056188d36ae` (`Include model specifications and conversations in diagnostics`) به `main` push شدند؛ fetch تأیید کرد `HEAD=origin/main` و working tree پاک است.
+- Android Actions run `52585072289` برای همان SHA در بررسی اولیه `queued` و conclusion خالی بود: https://github.com/alisport1384/Fmodel/actions/runs/52585072289 . نتیجهٔ build هر دو ABI نامعلوم است؛ تا conclusion واقعی build را successful نمی‌نامم.
