@@ -959,4 +959,5 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - این تست‌ها نشان می‌دهند orchestration/policy/parser درست اصلاح شده؛ هنوز Android build و اجرای واقعی دوباره روی ChatJimmy/گوشی انجام نشده. نتیجهٔ زندهٔ فایل PDF تا اجرای APK تازه و tool-result موفق ثابت نمی‌شود.
 
 ### ۳۳٫۵ انتشار
-- کاربر قبلاً خواسته رابط مدل↔اپ push شود؛ patch تشخیصی و regression آن باید روی `main` push شود. SHA و CI در ادامه افزوده خواهد شد؛ build هر ABI تا رسیدن conclusion اعلام موفق نمی‌شود.
+- نتیجهٔ انتشار: app/test/report با commit `047933a53c9296807b99d8df87d8890d359b37b9` (`Parse provider tool wrappers and inherit workspace followups`) روی `main` push شد؛ fetch تأیید کرد `HEAD=origin/main` و working tree پاک است.
+- GitHub Actions run `52589639773` برای همین SHA در بررسی نخست `queued` و conclusion خالی بود: https://github.com/alisport1384/Fmodel/actions/runs/52589639773 . نتیجهٔ دو ABI هنوز نامعلوم است؛ build success اعلام نمی‌شود.
