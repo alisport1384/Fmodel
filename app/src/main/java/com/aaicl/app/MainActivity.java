@@ -275,6 +275,16 @@ public class MainActivity extends Activity implements NativeBridge.Host {
     }
 
     @Override
+    public void launchSaveWorkspaceFilePicker(int requestCode, String name, String mime) {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mime == null || mime.isEmpty() ? "application/octet-stream" : mime);
+        intent.putExtra(Intent.EXTRA_TITLE, name == null || name.isEmpty() ? "workspace-file" : name);
+        try { startActivityForResult(intent, requestCode); }
+        catch (Exception e) { bridge.onWorkspaceFileSaved(null); }
+    }
+
+    @Override
     public void launchImagePicker(int requestCode) {
         Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
         intent.setType("image/*");
@@ -299,6 +309,8 @@ public class MainActivity extends Activity implements NativeBridge.Host {
             bridge.onBackupSaved(uri);
         } else if (requestCode == NativeBridge.REQUEST_SAVE_IMAGE) {
             bridge.onImageSaved(uri);
+        } else if (requestCode == NativeBridge.REQUEST_SAVE_WORKSPACE_FILE) {
+            bridge.onWorkspaceFileSaved(uri);
         }
     }
 

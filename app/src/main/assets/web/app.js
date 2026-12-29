@@ -2298,6 +2298,10 @@
         }
       }
       var result = await execLocalTool(call, state.clone.id);
+      if (result.ok && /^(?:ws_write|ws_append|ws_share|docx_create|docx_replace|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
+        if (state.activeView === 'files') await renderFiles();
+        if (state.activeView === 'storage') await renderStorage();
+      }
       if (call.tool === 'web_search') searchState = result.ok ? 'done' : 'failed';
       previousToolResults[callSignature] = result;
       logDiagnostic('tool-result', { tool: call.tool, ok: !!result.ok, error: result.error || '' });
@@ -3023,7 +3027,7 @@
         '<span class="f-meta"><b>' + esc(e.path.split('/').pop()) + '</b><span>' +
         (e.dir ? 'پوشه' : fmtBytes(e.bytes)) + ' · ' + timeAgo(e.modified) + '</span></span>' +
         '<span class="f-actions">' +
-        (e.dir ? '' : '<button class="btn sm ghost" data-file-open="' + esc(e.path) + '" type="button">باز</button>') +
+        (e.dir ? '' : '<button class="btn sm ghost" data-file-open="' + esc(e.path) + '" type="button">باز</button><button class="btn sm" data-file-download="' + esc(e.path) + '" type="button">دانلود</button>') +
         '<button class="btn sm danger" data-file-del="' + esc(e.path) + '" type="button">حذف</button>' +
         '</span></div>';
     }).join('');
@@ -3037,6 +3041,35 @@
     if (/\.(json|ya?ml)$/i.test(path)) return '🧾';
     if (/\.(js|ts|py|java|sh)$/i.test(path)) return '📜';
     return '📄';
+  }
+
+  async function downloadWorkspaceFile(path) {
+    if (!state.clone) { toast('فضای کاری فعالی انتخاب نشده است.', 'err'); return; }
+    if (!nativeAvailable()) {
+      var text = await nativeCall('fs.read', { id:state.clone.id, path:path, maxBytes:2000000 });
+      if (text.error) { toast(text.error, 'err'); return; }
+      var blob = new Blob([text.content || ''], { type:'application/octet-stream' });
+      var url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = path.split('/').pop(); document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+      toast('دانلود آغاز شد: ' + a.download, 'ok'); return;
+    }
+    var settled = false;
+    var done = new Promise(function (resolve) {
+      function finish(payload) {
+        if (settled) return; settled = true; offNativeEvent('workspaceexport', finish);
+        if (!payload || payload.cancelled) resolve({ cancelled:true });
+        else if (payload.error) resolve({ error:payload.error });
+        else resolve(payload);
+      }
+      onNativeEvent('workspaceexport', finish);
+      nativeCall('fs.export', { id:state.clone.id, path:path }).then(function (res) {
+        if (res && res.error && !settled) finish({ error:res.error });
+      }).catch(function (e) { finish({ error:String(e && e.message || e) }); });
+    });
+    var result = await done;
+    if (result.cancelled) return;
+    toast(result.error || ('فایل ذخیره شد: ' + (result.name || path.split('/').pop())), result.error ? 'err' : 'ok');
   }
 
   async function openFileForEdit(path) {
@@ -3129,6 +3162,8 @@
       });
     };
     $('fileList').addEventListener('click', async function (ev) {
+      var downloadBtn = ev.target.closest('[data-file-download]');
+      if (downloadBtn) { await downloadWorkspaceFile(downloadBtn.getAttribute('data-file-download')); return; }
       var openBtn = ev.target.closest('[data-file-open]');
       if (openBtn) { openFileForEdit(openBtn.getAttribute('data-file-open')); return; }
       var delBtn = ev.target.closest('[data-file-del]');

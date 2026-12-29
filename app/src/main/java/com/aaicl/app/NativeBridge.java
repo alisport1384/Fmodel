@@ -53,6 +53,8 @@ public final class NativeBridge {
 
         void launchSaveImagePicker(int requestCode, String name, String mime);
 
+        void launchSaveWorkspaceFilePicker(int requestCode, String name, String mime);
+
         void requestMicrophonePermission();
     }
 
@@ -60,6 +62,7 @@ public final class NativeBridge {
     public static final int REQUEST_SAVE_BACKUP = 4103;
     public static final int REQUEST_PICK_IMAGE = 4102;
     public static final int REQUEST_SAVE_IMAGE = 4104;
+    public static final int REQUEST_SAVE_WORKSPACE_FILE = 4105;
 
     private final Activity activity;
     private final WebView webView;
@@ -204,6 +207,23 @@ public final class NativeBridge {
             params = new JSONObject();
         }
         final JSONObject p = params;
+        if (method.equals("fs.export")) {
+            io.execute(() -> {
+                try {
+                    String path = p.optString("path", "");
+                    byte[] bytes = store.readBytes(p.getString("id"), path);
+                    String name = path.substring(path.lastIndexOf('/') + 1);
+                    String lower = name.toLowerCase(Locale.ROOT);
+                    String mime = lower.endsWith(".pdf") ? "application/pdf" : lower.endsWith(".docx") ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : lower.endsWith(".json") ? "application/json" : lower.endsWith(".png") ? "image/png" : lower.endsWith(".jpg") || lower.endsWith(".jpeg") ? "image/jpeg" : lower.endsWith(".zip") ? "application/zip" : "application/octet-stream";
+                    main.post(() -> {
+                        pendingWorkspaceBytes = bytes; pendingWorkspaceName = name;
+                        try { host.launchSaveWorkspaceFilePicker(REQUEST_SAVE_WORKSPACE_FILE, name, mime); respond(requestId, new JSONObject().put("requested", true)); }
+                        catch (Exception e) { pendingWorkspaceBytes = null; pendingWorkspaceName = ""; respond(requestId, error(e)); }
+                    });
+                } catch (Exception e) { respond(requestId, error(e)); }
+            });
+            return;
+        }
         if (method.equals("file.saveImageAs")) {
             main.post(() -> {
                 pendingImageBase64 = p.optString("base64", "");
@@ -682,6 +702,28 @@ public final class NativeBridge {
     private String pendingBackup = "";
     private String pendingImageBase64 = "";
     private String pendingImageName = "";
+    private byte[] pendingWorkspaceBytes;
+    private String pendingWorkspaceName = "";
+
+    /** Writes one workspace file to a user-selected destination via SAF. */
+    public void onWorkspaceFileSaved(Uri uri) {
+        if (uri == null) {
+            pendingWorkspaceBytes = null; pendingWorkspaceName = "";
+            emitSimpleEvent("workspaceexport", "cancelled", true); return;
+        }
+        final byte[] bytes = pendingWorkspaceBytes; final String name = pendingWorkspaceName;
+        pendingWorkspaceBytes = null; pendingWorkspaceName = "";
+        io.execute(() -> {
+            JSONObject payload = new JSONObject();
+            try (OutputStream out = activity.getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new IllegalStateException("فایل برای نوشتن باز نشد.");
+                if (bytes == null) throw new IllegalStateException("دادهٔ فایل آماده نیست.");
+                out.write(bytes); out.flush();
+                payload.put("ok", true).put("bytes", bytes.length).put("name", name);
+            } catch (Exception e) { payload = error(e); try { payload.put("ok", false); } catch (Exception ignored) { } }
+            emitEvent("workspaceexport", payload);
+        });
+    }
 
     /** Writes the pending image bytes to the file the user picked. */
     public void onImageSaved(Uri uri) {
