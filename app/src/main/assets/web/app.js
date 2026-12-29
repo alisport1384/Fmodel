@@ -15,6 +15,23 @@
       .replace(/(api[_-]?key|token|secret)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[REDACTED]')
       .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]').slice(0, max || 500);
   }
+  function modelAppAccess(userText, searchPlan, searchState) {
+    var workspaceIntent = needsWorkspaceTools(userText);
+    var inventoryIntent = isWorkspaceInventoryQuestion(userText);
+    return {
+      modelReceivesNativeToolSchema: false,
+      appToolProtocol: 'textual TOOL block parsed by app; no provider-native function schema',
+      workspaceIntent: workspaceIntent,
+      workspaceToolsDescribedInPrompt: workspaceIntent,
+      workspaceInventoryFetchedByApp: inventoryIntent,
+      workspaceDirectFilesystemAccessForModel: false,
+      workspaceScope: workspaceIntent ? 'active clone only; app enforces operation/path policy' : 'not granted',
+      webSearchDecision: searchPlan ? searchPlan.reason : 'unknown',
+      webSearchExecutedByApp: searchState === 'done' || searchState === 'failed',
+      webSearchState: searchState || 'not-started',
+      phoneShellAccessForModel: false
+    };
+  }
   function logDiagnostic(event, details) {
     var row = { at: new Date().toISOString(), event: event };
     if (activeTurnId) row.turnId = activeTurnId;
@@ -2144,6 +2161,7 @@
     var blockedSearchCalls = 0;
     var seenToolCalls = Object.create(null);
     var previousToolResults = Object.create(null);
+    logDiagnostic('turn-plan', { access: modelAppAccess(userText, searchPlan, searchState), selectedModel: Router.selected, mode: state.mode, hasImage: !!attachedImage, searchNeeded: searchPlan.needed, searchRequired: searchPlan.required, maxModelRounds: MAX_ROUNDS });
 
     if (!attachedImage && wantsImageRequest(userText)) {
       onTool('ساخت تصویر با مدل انتخاب‌شده…', true);
@@ -2157,12 +2175,17 @@
     if (isWorkspaceInventoryQuestion(userText)) {
       if (!state.clone || !state.clone.id) return { ok: false, error: 'فضای کاری فعالی برای فهرست‌کردن پیدا نشد.' };
       onTool('در حال خواندن فهرست فایل‌های فضای کاری…', true);
+      logDiagnostic('workspace-access-start', { operation: 'fs.list', scope: 'active-clone-root', depth: 5, source: 'app-deterministic-inventory-route' });
+      var inventoryStartedAt = Date.now();
       var inventory = await nativeCall('fs.list', { id: state.clone.id, path: '', depth: 5 });
-      if (inventory.error) return { ok: false, error: inventory.error };
+      if (inventory.error) {
+        logDiagnostic('workspace-access-error', { operation: 'fs.list', scope: 'active-clone-root', elapsedMs: Date.now() - inventoryStartedAt, error: inventory.error, reason: 'native bridge or workspace store returned error' });
+        return { ok: false, error: inventory.error };
+      }
       var inventoryRows = (inventory.entries || []).slice(0, 200).map(function (e) {
         return { path: e.path, dir: !!e.dir, bytes: e.bytes };
       });
-      logDiagnostic('workspace-inventory', { total: (inventory.entries || []).length });
+      logDiagnostic('workspace-access-success', { operation: 'fs.list', scope: 'active-clone-root', elapsedMs: Date.now() - inventoryStartedAt, entriesReturned: (inventory.entries || []).length, entriesPassedToModel: inventoryRows.length, truncated: (inventory.entries || []).length > inventoryRows.length, contentsIncludedInModelContext: true });
       transcript += '\n[فهرست واقعی فضای کاری از ابزار داخلی اپ]\n' + JSON.stringify({ total: inventoryRows.length, entries: inventoryRows }) +
         '\nپاسخ را به زبان کاربر بده؛ تعداد فایل‌ها را جدا از پوشه‌ها بشمار و پسوند/فرمت فایل‌ها را از مسیرها مشخص کن. اگر فهرست خالی است صریح بگو.';
       onTool('فهرست فضای کاری دریافت شد', true);
@@ -2217,6 +2240,7 @@
         var retrieved = await queryExternalRag(currentText);
         if (retrieved.ok && retrieved.text) builtMessage += '\n\n[زمینهٔ بازیابی‌شده از RAG]\n' + retrieved.text.slice(0, 9000) + '\n[پاسخ را بر اساس این زمینه بده و اگر کافی نیست بگو.]';
       }
+      logDiagnostic('model-context-sent', { round: round, access: modelAppAccess(userText, searchPlan, searchState), messageTransport: 'provider chat request; app-generated instructions and user text in message body', hasAppToolResults: !!transcript, priorHistoryMessages: historyForApi().length, attachmentIncluded: !!attachedImage, promptContentOmitted: true });
       var res = await Router.request(function (model) {
         var headers = { 'Content-Type': 'application/json' };
         if (model.key) headers.Authorization = 'Bearer ' + model.key;
@@ -2258,7 +2282,8 @@
       if (Array.isArray(data.tools)) data.tools.forEach(function (t) { if (t && serverTools.indexOf(String(t)) < 0) serverTools.push(String(t)); });
       if (Array.isArray(data.notebooks)) data.notebooks.forEach(function (nb) { if (nb) notebooks.push(nb); });
       var answer = String(data.answer || '');
-      logDiagnostic('model-response', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown', answer: answer, answerLength: answer.length, finishReason: data.choices && data.choices[0] ? data.choices[0].finish_reason || '' : '', preSearched: !!transcript });
+      var detectedCalls = parseToolBlocks(answer);
+      logDiagnostic('model-response', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown', answer: answer, answerLength: answer.length, responseShape: data.choices ? 'openai-chat-completion' : 'provider-envelope', finishReason: data.choices && data.choices[0] ? data.choices[0].finish_reason || '' : '', requestedToolNames: detectedCalls.map(function (c) { return c.tool; }), providerReportedTools: Array.isArray(data.tools) ? data.tools : [], preSearched: searchState === 'done' || searchState === 'failed', access: modelAppAccess(userText, searchPlan, searchState) });
       if (isModelNameEcho(answer) && !isIdentityQuestion(userText)) {
         logDiagnostic('model-name-echo', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown' });
         if (!modelEchoNudged && round < MAX_ROUNDS) {
@@ -2288,8 +2313,10 @@
 
       // execute one local tool per round (the contract asks the model for one block)
       var call = toolCalls[0];
-      logDiagnostic('tool-call', { tool: call.tool, path: call.args && call.args.path || '', query: call.args && call.args.query || '' });
+      var toolEventId = 'tool-' + round + '-' + Date.now().toString(36);
+      logDiagnostic('tool-requested-by-model', { toolEventId: toolEventId, tool: call.tool, argumentKeys: Object.keys(call.args || {}), access: modelAppAccess(userText, searchPlan, searchState) });
       if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(userText, call.tool)) {
+        logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: false, reason: needsWorkspaceTools(userText) ? 'operation-does-not-match-user-intent' : 'no-explicit-workspace-intent', sideEffectExecuted: false });
         deniedWorkspaceCalls++;
         logDiagnostic('tool-ignored', { tool: call.tool, reason: needsWorkspaceTools(userText) ? 'operation-mismatch' : 'no-explicit-workspace-intent', deniedCount: deniedWorkspaceCalls });
         onTool(needsWorkspaceTools(userText)
@@ -2329,13 +2356,18 @@
         transcript += '\n[کنترل تکرار ابزار] این ابزار با همین ورودی قبلاً اجرا شده و نتیجهٔ قبلی کافی است؛ آن را دوباره اجرا نکن. نتیجه: ' + JSON.stringify(previousToolResults[callSignature] || {}).slice(0, 5000) + '\nاکنون پاسخ نهایی را بنویس.';
         continue;
       }
+      var isWorkspaceCall = /^(?:ws_|docx_|pdf_)/.test(call.tool);
+      logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: true, reason: isWorkspaceCall ? 'user-intent-and-operation-policy-passed' : 'non-workspace-tool-allowlist', sideEffectExecuted: false });
       if (/^(?:docx_create|docx_replace|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
         var approvalText = 'مدل می‌خواهد عملیات «' + call.tool + '» را روی فضای کاری انجام دهد و فایل خروجی بسازد/تغییر دهد. مسیر: ' + String(call.args && (call.args.outputPath || call.args.path) || '') + '\\nفقط با تأیید تو اجرا می‌شود. اجازه می‌دهی؟';
         if (typeof window.confirm !== 'function' || !window.confirm(approvalText)) {
+          logDiagnostic('tool-execution-skipped', { toolEventId: toolEventId, tool: call.tool, reason: 'user-denied-or-confirmation-unavailable', sideEffectExecuted: false });
           onTool('عملیات سند لغو شد؛ اجازه داده نشد.', false);
           return { ok:true, answer:'عملیات سند انجام نشد چون اجازهٔ اجرا داده نشد؛ هیچ تغییری در فایل‌ها اعمال نشد.', thinking:lastThinking, images:images, mode:serverMode, codes:codes, notebooks:notebooks, serverTools:serverTools };
         }
       }
+      var toolStartedAt = Date.now();
+      logDiagnostic('tool-execution-start', { toolEventId: toolEventId, tool: call.tool, executionBoundary: 'Fmodel app/native bridge', workspaceScope: isWorkspaceCall ? 'active clone only' : 'app service tool', argumentKeys: Object.keys(call.args || {}) });
       var result = await execLocalTool(call, state.clone.id);
       if (result.ok && /^(?:ws_write|ws_append|ws_share|docx_create|docx_replace|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
         if (state.activeView === 'files') await renderFiles();
@@ -2343,7 +2375,7 @@
       }
       if (call.tool === 'web_search') searchState = result.ok ? 'done' : 'failed';
       previousToolResults[callSignature] = result;
-      logDiagnostic('tool-result', { tool: call.tool, ok: !!result.ok, error: result.error || '' });
+      logDiagnostic(result.ok ? 'tool-execution-success' : 'tool-execution-error', { toolEventId: toolEventId, tool: call.tool, ok: !!result.ok, elapsedMs: Date.now() - toolStartedAt, error: result.error || '', failureLayer: result.ok ? '' : (isWorkspaceCall ? 'workspace/native-bridge/tool' : 'app-service-tool') });
       onTool(toolSummary(result), !!result.ok);
       onPartial(answer);
       transcript += '\n[اجرای ابزار]\nدرخواست: ' + JSON.stringify({ tool: call.tool, args: call.args }) +
@@ -3313,13 +3345,15 @@
       var report = {
         title: 'Fmodel diagnostic log', generatedAt: new Date().toISOString(),
         app: { userAgent: navigator.userAgent, language: navigator.language || '', online: navigator.onLine },
-        buildInfo: window.__aaiclBuildInfo || { app: 'Fmodel', version: '2.0', diagnosticSchema: 3 },
+        buildInfo: window.__aaiclBuildInfo || { app: 'Fmodel', version: '2.0', diagnosticSchema: 4 },
+        modelAppContract: { modelRunsOnProvider: true, nativeFunctionSchemaSent: false, appParsesTextToolBlocks: true, modelHasDirectPhoneOrWorkspaceFilesystemAccess: false, workspaceAccess: 'app-only; explicit intent; active clone and operation/path policy', deniedToolCallsAreExecuted: false, errorsCapturedByLayer: ['intent/search planner','provider HTTP/transport/router','tool parser/policy','Fmodel app/native bridge/workspace store'] },
+        privacy: { fullToolArgumentsRecorded: false, fullPromptsRecorded: false, promptContentOmittedFromNewAccessEvents: true, sensitivePathAndQueryValuesNotAddedToNewToolEvents: true },
         modelRouter: { selectedIndex: Router.selected, selectedModel: Router.selected >= 0 && config.models[Router.selected] ? config.models[Router.selected].label : 'automatic', activeIndex: Router.active, activeModel: Router.active >= 0 && config.models[Router.active] ? config.models[Router.active].label : '', models: config.models.map(function (m, i) { return { index: i, label: m.label, provider: m.origin, modelId: m.modelId || '', cooldownUntil: Router.cooldown[i] || 0, lastFailure: Router.lastKind[i] || '', authFault: Router.authFault[i] || '' }; }) },
         lastLoop: window.__aaiclLastLoop || null,
         recentEvents: diagnosticLog.slice(-150)
       };
       var content = '# گزارش عیب‌یابی Fmodel\n\n' +
-        '> گزارش فنی شامل رخدادهای تلاش هر مدل (میزبان/مسیر سانسورشده، HTTP status، زمان، retry، نوع خطا و زنجیره علت انتقال) است. بدنه درخواست و header/کلیدها ثبت نمی‌شوند؛ رویدادهای گفتگو ممکن است تا ۳۰۰ نویسه از prompt/answer داشته باشند. پیش از اشتراک بازبینی کن.\n\n' +
+        '> گزارش فنی شامل مرز دسترسی مدل↔اپ، قابلیت‌هایی که در prompt توصیف شدند، تشخیص جستجو، پیام رفت‌وبرگشت مدل، درخواست ابزار، تصمیم مجوز/رد، نتیجه و علت خطای هر لایه است. مدل schema بومی ابزار یا دسترسی مستقیم به فایل‌های گوشی/فضای کاری نمی‌گیرد؛ ابزارهای workspace را اپ روی clone فعال اجرا می‌کند. request body و header/کلیدها ثبت نمی‌شوند؛ آرگومان کامل ابزار ثبت نمی‌شود. رویدادهای قدیمی گفتگو ممکن است تا ۳۰۰ نویسه از prompt/answer داشته باشند. گزارش را پیش از اشتراک بازبینی کن.\n\n' +
         '```json\n' + JSON.stringify(report, null, 2) + '\n```\n';
       var name = 'fmodel-diagnostic-' + new Date().toISOString().replace(/[:.]/g, '-') + '.md';
       var shared = await nativeCall('share.file', { name: name, mime: 'text/markdown', content: content });
@@ -3748,6 +3782,7 @@
       isChatCompletionModel: isChatCompletionModel,
       orderModelCandidates: orderModelCandidates,
       diagnosticEndpoint: diagnosticEndpoint,
+      modelAppAccess: modelAppAccess,
       diagText: diagText
     };
   }

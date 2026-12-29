@@ -252,6 +252,20 @@ test('plain TOOL directives are parsed as known calls instead of displayed as an
   assert.deepStrictEqual(app.parseToolBlocks('TOOL: run_shell {"command":"id"}'), []);
 });
 
+test('model/app access snapshot distinguishes app-mediated workspace access from direct filesystem access', () => {
+  const localAsk = 'چندتا فایل در فضای کاری داریم؟ فرمتشون چیه؟';
+  const localPlan = app.classifySearchIntent(localAsk, 0);
+  const localAccess = app.modelAppAccess(localAsk, localPlan, 'not-started');
+  assert.strictEqual(localAccess.modelReceivesNativeToolSchema, false);
+  assert.strictEqual(localAccess.workspaceDirectFilesystemAccessForModel, false);
+  assert.strictEqual(localAccess.workspaceToolsDescribedInPrompt, true);
+  assert.strictEqual(localAccess.workspaceInventoryFetchedByApp, true);
+  assert.strictEqual(localAccess.workspaceScope, 'active clone only; app enforces operation/path policy');
+  const generalAccess = app.modelAppAccess('سلام، خوبی؟', app.classifySearchIntent('سلام، خوبی؟', 4), 'not-started');
+  assert.strictEqual(generalAccess.workspaceToolsDescribedInPrompt, false);
+  assert.strictEqual(generalAccess.workspaceScope, 'not granted');
+});
+
 test('Persian workspace inventory asks bypass web search and request workspace tools', () => {
   const query = 'چندتا فایل در فضای کاری داریم؟ فرمتشون چیه؟';
   assert.strictEqual(app.classifySearchIntent(query, 0).needed, false);

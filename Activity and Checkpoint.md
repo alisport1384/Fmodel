@@ -852,3 +852,43 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - GitHub Actions برای همین SHA: run `52580421294`, workflow `Android APKs`, در بررسی نخست `queued` بود؛ نتیجهٔ build APK دو ABI هنوز معلوم نیست. لینک: https://github.com/alisport1384/Fmodel/actions/runs/52580421294 .
 - هیچ force-push انجام نشد. پس از نهایی‌شدن CI باید نتیجهٔ run همان SHA بررسی و همین checkpoint تکمیل شود.
 - رویداد گزارش‌دهی پس از push باعث یک commit مستندات-only تازه شد: `9c86ff5f98abacaaddc7c513dde72e77ac4e4dcc` (گزارش موفقیت push). برای آن run `52580458444` در `queued` است؛ برای کد اصلی در `783756d` run `52580421294` در `in_progress` است. هر دو conclusion هنوز `null` هستند؛ بنابراین build نهایی دو ABI را تأییدشده اعلام نمی‌کنم.
+
+---
+
+## Checkpoint 31 — لاگ مرز مدل↔اپ، اختیارها، اجرای ابزار و علت خطا
+
+### ۳۱٫۱ درخواست کامل و ترتیب
+- درخواست: «لاگ رو تکمیل کن جوری که نشون بده مدل چکار میکنه به چی دسترسی داره و نداره کجا خطا میده چرا میده و کی نمیده؛ رابط مدل با اپ رو پدشش بده».
+- تفسیر اجرایی: گزارش تشخیصی Fmodel باید زنجیرهٔ درخواست→تصمیم اپ→payload/context ارسالی→پاسخ مدل→درخواست ابزار→تصمیم مجوز→اجرای ابزار→نتیجه/خطا را برای هر turn نشان دهد؛ محدودیت‌های واقعی دسترسی مدل را تفکیک کند؛ سپس کد و گزارش روی `main` push شوند.
+- پیش از کد، جستجوی وب انجام شد و همین `Activity and Checkpoint.md` (شامل نتیجهٔ push/CI قبلی) دوباره خوانده شد.
+
+### ۳۱٫۲ منابع و نتیجهٔ تحقیق
+- مستند رسمی OpenTelemetry برای GenAI tool execution توصیه می‌کند اجرای ابزار یک رخداد/بازهٔ جدا با نام ابزار، شناسهٔ call در صورت وجود، مدت و error status داشته باشد؛ ابزارهایی که خود اپ اجرا می‌کند باید دستی instrument شوند. منبع: https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md .
+- منبع OpenTelemetry دربارهٔ observability می‌گوید model-call و execute-tool باید در trace جدا/مرتبط دیده شوند؛ ثبت prompt، tool arguments و result محتوای حساس دارد و باید opt-in/با حداقل داده باشد: https://opentelemetry.io/blog/2026/genai-observability/ .
+- مثال نقض: صرف دیدن `lastLoop.tools=[]` ثابت نمی‌کند مدل فایل‌ها را دیده یا اصلاً ابزار پیشنهاد داده؛ ممکن است prompt ابزارها را نداشته، parser آن را نشناخته، policy رد کرده، یا ابزار در native bridge fail شده باشد. بنابراین یک فیلد «tools» کافی نیست؛ مراحل بالا جداگانه ثبت شدند.
+- فرض «مدل native tool schema می‌گیرد» با کد بررسی‌شده رد شد: درخواست‌ها فقط JSON چت به provider می‌فرستند؛ قرارداد محلی در متن prompt است و پاسخ متنی توسط parser اپ خوانده می‌شود. نتیجهٔ مهم: مدل خودش اجرای `fs.list` یا دسترسی مستقیم به گوشی ندارد؛ اپ مسئول اجرای محلی است.
+
+### ۳۱٫۳ تکمیل کد لاگ
+1. `modelAppAccess()` snapshot ساختاریافته می‌سازد: آیا schema بومی ابزار به provider رفته (خیر)، ابزارهای workspace در prompt توصیف شدند یا نه، آیا این نوبت intent ابزار دارد، آیا موجودی را اپ پیش‌خوانده، محدودهٔ clone فعال، وضعیت جستجوی وب، و نبود دسترسی مستقیم مدل به filesystem گوشی/clone و shell گوشی.
+2. رویداد `turn-plan` تصمیم اولیهٔ routing را با selected model، حالت پاسخ، search needed/required و سقف دورهای مدل ثبت می‌کند.
+3. `workspace-access-start/success/error` اجرای deterministic `fs.list` را با scope، مدت، تعداد ورودی‌های خوانده‌شده/ارسال‌شده و علت خطای bridge/store ثبت می‌کند؛ محتوای مسیرها/فایل‌ها در رویداد جدید وارد نمی‌شود.
+4. `model-context-sent` برای هر round ثبت می‌کند چه model context/access snapshotی به provider رفت، تعداد تاریخچه و وجود نتایج ابزار/پیوست را؛ متن prompt ثبت نمی‌شود.
+5. `model-response` ساختار response، finish reason، اسم ابزارهای parse‌شده و ابزارهای سمت provider را ثبت می‌کند؛ پاسخ متنی قبلی همچنان مطابق رفتار قدیم تا ۳۰۰ نویسه در event ذخیره می‌شود.
+6. `tool-requested-by-model`, `tool-access-decision`, `tool-execution-start`, `tool-execution-success/error`, `tool-execution-skipped` زنجیرهٔ call را ثبت می‌کنند: ابزار/کلیدهای آرگومان (نه خود مقادیر)، علت allow/deny/لغو، مرز اجرای app/native bridge، scope workspace و مدت/لایهٔ شکست.
+7. Export diagnostics از schema 3 به 4 ارتقا یافت؛ `modelAppContract` و `privacy` توضیح می‌دهند مدل کجا اجرا می‌شود، چه interfaceای دارد/ندارد و کدام محتوا عمداً ذخیره نمی‌شود. پیوست گزارش هشدار موجود دربارهٔ رخدادهای قدیمیِ prompt/answer را حفظ می‌کند.
+
+### ۳۱٫۴ حریم خصوصی و مرز ادعا
+- درخواست خام، header/کلید، آرگومان کامل ابزار و متن موجودی workspace در رخدادهای تشخیصی تازه ثبت نمی‌شود؛ فقط نام ابزار، کلیدهای فیلد آرگومان، شمارنده‌ها و outcome درج می‌شوند. رویدادهای قدیمی هنوز ممکن است تا ۳۰۰ نویسه از prompt/answer داشته باشند و متن گزارش Export هم صریحاً همین را می‌گوید.
+- `workspaceDirectFilesystemAccessForModel=false` یعنی مدل فقط داده‌ای را می‌بیند که app در پیام چت به آن تزریق کرده؛ دسترسی مستقیم OS/فایل/فولدر به مدل اعطا نمی‌شود. Workspace app tools فقط برای intent مناسب و clone فعال و پس از بررسی operation/path policy اجرا می‌شوند.
+- `modelReceivesNativeToolSchema=false`: این مدل‌ها native function-calling schema دریافت نمی‌کنند؛ app قرارداد متنی tool را داخل message می‌گذارد و خروجی را parse می‌کند. پس ممکن است مدل ابزار را پیشنهاد ندهد یا پاسخ عادی بدهد؛ رویدادهای جدید روشن می‌کنند fail در کدام مرحله بوده.
+- Provider/server tools (مثل مواردی که خود endpoint در `data.tools` گزارش کند) از ابزار محلی Fmodel جدا ثبت می‌شوند؛ از این رویدادها نباید نتیجه گرفت provider به فایل سیستم گوشی دسترسی دارد.
+- این تغییر مشاهده‌پذیری را بهتر می‌کند، اما «چرایی درونی استدلال مدل» را نمی‌تواند ثابت کند؛ فقط prompt/context metadata، output/call observable و تصمیم‌های قطعی اپ ثبت می‌شوند. برای رفع ابهام علّی باید همین log بعد از تکرار خطا از دستگاه صادر شود.
+
+### ۳۱٫۵ تست‌ها
+- regression test جدید برای درخواست inventory فارسی و سلام عادی ثابت می‌کند app access snapshot تفاوت «ابزار محلی در context / پیش‌خوانی‌شده» را با «هیچ مجوز workspace» مشخص می‌کند و در هر دو حالت direct filesystem access مدل `false` است.
+- `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۶۰ بررسی موفق**؛ `git diff --check`: موفق.
+- محدودیت تست: کد JS و قرارداد eventها تست شدند؛ اجرای UI Android/استخراج diagnostics از گوشی واقعی بعد از نصب APK جدید هنوز انجام نشده.
+
+### ۳۱٫۶ انتشار
+- در مرحلهٔ انتشار، app.js، تست، و همین گزارش باید در commit روی `main` باشند؛ credential فقط از askpass فایل جداگانه خوانده می‌شود، هرگز در URL، history، گزارش یا سورس قرار نمی‌گیرد.
+- پس از push، SHA و Actions run دو ABI بررسی می‌شود. نتیجهٔ CI تا زمان مشاهدهٔ conclusion صریحاً pending می‌ماند؛ هیچ APK build success فرض نمی‌شود.
