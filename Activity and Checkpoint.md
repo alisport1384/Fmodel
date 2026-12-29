@@ -847,4 +847,7 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 
 ### ۳۰٫۵ اقدام باقی‌مانده و نتیجه
 - credential پیوست‌شده باید فقط از مسیر امن prompt/helper برای احراز هویت HTTPS مصرف شود؛ مقدارش در URL، shell history، log، commit یا این گزارش قرار نمی‌گیرد.
-- پس از push، باید SHA remote و Actions run مربوط به همان SHA بررسی شوند؛ اگر توکن permission نداشته باشد یا CI شکست بخورد، علت و نتیجه ثبت می‌شود و هیچ force-push انجام نمی‌شود.
+- نتیجه: push با HTTPS و askpass موقتِ خوانندهٔ فایل token موفق شد؛ remote از `28ef7ff` به `783756d` جلو رفت. SHA کامل: `783756d43ab2a62bde2f15560761a2cb84caedd7`. فایل token در repo stage/commit نشد و مقدارش در URL، خروجی، گزارش یا history قرار نگرفت.
+- `git fetch origin main` پس از push انجام شد؛ `HEAD` و `origin/main` هر دو `783756d43ab2a62bde2f15560761a2cb84caedd7` هستند و working tree پاک بود.
+- GitHub Actions برای همین SHA: run `52580421294`, workflow `Android APKs`, در بررسی نخست `queued` بود؛ نتیجهٔ build APK دو ABI هنوز معلوم نیست. لینک: https://github.com/alisport1384/Fmodel/actions/runs/52580421294 .
+- هیچ force-push انجام نشد. پس از نهایی‌شدن CI باید نتیجهٔ run همان SHA بررسی و همین checkpoint تکمیل شود.
