@@ -168,11 +168,39 @@ public final class DocumentEditor {
     }
 
     public static final class EditResult { public final byte[] data; public final int replacements; EditResult(byte[] d, int n) { data=d; replacements=n; } }
+    private static boolean looksLikeNonUtf8Xml(byte[] bytes) {
+        if (bytes.length >= 2 && ((bytes[0] == (byte) 0xfe && bytes[1] == (byte) 0xff) || (bytes[0] == (byte) 0xff && bytes[1] == (byte) 0xfe))) return true;
+        if (bytes.length >= 4 && ((bytes[0] == 0 && bytes[1] == 0 && bytes[2] == (byte) 0xfe && bytes[3] == (byte) 0xff) || (bytes[0] == (byte) 0xff && bytes[1] == (byte) 0xfe && bytes[2] == 0 && bytes[3] == 0))) return true;
+        if (bytes.length >= 4) {
+            if (bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == '<') return true; // UTF-32 BE
+            if (bytes[0] == '<' && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0) return true; // UTF-32 LE
+            if (bytes[0] == 0 && bytes[1] == '<' && bytes[2] == 0) return true; // BOM-less UTF-16 BE
+            if (bytes[0] == '<' && bytes[1] == 0 && bytes[3] == 0) return true; // BOM-less UTF-16 LE
+        }
+        return false;
+    }
+
     private static Document parseXml(byte[] bytes) throws Exception {
+        if (bytes == null) throw new IllegalArgumentException("دادهٔ XML خالی است.");
+        // Android's built-in DocumentBuilderFactory rejects several Xerces feature
+        // URIs. Reject DTD/entity declarations before parsing, then apply supported
+        // hardening options best-effort so valid DOCX XML still opens on Android.
+        if (looksLikeNonUtf8Xml(bytes)) throw new IllegalArgumentException("فقط XML با کدگذاری UTF-8 پشتیبانی می‌شود.");
+        String xmlText = new String(bytes, StandardCharsets.UTF_8);
+        java.util.regex.Matcher encoding = java.util.regex.Pattern.compile("(?i)<\\?xml[^>]*encoding\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]").matcher(xmlText.substring(0, Math.min(xmlText.length(), 512)));
+        if (encoding.find() && !"utf-8".equalsIgnoreCase(encoding.group(1))) throw new IllegalArgumentException("فقط XML با کدگذاری UTF-8 پشتیبانی می‌شود.");
+        String upper = xmlText.toUpperCase(java.util.Locale.ROOT);
+        if (upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY")) {
+            throw new IllegalArgumentException("DTD و entity در XML سند برای امنیت پشتیبانی نمی‌شوند.");
+        }
         DocumentBuilderFactory f=DocumentBuilderFactory.newInstance(); f.setNamespaceAware(true);
-        f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-        f.setFeature("http://xml.org/sax/features/external-general-entities", false); f.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-        try { f.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", ""); f.setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", ""); } catch (Exception ignored) { /* DTD and external entities are already disabled above. */ }
+        try { f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); } catch (Exception ignored) { }
+        try { f.setFeature("http://xml.org/sax/features/external-general-entities", false); } catch (Exception ignored) { }
+        try { f.setFeature("http://xml.org/sax/features/external-parameter-entities", false); } catch (Exception ignored) { }
+        try { f.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", ""); } catch (Exception ignored) { }
+        try { f.setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", ""); } catch (Exception ignored) { }
+        try { f.setXIncludeAware(false); } catch (Exception ignored) { }
+        try { f.setExpandEntityReferences(false); } catch (Exception ignored) { }
         return f.newDocumentBuilder().parse(new ByteArrayInputStream(bytes));
     }
     private static byte[] serializeXml(Document d) throws Exception {

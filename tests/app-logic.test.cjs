@@ -66,6 +66,7 @@ test('document tools are exposed only for explicit workspace Word/PDF work', () 
   assert.strictEqual(app.needsDocumentTools('خبر امروز درباره PDF چیست؟'), false);
   assert.strictEqual(app.needsDocumentTools('فایل final.docx رو به پی دی اف تبدیل کن'), true);
   assert.strictEqual(app.canUseWorkspaceTool('فایل final.docx رو به پی دی اف تبدیل کن', 'docx_to_pdf'), true);
+  assert.strictEqual(app.canUseWorkspaceTool('فایل final.docx رو به پی دی اف تبدیل کن', 'docx_read'), true);
   assert.strictEqual(app.canUseWorkspaceTool('فایل final.docx رو به پی دی اف تبدیل کن', 'docx_replace'), false);
   for (const phrase of ['این فایل را PDFش کن', 'فایل Word را به PDF برگردون', 'از سند Word خروجی PDF بگیر', 'فرمت فایل Word را عوض کن']) {
     assert.strictEqual(app.needsDocumentTools(phrase), true, phrase);

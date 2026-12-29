@@ -1168,7 +1168,11 @@
     var docIntent = needsDocumentTools(t);
     var has = function (rx) { return rx.test(t); };
     if (/^(?:docx_|pdf_)/.test(name) && !docIntent) return false;
-    if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') return has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش)/i);
+    if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') {
+      var readIntent = has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش)/i);
+      if (name === 'docx_read' && /(?:تبدیل|convert|export|ویرایش|ادیت|اصلاح|بازنویسی|edit|modify)/i.test(t)) return true;
+      return readIntent;
+    }
     if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i);
     if (name === 'docx_replace') return has(/(?:edit|revise|rewrite|correct|modify|replace|update|ویرایش|ادیت|اصلاح|بازنویسی|بازنویس|دستکاری|اعمال|قالب(?:بندی)?|تجدیدنظر|بازبینی|جایگزین|تغییر|عوض|درست)/i);
     if (name === 'docx_to_pdf') return has(/(?:convert|transform|transcode|reformat|export|save[\s_-]*as|change[\s_-]+format|تبدیل|برگردون|برگردان|خروجی|صادر|فرمت|پی[\s‌]*دی[\s‌]*اف(?:ش)?[\s‌]*کن|pdf(?:ش)?[\s‌]*کن|در(?:بیار|آور))/i);
@@ -2259,13 +2263,19 @@
       logDiagnostic('tool-call', { tool: call.tool, path: call.args && call.args.path || '', query: call.args && call.args.query || '' });
       if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(userText, call.tool)) {
         deniedWorkspaceCalls++;
-        logDiagnostic('tool-ignored', { tool: call.tool, reason: 'no-explicit-workspace-intent', deniedCount: deniedWorkspaceCalls });
-        onTool('ابزار فضای کاری اجرا نشد؛ درخواست کاربر کار با فایل یا ساخت فضا نبود.', false);
+        logDiagnostic('tool-ignored', { tool: call.tool, reason: needsWorkspaceTools(userText) ? 'operation-mismatch' : 'no-explicit-workspace-intent', deniedCount: deniedWorkspaceCalls });
+        onTool(needsWorkspaceTools(userText)
+          ? 'ابزار پیشنهادی با نوع عملیات یا مسیر فایل سازگار نبود؛ هیچ فایل تازه‌ای ساخته یا تغییر داده نشد.'
+          : 'ابزار فضای کاری اجرا نشد؛ درخواست کاربر کار با فایل یا ساخت فضا نبود.', false);
         if (deniedWorkspaceCalls >= 2) {
           logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'repeated-denied-workspace-tool' });
-          return { ok: true, answer: 'این درخواست به فضای کاری یا فایل‌های دستگاه مربوط نبود؛ بنابراین ابزار محلی اجرا نشد. نتوانستم پاسخ را بدون آن ابزار کامل کنم؛ لطفاً درخواست را دوباره بفرست.' , thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools };
+          return { ok: true, answer: needsWorkspaceTools(userText)
+            ? 'مدل ابزار نامتناسب با درخواست را تکرار کرد؛ برای جلوگیری از اجرای اشتباه، آن ابزار متوقف شد. فایل‌ها تغییر نکردند؛ نام فایل و عملیات را دقیق‌تر بنویس.'
+            : 'این درخواست به فضای کاری یا فایل‌های دستگاه مربوط نبود؛ بنابراین ابزار محلی اجرا نشد. نتوانستم پاسخ را بدون آن ابزار کامل کنم؛ لطفاً درخواست را دوباره بفرست.', thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools };
         }
-        transcript += '\n[کنترل دسترسی اپ] کاربر کار با فایل یا فضای کاری نخواسته است؛ ابزار محلی اجرا نشد. فقط به درخواست اصلی پاسخ بده و هیچ ابزار ws_* را تکرار نکن.';
+        transcript += needsWorkspaceTools(userText)
+          ? '\n[کنترل ابزار اپ] این ابزار با نوع عملیات درخواست‌شده سازگار نیست و اجرا نشد؛ آن را تکرار نکن و وانمود نکن کار انجام شده است.'
+          : '\n[کنترل دسترسی اپ] کاربر کار با فایل یا فضای کاری نخواسته است؛ ابزار محلی اجرا نشد. فقط به درخواست اصلی پاسخ بده و هیچ ابزار ws_* را تکرار نکن.';
         continue;
       }
       if (call.tool === 'web_search' && searchState !== 'not-needed') {
