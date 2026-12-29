@@ -891,4 +891,6 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 
 ### ۳۱٫۶ انتشار
 - در مرحلهٔ انتشار، app.js، تست، و همین گزارش باید در commit روی `main` باشند؛ credential فقط از askpass فایل جداگانه خوانده می‌شود، هرگز در URL، history، گزارش یا سورس قرار نمی‌گیرد.
-- پس از push، SHA و Actions run دو ABI بررسی می‌شود. نتیجهٔ CI تا زمان مشاهدهٔ conclusion صریحاً pending می‌ماند؛ هیچ APK build success فرض نمی‌شود.
+- نتیجهٔ push: commit `e5c1a890ff75ec2dade388600fc0d03975e81973` (`Trace model app access and tool execution lifecycle`) به `main` ارسال شد؛ `HEAD` با `origin/main` همسان و working tree پاک بود.
+- Android Actions run `52581017318` برای همین SHA در بررسی وضعیت `queued` و conclusion تهی داشت: https://github.com/alisport1384/Fmodel/actions/runs/52581017318 . بنابراین APK/build هر دو ABI هنوز تأیید نشده است.
+- پس از push، SHA و Actions run دو ABI بررسی شد. نتیجهٔ CI تا زمان مشاهدهٔ conclusion صریحاً pending می‌ماند؛ هیچ APK build success فرض نمی‌شود.
