@@ -851,3 +851,4 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - `git fetch origin main` پس از push انجام شد؛ `HEAD` و `origin/main` هر دو `783756d43ab2a62bde2f15560761a2cb84caedd7` هستند و working tree پاک بود.
 - GitHub Actions برای همین SHA: run `52580421294`, workflow `Android APKs`, در بررسی نخست `queued` بود؛ نتیجهٔ build APK دو ABI هنوز معلوم نیست. لینک: https://github.com/alisport1384/Fmodel/actions/runs/52580421294 .
 - هیچ force-push انجام نشد. پس از نهایی‌شدن CI باید نتیجهٔ run همان SHA بررسی و همین checkpoint تکمیل شود.
+- رویداد گزارش‌دهی پس از push باعث یک commit مستندات-only تازه شد: `9c86ff5f98abacaaddc7c513dde72e77ac4e4dcc` (گزارش موفقیت push). برای آن run `52580458444` در `queued` است؛ برای کد اصلی در `783756d` run `52580421294` در `in_progress` است. هر دو conclusion هنوز `null` هستند؛ بنابراین build نهایی دو ABI را تأییدشده اعلام نمی‌کنم.
