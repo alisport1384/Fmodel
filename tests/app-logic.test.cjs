@@ -245,6 +245,34 @@ test('identical tool calls with reordered JSON keys share a per-turn repeat sign
   assert.strictEqual(third.repeated, false);
 });
 
+test('bracket-wrapped aaicl-tool directives from providers are parsed and stripped safely', () => {
+  const response = '[aaicl-tool\n{"tool":"docx_to_pdf","args":{"path":"final.docx","outputPath":"final.pdf"}}]';
+  assert.deepStrictEqual(app.parseToolBlocks(response), [{tool:'docx_to_pdf',args:{path:'final.docx',outputPath:'final.pdf'}}]);
+  assert.strictEqual(app.stripToolBlocks('Before ' + response + ' After'), 'Before  After');
+  assert.deepStrictEqual(app.parseToolBlocks('[aaicl-tool\n{"tool":"run_shell","args":{}}]'), []);
+});
+
+test('assistant tool/Bash claims without a successful app-tool record are not trusted as history', () => {
+  assert.strictEqual(app.hasUnverifiedToolClaim({role:'assistant',content:'[aaicl-tool\\n{"tool":"docx_to_pdf"}]\\nفایل آماده شد',tools:[]}), true);
+  assert.strictEqual(app.hasUnverifiedToolClaim({role:'assistant',content:'[aaicl-tool\\n{"tool":"docx_to_pdf"}]',tools:[{ok:true,label:'PDF ساخته شد'}]}), false);
+  assert.strictEqual(app.hasUnverifiedToolClaim({role:'assistant',content:'سلام، حالت چطور است؟',tools:[]}), false);
+});
+
+test('workspace create/download follow-ups inherit only the nearest explicit document task', () => {
+  const followup = 'نمیتونم دانلودش کنم ، در فضای کاری ایجادش کن';
+  const history = [
+    {role:'user',content:'فایل final.docx رو به پی دی اف تبدیل کن ، نسخه دقیق باشه'},
+    {role:'assistant',content:'فایل آماده شد'},
+    {role:'user',content:'تبدیلش کن'}
+  ];
+  const intent = app.workspaceToolIntentContext(followup, history);
+  assert.ok(intent.includes('final.docx'));
+  assert.strictEqual(app.needsWorkspaceTools(followup), true);
+  assert.strictEqual(app.needsDocumentTools(intent), true);
+  assert.strictEqual(app.canUseWorkspaceTool(intent, 'docx_to_pdf'), true);
+  assert.strictEqual(app.workspaceToolIntentContext('What is Helsinki weather?', history), 'What is Helsinki weather?');
+});
+
 test('plain TOOL directives are parsed as known calls instead of displayed as answer text', () => {
   const calls = app.parseToolBlocks('deepseek-v4\nTOOL: ws_list {"path":"/","depth":2}');
   assert.strictEqual(calls.length, 1);

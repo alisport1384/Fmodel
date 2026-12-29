@@ -21,12 +21,14 @@
     return { index: index, label: diagText(model.label || '', 160), provider: diagText(model.origin || '', 200), endpoint: diagnosticEndpoint(model), protocol: diagText(model.protocol || 'legacy', 40), modelId: diagText(model.modelId || '', 160), apiModelId: diagText(model.apiModelId || model.modelId || '', 160), credentialConfigured: !!model.key, credentialValueOmitted: true };
   }
   function modelAppAccess(userText, searchPlan, searchState) {
-    var workspaceIntent = needsWorkspaceTools(userText);
+    var intentText = workspaceToolIntentContext(userText);
+    var workspaceIntent = needsWorkspaceTools(intentText);
     var inventoryIntent = isWorkspaceInventoryQuestion(userText);
     return {
       modelReceivesNativeToolSchema: false,
       appToolProtocol: 'textual TOOL block parsed by app; no provider-native function schema',
       workspaceIntent: workspaceIntent,
+      workspaceIntentInheritedFromConversation: intentText !== String(userText || ''),
       workspaceToolsDescribedInPrompt: workspaceIntent,
       workspaceInventoryFetchedByApp: inventoryIntent,
       workspaceDirectFilesystemAccessForModel: false,
@@ -933,6 +935,24 @@
   var TOOL_LANG_LOOSE = new RegExp('```\\s*' + TOOL_FENCE + '[^\n]*\n([\\s\\S]*?)```', 'gi');
   var KNOWN_APP_TOOLS = { ws_new_clone: true, ws_list: true, ws_read: true, ws_write: true, ws_share: true, ws_append: true, ws_mkdir: true, ws_delete: true, ws_move: true, ws_search: true, docx_read: true, docx_create: true, docx_replace: true, pdf_read: true, pdf_create: true, pdf_append_page: true, docx_to_pdf: true, web_search: true, rag_search: true };
   function isKnownToolCall(call) { return !!(call && KNOWN_APP_TOOLS[call.tool]); }
+  function parseTaggedToolCalls(text) {
+    var source = String(text || ''), out = [];
+    var rx = /(?:^|\n|\[)\s*a{2,3}i{1,2}cl[-_ ]?tool\s*(?:\n|:)\s*/gi, m;
+    while ((m = rx.exec(source)) !== null) {
+      var start = rx.lastIndex;
+      if (source.charAt(start) !== '{') continue;
+      var end = findJsonObjectEnd(source, start);
+      if (end < 0) continue;
+      var call = tryParseTool(source.slice(start, end + 1));
+      if (!isKnownToolCall(call)) continue;
+      var blockEnd = end + 1;
+      while (/\s/.test(source.charAt(blockEnd))) blockEnd++;
+      if (source.charAt(blockEnd) === ']') blockEnd++;
+      out.push({ call: call, start: m.index, end: blockEnd });
+      rx.lastIndex = blockEnd;
+    }
+    return out;
+  }
   function parseToolBlocks(text) {
     var calls = [];
     var m;
@@ -954,6 +974,9 @@
         var fencedCall = tryParseTool(m[2].trim());
         if (isKnownToolCall(fencedCall)) calls.push(fencedCall);
       }
+    }
+    if (!calls.length) {
+      parseTaggedToolCalls(text).forEach(function (entry) { calls.push(entry.call); });
     }
     if (!calls.length) {
       // A few models ignore the fenced protocol and emit the legacy plain-text form:
@@ -1065,6 +1088,8 @@
       return (!name || name === 'json') && isKnownToolCall(tryParseTool(body.trim())) ? '' : block;
     });
     out = out.replace(/```\s*a{2,3}i{1,2}cl[-_ ]?tool[\s\S]*$/i, '');
+    var tagged = parseTaggedToolCalls(out);
+    for (var ti = tagged.length - 1; ti >= 0; ti--) out = out.slice(0, tagged[ti].start) + out.slice(tagged[ti].end);
     out = out.replace(/\n{3,}/g, '\n\n');
     return out.trim();
   }
@@ -1189,16 +1214,36 @@
     var workspaceRef = /(?:فضا(?:ی[\s‌]*کاری)?|workspace|این\s+فضا|my\s+workspace)/i.test(t);
     var fileRef = /(?:فایل|پرونده|سند|folder|file|document)/i.test(t);
     if (inventoryAsk && workspaceRef && fileRef) return true;
+    // Common Persian follow-up forms omit the file noun: "در فضای کاری ایجادش کن".
+    if (workspaceRef && /(?:ایجاد\s*(?:ش\s*)?کن|بساز(?:ش)?|ذخیره\s*(?:اش|ش)?\s*کن|قرار\s*(?:ش\s*)?بده|بذار|بگذار|قابل\s*مشاهده|موجود|نیست|دانلود)/i.test(t)) return true;
     var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
     var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
+  }
+  function isWorkspaceFollowUp(text) {
+    return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست)/i.test(String(text || ''));
+  }
+  function workspaceToolIntentContext(text, conversationMessages) {
+    var current = String(text || '');
+    if (explicitWebSearchRequest(current)) return current;
+    var cloneMessages = (conversationMessages || ((state && state.clone && state.clone.messages) || [])).slice();
+    if (cloneMessages.length && cloneMessages[cloneMessages.length - 1].role === 'user' && String(cloneMessages[cloneMessages.length - 1].content || '') === current) cloneMessages.pop();
+    if (!isWorkspaceFollowUp(current)) return current;
+    var priorUsers = cloneMessages.filter(function (m) { return m && m.role === 'user'; }).slice(-12).reverse();
+    for (var i = 0; i < priorUsers.length; i++) {
+      var prior = String(priorUsers[i].content || '');
+      if (needsDocumentTools(prior) || needsWorkspaceTools(prior)) return prior + '\\n' + current;
+      // Do not carry an old workspace task through a newer unrelated user request.
+      if (!isWorkspaceFollowUp(prior)) break;
+    }
+    return current;
   }
   function needsDocumentTools(text) {
     var t = String(text || '');
     return /(?:docx|word|pdf|پی\s*دی\s*اف|ورد)/i.test(t) && needsWorkspaceTools(t);
   }
   function canUseWorkspaceTool(text, tool) {
-    var t = String(text || ''), name = String(tool || '');
+    var t = workspaceToolIntentContext(text), name = String(tool || '');
     if (!/^(?:ws_|docx_|pdf_)/.test(name)) return true;
     if (!needsWorkspaceTools(t)) return false;
     var docIntent = needsDocumentTools(t);
@@ -2037,16 +2082,26 @@
     }
     // Do not advertise device-file tools during ordinary research/chat: smaller models
     // otherwise hallucinate ws_list for unrelated requests and can loop on denials.
-    parts.push(toolPreamble(obedient, needsWorkspaceTools(userText), searchState || 'not-needed'));
+    parts.push(toolPreamble(obedient, needsWorkspaceTools(workspaceToolIntentContext(userText)), searchState || 'not-needed'));
     return parts.join('\n\n');
   }
 
+  function hasUnverifiedToolClaim(message) {
+    if (!message || message.role !== 'assistant') return false;
+    var content = String(message.content || '');
+    if (!/(?:a{2,3}i{1,2}cl[-_ ]?tool|TOOL\s*:|\[اجرای Bash\]|\[اجرای ابزار\])/i.test(content)) return false;
+    return !(Array.isArray(message.tools) && message.tools.some(function (t) { return t && t.ok === true; }));
+  }
   function historyForApi() {
     var messages = ((state.clone && state.clone.messages) || []).slice();
     // the message being sent right now is passed separately; avoid sending it twice
     if (messages.length && messages[messages.length - 1].role === 'user') messages.pop();
     var out = [];
-    messages.slice(-14).forEach(function (m) {
+    messages.slice(-14).forEach(function (m, index) {
+      if (hasUnverifiedToolClaim(m)) {
+        logDiagnostic('history-unverified-tool-claim-omitted', { historyIndex: index, reason: 'assistant-message-has-tool-or-Bash-claim-without-successful-app-tool-chip', contentOmitted: true });
+        return;
+      }
       var content = m.role === 'user' ? m.content : stripToolBlocks(m.content);
       if (!content) return;
       out.push({ role: m.role, content: content.slice(0, 1900) });
@@ -2163,7 +2218,8 @@
     var nudged = false;
     var modelEchoNudged = false;
     var deniedWorkspaceCalls = 0;
-    var searchPlan = classifySearchIntent(userText, Router.selected);
+    var toolIntentText = workspaceToolIntentContext(userText);
+    var searchPlan = classifySearchIntent(toolIntentText, Router.selected);
     var searchState = 'not-needed';
     var blockedSearchCalls = 0;
     var seenToolCalls = Object.create(null);
@@ -2325,20 +2381,20 @@
       var call = toolCalls[0];
       var toolEventId = 'tool-' + round + '-' + Date.now().toString(36);
       logDiagnostic('tool-requested-by-model', { toolEventId: toolEventId, tool: call.tool, argumentKeys: Object.keys(call.args || {}), access: modelAppAccess(userText, searchPlan, searchState) });
-      if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(userText, call.tool)) {
-        logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: false, reason: needsWorkspaceTools(userText) ? 'operation-does-not-match-user-intent' : 'no-explicit-workspace-intent', sideEffectExecuted: false });
+      if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(toolIntentText, call.tool)) {
+        logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: false, reason: needsWorkspaceTools(toolIntentText) ? 'operation-does-not-match-user-intent' : 'no-explicit-workspace-intent', sideEffectExecuted: false });
         deniedWorkspaceCalls++;
-        logDiagnostic('tool-ignored', { tool: call.tool, reason: needsWorkspaceTools(userText) ? 'operation-mismatch' : 'no-explicit-workspace-intent', deniedCount: deniedWorkspaceCalls });
-        onTool(needsWorkspaceTools(userText)
+        logDiagnostic('tool-ignored', { tool: call.tool, reason: needsWorkspaceTools(toolIntentText) ? 'operation-mismatch' : 'no-explicit-workspace-intent', deniedCount: deniedWorkspaceCalls });
+        onTool(needsWorkspaceTools(toolIntentText)
           ? 'ابزار پیشنهادی با نوع عملیات یا مسیر فایل سازگار نبود؛ هیچ فایل تازه‌ای ساخته یا تغییر داده نشد.'
           : 'ابزار فضای کاری اجرا نشد؛ درخواست کاربر کار با فایل یا ساخت فضا نبود.', false);
         if (deniedWorkspaceCalls >= 2) {
           logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'repeated-denied-workspace-tool' });
-          return { ok: true, answer: needsWorkspaceTools(userText)
+          return { ok: true, answer: needsWorkspaceTools(toolIntentText)
             ? 'مدل ابزار نامتناسب با درخواست را تکرار کرد؛ برای جلوگیری از اجرای اشتباه، آن ابزار متوقف شد. فایل‌ها تغییر نکردند؛ نام فایل و عملیات را دقیق‌تر بنویس.'
             : 'این درخواست به فضای کاری یا فایل‌های دستگاه مربوط نبود؛ بنابراین ابزار محلی اجرا نشد. نتوانستم پاسخ را بدون آن ابزار کامل کنم؛ لطفاً درخواست را دوباره بفرست.', thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools };
         }
-        transcript += needsWorkspaceTools(userText)
+        transcript += needsWorkspaceTools(toolIntentText)
           ? '\n[کنترل ابزار اپ] این ابزار با نوع عملیات درخواست‌شده سازگار نیست و اجرا نشد؛ آن را تکرار نکن و وانمود نکن کار انجام شده است.'
           : '\n[کنترل دسترسی اپ] کاربر کار با فایل یا فضای کاری نخواسته است؛ ابزار محلی اجرا نشد. فقط به درخواست اصلی پاسخ بده و هیچ ابزار ws_* را تکرار نکن.';
         continue;
@@ -3781,6 +3837,7 @@
       isIdentityQuestion: isIdentityQuestion,
       needsWorkspaceTools: needsWorkspaceTools,
       isWorkspaceInventoryQuestion: isWorkspaceInventoryQuestion,
+      workspaceToolIntentContext: workspaceToolIntentContext,
       needsDocumentTools: needsDocumentTools,
       canUseWorkspaceTool: canUseWorkspaceTool,
       isModelNameEcho: isModelNameEcho,
@@ -3795,6 +3852,7 @@
       diagnosticEndpoint: diagnosticEndpoint,
       diagnosticModelSpec: diagnosticModelSpec,
       modelAppAccess: modelAppAccess,
+      hasUnverifiedToolClaim: hasUnverifiedToolClaim,
       diagText: diagText
     };
   }

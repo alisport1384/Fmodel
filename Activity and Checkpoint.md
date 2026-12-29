@@ -929,3 +929,34 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۳۲٫۶ انتشار
 - تغییرها و این checkpoint در commit `e52a52469beb264de4b04308ed167056188d36ae` (`Include model specifications and conversations in diagnostics`) به `main` push شدند؛ fetch تأیید کرد `HEAD=origin/main` و working tree پاک است.
 - Android Actions run `52585072289` برای همان SHA در بررسی اولیه `queued` و conclusion خالی بود: https://github.com/alisport1384/Fmodel/actions/runs/52585072289 . نتیجهٔ build هر دو ABI نامعلوم است؛ تا conclusion واقعی build را successful نمی‌نامم.
+
+---
+
+## Checkpoint 33 — علت diagnostic تازه: مکالمهٔ تبدیل PDF به workspace نرسید/ادعای جعلی ابزار
+
+### ۳۳٫۱ درخواست و جستجوی پیش از اقدام
+- کاربر diagnostic `fmodel-diagnostic-2026-12-29T18-44-57-058Z.md` را فرستاد؛ آن را پس از جستجوی وب و خواندن checkpointهای موجود بررسی کردم.
+- جستجوی وب: قرارداد رسمی GenAI tracing توضیح می‌دهد input messages باید به ترتیب واقعی ثبت شوند و model request/response از tool execution جدا باشد؛ tool arguments/result فقط جایی ثبت شوند که policy حریم خصوصی اجازه می‌دهد. منبع: [OpenTelemetry GenAI attributes](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md). این diagnostic جدید حالا exact request و model response را ثبت می‌کند و همین شواهد، باگ لایهٔ اپ را مشخص کرد.
+
+### ۳۳٫۲ یافته‌های مستقیم از فایل پیوست
+1. در turn `tmy91x8w8-1` کاربر گفت «نمیتونم دانلودش کنم، در فضای کاری ایجادش کن»؛ مدل `ChatJimmy · Llama 3.1 8B` درخواست HTTP 200 گرفت. خود payload نشان می‌دهد `model-conversation-sent` با `messages` رفت، اما `turn-plan.workspaceIntent=false`, `workspaceToolsDescribedInPrompt=false`, `workspaceDirectFilesystemAccessForModel=false` بود. پس API provider درخواست را دریافت کرد؛ اما اپ ابزار workspace را برای این عبارت به مدل معرفی نکرد.
+2. پاسخ ChatJimmy شامل wrapper آزاد `[aaicl-tool ...]` بود که درخواست `docx_to_pdf` را در بر می‌گرفت. `requestedToolNames=[]`, رویداد `tool-requested-by-model` وجود نداشت و هیچ tool execution event اجرا نشد؛ پاسخ نهایی با ادعای «در محیط موقت ذخیره شد» نمایش داده شد. بنابراین ادعای فایل PDF ساخته‌شده **نتیجهٔ واقعی اپ نبود**.
+3. `parseToolBlocks()` فقط tagهای fenced، JSON-fenced، JSON خام و legacy `TOOL:` را می‌خواند؛ wrapper براکتی `[aaicl-tool\n{...}]` پوشش داده نشده بود. `stripToolBlocks()` هم آن را پاک نمی‌کرد، پس این pseudo-tool و ادعاهای Bash جعلی به history ذخیره و در نوبت‌های بعدی دوباره برای provider ارسال شدند.
+4. follow-upهای «نیست» و «قابل مشاهده نیست، در فضای کاری هم نیست» نیز workspace intent فعال نکردند؛ بنابراین prompt و tool policy در نوبت‌های ادامه هم ناقص بود. علاوه بر intent فعلی، تشخیص continuation باید نزدیک‌ترین درخواست واقعیِ workspace را از user history به ارث ببرد، نه از متن‌های assistant.
+5. بعضی مدل‌های GrexLabs در همان فایل HTTP 403 گرفتند و روتر آن را `auth` ثبت کرد؛ سپس fallback به APIAIFree HTTP 200 شد. providerMessage در 403 خالی است، پس این فایل ثابت نمی‌کند علت دقیق رد سمت provider چیست (کلید/permission/gateway/سیاست سرویس هنوز از همین log قابل تفکیک نیست). پاسخ 200 هم به‌تنهایی اجرای فایل را ثابت نمی‌کند.
+
+### ۳۳٫۳ اصلاح‌های محلی
+1. `needsWorkspaceTools` اکنون صورت‌های رایج فارسیِ follow-up مثل «در فضای کاری ایجادش کن»، «قابل مشاهده نیست، در فضای کاری هم نیست»، «ذخیره‌اش کن» را می‌گیرد.
+2. `workspaceToolIntentContext()` برای follow-upهای ارجاعی، نزدیک‌ترین پیام user مربوط به فایل/سند را از مکالمهٔ جاری به متن policy اضافه می‌کند؛ با برخورد به درخواست مستقل نامرتبط، ارث‌بری را متوقف می‌کند. turn search planning، prompt gating و per-tool permission از همین intent context استفاده می‌کنند. جستجوی وب صریح اولویت دارد و از این inheritance جلوگیری می‌کند.
+3. Parser جدید `parseTaggedToolCalls()` `[aaicl-tool\n{...}]` و شکل‌های آزادِ متناظر را فقط برای allowlist شناخته‌شده می‌خواند؛ `stripToolBlocks()` همان wrapper را از متن نهایی/history پاک می‌کند. ابزار ناشناخته مثل `run_shell` همچنان اجرا نمی‌شود.
+4. `historyForApi()` اکنون پیام assistant حاوی ادعای `aaicl-tool`/`TOOL:`/اجرای Bash را، وقتی هیچ tool chip موفق اپ برایش ثبت نشده، از تاریخچهٔ ارسالی حذف می‌کند و event بی‌محتوا `history-unverified-tool-claim-omitted` می‌نویسد. متن تاریخچهٔ نمایشی موجود کاربر دستکاری/حذف نمی‌شود؛ فقط ادعای تأییدنشده دوباره به مدل به‌عنوان history معتبر داده نمی‌شود.
+
+### ۳۳٫۴ تست‌ها و حدود
+- تست regression همان براکت دقیق diagnostic را به `docx_to_pdf` parse می‌کند، wrapper را از متن پاک می‌کند و unknown `run_shell` را رد می‌کند.
+- تست phrase دقیق create/download در workspace را می‌پذیرد؛ continuation را با user request قبلیِ DOCX→PDF مرتبط می‌کند و درخواست آب‌وهوا را از inheritance مستثنا می‌کند.
+- تست جدید history گارد، assistant fake-tool/Bash claim بدون tool chip موفق را غیرمعتبر می‌داند.
+- نتایج فعلی: `node --check app/src/main/assets/web/app.js` موفق؛ `node tests/app-logic.test.cjs`: **۶۴/۶۴ موفق**؛ `git diff --check` موفق.
+- این تست‌ها نشان می‌دهند orchestration/policy/parser درست اصلاح شده؛ هنوز Android build و اجرای واقعی دوباره روی ChatJimmy/گوشی انجام نشده. نتیجهٔ زندهٔ فایل PDF تا اجرای APK تازه و tool-result موفق ثابت نمی‌شود.
+
+### ۳۳٫۵ انتشار
+- کاربر قبلاً خواسته رابط مدل↔اپ push شود؛ patch تشخیصی و regression آن باید روی `main` push شود. SHA و CI در ادامه افزوده خواهد شد؛ build هر ABI تا رسیدن conclusion اعلام موفق نمی‌شود.
