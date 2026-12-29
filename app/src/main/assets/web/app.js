@@ -1991,6 +1991,7 @@
     if (obedient) parts.push(obedientDirective());
     else if (state.mode === 'skeptic') parts.push('حالت بررسی انتقادی: ادعاها را مستقل بررسی کن، فرض‌های پنهان و مثال نقض را بگو، اگر مطمئن نیستی صریح بگو.');
     else parts.push('حالت نرمال: پاسخ روشن، طبیعی و متناسب با درخواست کاربر بده.');
+    parts.push('[اجرای Bash در sandbox ابری]\nابزار اجرای برنامهٔ سمت سرویس با Bash برای همهٔ درخواست‌ها در دسترس است؛ هرگاه اجرای دستور واقعاً به انجام درخواست کمک می‌کند، از آن استفاده کن و خروجی واقعی را گزارش بده. این Bash محیط موقت و جدا از گوشی/فضای خصوصی Fmodel است؛ وانمود نکن به فایل‌های دستگاه یا workspace دسترسی داری. دستورهای مخرب یا دارای اثر بیرونی (حذف/انتشار/ارسال شبکه‌ای/تغییر سرویس) را فقط پس از اجازهٔ روشن کاربر اجرا کن. برای کار با فایل‌های فضای Fmodel از ابزار workspace استفاده کن، نه Bash.');
     if (state.clone && state.clone.prompt) {
       parts.push('دستور پایه فضای کاری («' + state.clone.name + '»):\n' + neutralizeImageTriggers(state.clone.prompt));
     }
@@ -2624,8 +2625,8 @@
           '<div class="row"><button class="btn primary sm" id="toolCalcRun" type="button">محاسبه</button></div>' +
           '<div class="out" id="toolCalcOut"></div>';
       case 'code':
-        return '<div class="field"><label>زبان</label><select id="toolCodeLang"><option value="python">پایتون</option>' +
-          '<option value="javascript">جاوااسکریپت</option><option value="bash">بش</option></select></div>' +
+        return '<div class="field"><label>زبان</label><select id="toolCodeLang"><option value="python">Python</option>' +
+          '<option value="javascript">JavaScript</option><option value="go">Go</option><option value="dart">Dart</option><option value="kotlin">Kotlin</option><option value="bash">Bash</option></select></div>' +
           '<div class="field"><label>کد</label><textarea id="toolCodeBody" dir="ltr" style="font-family:var(--mono);font-size:12.5px" placeholder="print(6*7)"></textarea></div>' +
           '<div class="row"><button class="btn primary sm" id="toolCodeRun" type="button">اجرا</button></div>' +
           '<div class="out" id="toolCodeOut"></div>';

@@ -4,6 +4,7 @@
 
 const assert = require('assert');
 const path = require('path');
+const fs = require('fs');
 
 const store = {};
 global.window = {
@@ -30,6 +31,14 @@ test('formats the deployed EdgeSearch snippets response and keeps source URLs', 
   assert.ok(text.includes('first snippet'));
   assert.ok(text.includes('\nhttps://example.org\n'), 'search result lines use real newline separators');
   assert.strictEqual(app.formatEdgeSearchResults({results:[]}), '');
+});
+
+test('code runner advertises requested languages and sandboxed Bash in every chat context', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'web', 'app.js'), 'utf8');
+  for (const language of ['python', 'javascript', 'go', 'dart', 'kotlin', 'bash']) {
+    assert.ok(source.includes('value="' + language + '"'), 'language option: ' + language);
+  }
+  assert.ok(source.includes('[اجرای Bash در sandbox ابری]'));
 });
 
 test('workspace tools require relevant user intent; creating a space needs explicit creation intent', () => {
