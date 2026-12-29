@@ -252,6 +252,14 @@ test('plain TOOL directives are parsed as known calls instead of displayed as an
   assert.deepStrictEqual(app.parseToolBlocks('TOOL: run_shell {"command":"id"}'), []);
 });
 
+test('Persian workspace inventory asks bypass web search and request workspace tools', () => {
+  const query = 'چندتا فایل در فضای کاری داریم؟ فرمتشون چیه؟';
+  assert.strictEqual(app.classifySearchIntent(query, 0).needed, false);
+  assert.strictEqual(app.needsWorkspaceTools(query), true);
+  assert.strictEqual(app.isWorkspaceInventoryQuestion(query), true);
+  assert.strictEqual(app.canUseWorkspaceTool(query, 'ws_list'), true);
+});
+
 test('search planner is provider-independent for explicit, fresh, and local seller lookups', () => {
   const query = 'میتونی منابعی رو که ناودانی در مشهد میفروشن رو پیدا کنی';
   const explicit = app.classifySearchIntent(query, 12);

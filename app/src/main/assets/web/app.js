@@ -1132,6 +1132,8 @@
   function classifySearchIntent(text, selectedModel) {
     var t = String(text || '');
     if (isIdentityQuestion(t)) return { needed: false, required: false, reason: 'identity' };
+    // Local clone questions must be answered from the workspace, not sent to web search.
+    if (needsWorkspaceTools(t) && !/(?:وب|web|internet|آنلاین|online)/i.test(t)) return { needed: false, required: false, reason: 'local-workspace' };
     if (explicitWebSearchRequest(t)) return { needed: true, required: true, reason: 'explicit-search' };
     var fresh = /(امروز|الان|فعلی|اکنون|جدیدترین|آخرین|به\s?روز|خبر|اخبار|قیمت|نرخ|وضعیت|تازه|recent|latest|current|today|now|news|price|weather|stock)/i.test(t);
     if (fresh) return { needed: true, required: true, reason: 'fresh-information' };
@@ -1151,8 +1153,18 @@
   function isIdentityQuestion(text) {
     return /^(?:اسم(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|نام(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|who\s+are\s+you|what(?:'s|\s+is)\s+your\s+name)\s*[؟?!.]*$/i.test(String(text || '').trim());
   }
+  function isWorkspaceInventoryQuestion(text) {
+    var t = String(text || '');
+    return /(?:فضا(?:ی[\\s‌]*کاری)?|workspace|my\\s+workspace)/i.test(t) &&
+      /(?:فایل|پرونده|سند|file|document)/i.test(t) &&
+      /(?:چند|چه\\s+تعداد|فهرست|لیست|فرمت|پسوند|موجود|دار(?:یم|م|د)|how\\s+many|list|format|extension)/i.test(t);
+  }
   function needsWorkspaceTools(text) {
     var t = String(text || '');
+    var inventoryAsk = /(?:چند(?:تا|\s*تا|\s+عدد)?|چه\s+تعداد|کدام|چه\s+فایل|فهرست|لیست|فرمت|پسوند|موجود(?:ه|است|ند)?|دار(?:یم|م|د|ند))/i.test(t);
+    var workspaceRef = /(?:فضا(?:ی[\s‌]*کاری)?|workspace|این\s+فضا|my\s+workspace)/i.test(t);
+    var fileRef = /(?:فایل|پرونده|سند|folder|file|document)/i.test(t);
+    if (inventoryAsk && workspaceRef && fileRef) return true;
     var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
     var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
@@ -1182,7 +1194,7 @@
     if (name === 'ws_delete') return has(/(?:delete|remove|حذف)/i);
     if (name === 'ws_move') return has(/(?:move|rename|جابه\s*جا|انتقال|تغییر\s*نام)/i);
     if (name === 'ws_share') return has(/(?:share|اشتراک)/i);
-    if (name === 'ws_list') return has(/(?:list|browse|فهرست|لیست|چه\s+فایل|کدام\s+فایل)/i);
+    if (name === 'ws_list') return has(/(?:list|browse|فهرست|لیست|چه\s+فایل|کدام\s+فایل|چند(?:تا|\s+تا)?\s+فایل|فرمت|پسوند)/i);
     if (name === 'ws_search') return has(/(?:search|find|جستجو|پیدا\s*کن)/i);
     return false;
   }
@@ -2138,6 +2150,22 @@
       var generated = await generateImageFromPrompt(userText);
       if (!generated.ok) return { ok: false, error: generated.error };
       return { ok: true, answer: 'تصویر ساخته شد.', images: [generated.image], mode: state.mode, codes: [], notebooks: [], serverTools: [] };
+    }
+
+    // Inventory questions are executed by the app itself. Most chat endpoints do not
+    // receive native tool schemas, so relying on the model to invent ws_list fails.
+    if (isWorkspaceInventoryQuestion(userText)) {
+      if (!state.clone || !state.clone.id) return { ok: false, error: 'فضای کاری فعالی برای فهرست‌کردن پیدا نشد.' };
+      onTool('در حال خواندن فهرست فایل‌های فضای کاری…', true);
+      var inventory = await nativeCall('fs.list', { id: state.clone.id, path: '', depth: 5 });
+      if (inventory.error) return { ok: false, error: inventory.error };
+      var inventoryRows = (inventory.entries || []).slice(0, 200).map(function (e) {
+        return { path: e.path, dir: !!e.dir, bytes: e.bytes };
+      });
+      logDiagnostic('workspace-inventory', { total: (inventory.entries || []).length });
+      transcript += '\n[فهرست واقعی فضای کاری از ابزار داخلی اپ]\n' + JSON.stringify({ total: inventoryRows.length, entries: inventoryRows }) +
+        '\nپاسخ را به زبان کاربر بده؛ تعداد فایل‌ها را جدا از پوشه‌ها بشمار و پسوند/فرمت فایل‌ها را از مسیرها مشخص کن. اگر فهرست خالی است صریح بگو.';
+      onTool('فهرست فضای کاری دریافت شد', true);
     }
 
     if (searchPlan.needed) {
@@ -3707,6 +3735,7 @@
       explicitWebSearchRequest: explicitWebSearchRequest,
       isIdentityQuestion: isIdentityQuestion,
       needsWorkspaceTools: needsWorkspaceTools,
+      isWorkspaceInventoryQuestion: isWorkspaceInventoryQuestion,
       needsDocumentTools: needsDocumentTools,
       canUseWorkspaceTool: canUseWorkspaceTool,
       isModelNameEcho: isModelNameEcho,
