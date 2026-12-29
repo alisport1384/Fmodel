@@ -12,8 +12,13 @@
   var diagnosticSeq = 0;
   function diagText(value, max) {
     return String(value == null ? '' : value).replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
-      .replace(/(api[_-]?key|token|secret)(\s*[:=]\s*)[^\s,;]+/gi, '$1$2[REDACTED]')
+      .replace(/(api[_-]?key|token|secret|password)(\s*[:=]\s*)[^\s,;"']+/gi, '$1$2[REDACTED]')
+      .replace(/\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{15,})\b/g, '[REDACTED_CREDENTIAL]')
       .replace(/(https?:\/\/[^\s?#]+)\?[^\s#]*/gi, '$1?[REDACTED]').slice(0, max || 500);
+  }
+  function diagnosticModelSpec(model, index) {
+    model = model || {};
+    return { index: index, label: diagText(model.label || '', 160), provider: diagText(model.origin || '', 200), endpoint: diagnosticEndpoint(model), protocol: diagText(model.protocol || 'legacy', 40), modelId: diagText(model.modelId || '', 160), apiModelId: diagText(model.apiModelId || model.modelId || '', 160), credentialConfigured: !!model.key, credentialValueOmitted: true };
   }
   function modelAppAccess(userText, searchPlan, searchState) {
     var workspaceIntent = needsWorkspaceTools(userText);
@@ -36,7 +41,9 @@
     var row = { at: new Date().toISOString(), event: event };
     if (activeTurnId) row.turnId = activeTurnId;
     if (details) Object.keys(details).forEach(function (key) {
-      var val = details[key]; row[key] = typeof val === 'string' ? diagText(val, key === 'prompt' || key === 'answer' ? 300 : 500) : val;
+      var val = details[key];
+      if (typeof val === 'string') row[key] = diagText(val, key === 'conversation' ? 24000 : key === 'toolExchange' ? 20000 : key === 'prompt' || key === 'answer' ? 12000 : 500);
+      else row[key] = val;
     });
     diagnosticLog.push(row);
     if (diagnosticLog.length > 250) diagnosticLog.shift();
@@ -631,7 +638,7 @@
         var diagnosticRequestId = 'm' + Date.now().toString(36) + (++diagnosticSeq).toString(36);
         for (var attempt = 0; attempt < attempts; attempt++) {
           var attemptStartedAt = Date.now();
-          logDiagnostic('model-request-start', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', attempt: attempt + 1, maxAttempts: attempts, timeoutMs: opts.timeout || 120000 });
+          logDiagnostic('model-request-start', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', apiModelId: model.apiModelId || model.modelId || '', protocol: model.protocol || 'legacy', attempt: attempt + 1, maxAttempts: attempts, timeoutMs: opts.timeout || 120000 });
           try {
             res = await transmit(spec, opts.timeout || 120000);
             logDiagnostic(res.ok ? 'model-http-success' : 'model-http-error', { requestId: diagnosticRequestId, modelIndex: i, model: model.label, provider: model.origin, endpoint: diagnosticEndpoint(model), modelId: model.modelId || '', attempt: attempt + 1, status: res.status, elapsedMs: Date.now() - attemptStartedAt, providerMessage: res.ok ? '' : firstError(res.text) });
@@ -2244,14 +2251,17 @@
       var res = await Router.request(function (model) {
         var headers = { 'Content-Type': 'application/json' };
         if (model.key) headers.Authorization = 'Bearer ' + model.key;
-        if (model.protocol === 'chatjimmy') return chatJimmyRequest(model, builtMessage, historyForApi());
-        if (model.protocol === 'openai') {
-          var messages = historyForApi().concat([{ role: 'user', content: builtMessage }]);
-          return { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
+        var history = historyForApi();
+        var requestSpec;
+        if (model.protocol === 'chatjimmy') requestSpec = chatJimmyRequest(model, builtMessage, history);
+        else if (model.protocol === 'openai') {
+          var messages = history.concat([{ role: 'user', content: builtMessage }]);
+          requestSpec = { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
             body: JSON.stringify({ model: model.apiModelId || model.modelId, messages: messages, temperature: 0.4, max_tokens: 2048 }) } };
-        }
-        return { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
-          body: JSON.stringify({ message: builtMessage, history: historyForApi(), mode: state.mode }) } };
+        } else requestSpec = { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
+          body: JSON.stringify({ message: builtMessage, history: history, mode: state.mode }) } };
+        logDiagnostic('model-conversation-sent', { modelSpec: diagnosticModelSpec(model, config.models.indexOf(model)), round: round, conversation: requestSpec.init && requestSpec.init.body || '', conversationLength: String(requestSpec.init && requestSpec.init.body || '').length, conversationContentTruncated: String(requestSpec.init && requestSpec.init.body || '').length > 24000 });
+        return requestSpec;
       }, { timeout: timeout, sideEffect: false });
 
       if (!res.ok) {
@@ -2283,7 +2293,7 @@
       if (Array.isArray(data.notebooks)) data.notebooks.forEach(function (nb) { if (nb) notebooks.push(nb); });
       var answer = String(data.answer || '');
       var detectedCalls = parseToolBlocks(answer);
-      logDiagnostic('model-response', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown', answer: answer, answerLength: answer.length, responseShape: data.choices ? 'openai-chat-completion' : 'provider-envelope', finishReason: data.choices && data.choices[0] ? data.choices[0].finish_reason || '' : '', requestedToolNames: detectedCalls.map(function (c) { return c.tool; }), providerReportedTools: Array.isArray(data.tools) ? data.tools : [], preSearched: searchState === 'done' || searchState === 'failed', access: modelAppAccess(userText, searchPlan, searchState) });
+      logDiagnostic('model-response', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown', requestedModelId: (config.models[res.index] || {}).apiModelId || (config.models[res.index] || {}).modelId || '', responseModel: data.model || '', responseId: data.id || '', usage: data.usage || null, answer: answer, answerLength: answer.length, answerTruncatedInLog: answer.length > 12000, responseShape: data.choices ? 'openai-chat-completion' : 'provider-envelope', finishReason: data.choices && data.choices[0] ? data.choices[0].finish_reason || '' : '', requestedToolNames: detectedCalls.map(function (c) { return c.tool; }), providerReportedTools: Array.isArray(data.tools) ? data.tools : [], preSearched: searchState === 'done' || searchState === 'failed', access: modelAppAccess(userText, searchPlan, searchState) });
       if (isModelNameEcho(answer) && !isIdentityQuestion(userText)) {
         logDiagnostic('model-name-echo', { round: round, model: config.models[res.index] ? config.models[res.index].label : 'unknown' });
         if (!modelEchoNudged && round < MAX_ROUNDS) {
@@ -2375,7 +2385,8 @@
       }
       if (call.tool === 'web_search') searchState = result.ok ? 'done' : 'failed';
       previousToolResults[callSignature] = result;
-      logDiagnostic(result.ok ? 'tool-execution-success' : 'tool-execution-error', { toolEventId: toolEventId, tool: call.tool, ok: !!result.ok, elapsedMs: Date.now() - toolStartedAt, error: result.error || '', failureLayer: result.ok ? '' : (isWorkspaceCall ? 'workspace/native-bridge/tool' : 'app-service-tool') });
+      var toolExchangeText = JSON.stringify({ tool: call.tool, args: call.args || {}, result: result });
+      logDiagnostic(result.ok ? 'tool-execution-success' : 'tool-execution-error', { toolEventId: toolEventId, tool: call.tool, ok: !!result.ok, elapsedMs: Date.now() - toolStartedAt, error: result.error || '', failureLayer: result.ok ? '' : (isWorkspaceCall ? 'workspace/native-bridge/tool' : 'app-service-tool'), toolExchange: toolExchangeText, toolExchangeLength: toolExchangeText.length, toolExchangeTruncatedInLog: toolExchangeText.length > 20000 });
       onTool(toolSummary(result), !!result.ok);
       onPartial(answer);
       transcript += '\n[اجرای ابزار]\nدرخواست: ' + JSON.stringify({ tool: call.tool, args: call.args }) +
@@ -3345,15 +3356,15 @@
       var report = {
         title: 'Fmodel diagnostic log', generatedAt: new Date().toISOString(),
         app: { userAgent: navigator.userAgent, language: navigator.language || '', online: navigator.onLine },
-        buildInfo: window.__aaiclBuildInfo || { app: 'Fmodel', version: '2.0', diagnosticSchema: 4 },
+        buildInfo: window.__aaiclBuildInfo || { app: 'Fmodel', version: '2.0', diagnosticSchema: 5 },
         modelAppContract: { modelRunsOnProvider: true, nativeFunctionSchemaSent: false, appParsesTextToolBlocks: true, modelHasDirectPhoneOrWorkspaceFilesystemAccess: false, workspaceAccess: 'app-only; explicit intent; active clone and operation/path policy', deniedToolCallsAreExecuted: false, errorsCapturedByLayer: ['intent/search planner','provider HTTP/transport/router','tool parser/policy','Fmodel app/native bridge/workspace store'] },
-        privacy: { fullToolArgumentsRecorded: false, fullPromptsRecorded: false, promptContentOmittedFromNewAccessEvents: true, sensitivePathAndQueryValuesNotAddedToNewToolEvents: true },
-        modelRouter: { selectedIndex: Router.selected, selectedModel: Router.selected >= 0 && config.models[Router.selected] ? config.models[Router.selected].label : 'automatic', activeIndex: Router.active, activeModel: Router.active >= 0 && config.models[Router.active] ? config.models[Router.active].label : '', models: config.models.map(function (m, i) { return { index: i, label: m.label, provider: m.origin, modelId: m.modelId || '', cooldownUntil: Router.cooldown[i] || 0, lastFailure: Router.lastKind[i] || '', authFault: Router.authFault[i] || '' }; }) },
+        privacy: { fullToolArgumentsRecorded: true, fullPromptsRecorded: true, conversationPayloadLimitChars: 24000, toolExchangeLimitChars: 20000, promptContentOmittedFromAccessMetadataEvents: true, modelKeysAndAuthorizationHeadersOmitted: true, contentMayContainPrivateConversationOrWorkspaceText: true },
+        modelRouter: { selectedIndex: Router.selected, selectedModel: Router.selected >= 0 && config.models[Router.selected] ? config.models[Router.selected].label : 'automatic', selectedModelSpec: Router.selected >= 0 ? diagnosticModelSpec(config.models[Router.selected], Router.selected) : null, activeIndex: Router.active, activeModel: Router.active >= 0 && config.models[Router.active] ? config.models[Router.active].label : '', activeModelSpec: Router.active >= 0 ? diagnosticModelSpec(config.models[Router.active], Router.active) : null, models: config.models.map(function (m, i) { return Object.assign(diagnosticModelSpec(m, i), { cooldownUntil: Router.cooldown[i] || 0, lastFailure: Router.lastKind[i] || '', authFault: Router.authFault[i] || '' }); }) },
         lastLoop: window.__aaiclLastLoop || null,
         recentEvents: diagnosticLog.slice(-150)
       };
       var content = '# گزارش عیب‌یابی Fmodel\n\n' +
-        '> گزارش فنی شامل مرز دسترسی مدل↔اپ، قابلیت‌هایی که در prompt توصیف شدند، تشخیص جستجو، پیام رفت‌وبرگشت مدل، درخواست ابزار، تصمیم مجوز/رد، نتیجه و علت خطای هر لایه است. مدل schema بومی ابزار یا دسترسی مستقیم به فایل‌های گوشی/فضای کاری نمی‌گیرد؛ ابزارهای workspace را اپ روی clone فعال اجرا می‌کند. request body و header/کلیدها ثبت نمی‌شوند؛ آرگومان کامل ابزار ثبت نمی‌شود. رویدادهای قدیمی گفتگو ممکن است تا ۳۰۰ نویسه از prompt/answer داشته باشند. گزارش را پیش از اشتراک بازبینی کن.\n\n' +
+        '> گزارش شامل مشخصات مدل انتخاب‌شده/فعال، protocol و endpoint سانسورشده، درخواست مکالمه‌ای که واقعاً به مدل فرستاده شد (حداکثر ۲۴٬۰۰۰ نویسه)، پاسخ مدل (حداکثر ۱۲٬۰۰۰ نویسه)، ابزارها و نتیجهٔ آن‌ها (حداکثر ۲۰٬۰۰۰ نویسه) است؛ فیلدهای truncated مشخص می‌کنند اگر محتوا کوتاه شده باشد. کلید/Authorization و headerها ثبت نمی‌شوند، اما prompt، مکالمه و محتوای فایل/ابزار ممکن است خصوصی باشد. مدل دسترسی مستقیم به گوشی/فایل ندارد؛ app ابزار محلی را اجرا می‌کند. گزارش را پیش از اشتراک بازبینی کن.\n\n' +
         '```json\n' + JSON.stringify(report, null, 2) + '\n```\n';
       var name = 'fmodel-diagnostic-' + new Date().toISOString().replace(/[:.]/g, '-') + '.md';
       var shared = await nativeCall('share.file', { name: name, mime: 'text/markdown', content: content });
@@ -3782,6 +3793,7 @@
       isChatCompletionModel: isChatCompletionModel,
       orderModelCandidates: orderModelCandidates,
       diagnosticEndpoint: diagnosticEndpoint,
+      diagnosticModelSpec: diagnosticModelSpec,
       modelAppAccess: modelAppAccess,
       diagText: diagText
     };

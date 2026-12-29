@@ -252,6 +252,18 @@ test('plain TOOL directives are parsed as known calls instead of displayed as an
   assert.deepStrictEqual(app.parseToolBlocks('TOOL: run_shell {"command":"id"}'), []);
 });
 
+test('diagnostic model specifications include protocol and IDs but never the key', () => {
+  const spec = app.diagnosticModelSpec({label:'demo',origin:'https://provider.example',path:'/v1/chat/completions',protocol:'openai',modelId:'m1',apiModelId:'upstream-m1',key:'secret-value'}, 7);
+  assert.strictEqual(spec.index, 7);
+  assert.strictEqual(spec.protocol, 'openai');
+  assert.strictEqual(spec.modelId, 'm1');
+  assert.strictEqual(spec.apiModelId, 'upstream-m1');
+  assert.strictEqual(spec.credentialConfigured, true);
+  assert.strictEqual(spec.credentialValueOmitted, true);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(spec, 'key'), false);
+  assert.ok(!JSON.stringify(spec).includes('secret-value'));
+});
+
 test('model/app access snapshot distinguishes app-mediated workspace access from direct filesystem access', () => {
   const localAsk = 'چندتا فایل در فضای کاری داریم؟ فرمتشون چیه؟';
   const localPlan = app.classifySearchIntent(localAsk, 0);

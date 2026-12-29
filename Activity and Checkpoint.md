@@ -894,3 +894,37 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - نتیجهٔ push: commit `e5c1a890ff75ec2dade388600fc0d03975e81973` (`Trace model app access and tool execution lifecycle`) به `main` ارسال شد؛ `HEAD` با `origin/main` همسان و working tree پاک بود.
 - Android Actions run `52581017318` برای همین SHA در بررسی وضعیت `queued` و conclusion تهی داشت: https://github.com/alisport1384/Fmodel/actions/runs/52581017318 . بنابراین APK/build هر دو ABI هنوز تأیید نشده است.
 - پس از push، SHA و Actions run دو ABI بررسی شد. نتیجهٔ CI تا زمان مشاهدهٔ conclusion صریحاً pending می‌ماند؛ هیچ APK build success فرض نمی‌شود.
+
+---
+
+## Checkpoint 32 — ثبت مشخصات کامل مدل و محتوای مکالمه در diagnostic
+
+### ۳۲٫۱ درخواست و دستور کار
+- درخواست کاربر: «مشخصات مدل و مکالمات در لاگ باید باشه»؛ پیوست diagnostic جدید هم برای بررسی اضافه شد.
+- طبق روند همیشگی کاربر، ابتدا جستجوی وب انجام شد، سپس همین Activity/Checkpoint و فایل diagnostic پیوست‌شده خوانده شدند؛ بعد تغییر کد آغاز شد.
+
+### ۳۲٫۲ جستجوی وب و چارچوب تصمیم
+- مستند رسمی OpenTelemetry GenAI می‌گوید مشخصات request/response مدل (provider، request model، response model، conversation id) و input/output messages بخشی از telemetry هستند؛ ثبت محتوای messages در convention اختیاری است و ممکن است دادهٔ حساس داشته باشد. منابع: [GenAI attributes](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md)، [client inference spans](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/client-inference.md).
+- تصمیم مطابق درخواست: diagnostics خود Fmodel برای model spec و conversation payload محتوای قابل‌خواندن ثبت می‌کند، اما credential/header را هرگز ثبت نمی‌کند؛ حجم ورودی/خروجی محدود است و پرچم truncation همراهش می‌آید.
+
+### ۳۲٫۳ شاهد از پیوست و آنچه هنوز معلوم نبود
+- پیوست `fmodel-diagnostic-2026-12-29T18-20-47-087Z.md` خوانده شد. نوبت نمونهٔ «این دقیق نیست» `selectedIndex=-1` داشت، model response واقعی از APIAIFree با HTTP 200 گرفت، شش پیام history به مدل فرستاده شده بود، و مدل `docx_to_pdf` را در خروجی پیشنهاد کرد؛ app ابزار را به‌درستی به‌دلیل `no-explicit-workspace-intent` اجرا نکرد، اما در round بعد مدل گفت PDF با موفقیت ساخته شد. هیچ ابزار/فایلی در آن round اجرا نشده بود.
+- این شاهد نشان می‌دهد صرف model spec و «history count=6» کافی نیست؛ بدون خود محتوای history نمی‌فهمیم نیت اصلی کاربر چه بوده و چرا پس از follow-up کوتاه، مدل درخواست سند را از بافت گرفت. همچنین پاسخ موفقیت‌آمیز مدل با tool result موفق یکی نیست.
+- بخش دیگر پیوست نشان داد `sl1` با HTTP 200 برای «عینا یک پی دی اف از فایل final.docx بساز» به‌جای ابزار محلی، `generate_image` گزارش کرد؛ بعدی «پی دی اف میخوام، تو عکس ساختی» به‌دلیل نبود مسیر تصویر برای provider منتخب پیش از رسیدن به model chat خطا گرفت؛ پرسش بعدی «من پی دی اف میخوام» به model رفت ولی پاسخ «سقف مراحل» داد. در بخش‌هایی از log اطلاعات request/response بود، اما model spec فقط label/provider/modelId می‌داد و conversationهای ورودی/پیشین full نبودند؛ بنابراین بازسازی کامل رشتهٔ مکالمه و model-specific routing دشوار بود.
+
+### ۳۲٫۴ تغییرها
+1. Model spec diagnostic اکنون برای selected/active و هر model catalog entry می‌سازد: index، label، provider origin، endpoint سانسورشده، protocol، `modelId`, `apiModelId` و فقط پرچم «credential configured». هیچ key/value اعتبارنامه‌ای در spec نیست.
+2. `model-request-start` هم protocol و upstream API model ID را ثبت می‌کند؛ `model-response` request model، response model/id، usage (اگر provider بدهد)، finish reason، ابزارهای پیشنهادشده و متن پاسخ را ثبت می‌کند.
+3. رخداد جدید `model-conversation-sent` بدنهٔ واقعیِ درخواست model را با history مرتب و outgoing prompt ثبت می‌کند تا محتوایی که واقعاً به هر provider رفته قابل مشاهده باشد. بدنهٔ request شامل Authorization header نیست. حداکثر ذخیرهٔ مکالمه ۲۴٬۰۰۰ نویسه است و `conversationContentTruncated` صریح می‌کند اگر بیش از سقف بوده.
+4. رخداد اجرای ابزار اکنون `toolExchange` شامل tool + args + result را ثبت می‌کند تا روشن باشد مدل چه خواست و اپ واقعاً چه برگرداند؛ سقف ۲۰٬۰۰۰ نویسه و پرچم truncation ثبت می‌شود. `answer` مدل تا ۱۲٬۰۰۰ نویسه ذخیره می‌شود و پرچم `answerTruncatedInLog` دارد.
+5. `diagnosticSchema` به ۵ ارتقا یافت و توضیح Export روشن می‌کند که مدل‌مشخصات و مکالمه/پاسخ/دادهٔ ابزار داخل گزارش هستند؛ گزارش ممکن است متن خصوصی گفتگو یا محتوای فایل را داشته باشد. token/Authorization/header همچنان حذف/ماسک می‌شود.
+6. الگوی secret masking برای Bearer، key/token/secret/password و tokenهای رایج GitHub/OpenAI/Slack تقویت شد. تست تضمین می‌کند `diagnosticModelSpec` API key را برنمی‌گرداند و model protocol/IDها را حفظ می‌کند.
+
+### ۳۲٫۵ تست و محدودیت
+- `node --check app/src/main/assets/web/app.js`: موفق؛ `node tests/app-logic.test.cjs`: **۶۱ بررسی موفق**؛ `git diff --check`: موفق.
+- تست مستقیم UI روی دستگاه بعد از build انجام نشده؛ eventها و خروجی helperها در JS تست شده‌اند. تأیید نهایی اینکه نسخهٔ جدید روی گوشی گزارش دقیقاً با متن کامل و همهٔ آرایه‌ها صادر می‌کند، نیازمند نصب APK تازه و export بعد از مکالمه است.
+- محدودهٔ ثبت: conversation payload تا ۲۴k، جواب تا 12k، tool exchange تا 20k نویسه محدود است؛ image bytes خام لاگ نمی‌شود (فقط attachment presence از access events و اطلاعات تصویری که واقعاً متن شده)؛ ممکن است پاسخ بسیار طولانی یا خروجی فایل بزرگ truncate شود و پرچم آن باید خوانده شود. این محدودیت آشکار است، نه ادعای ثبت بی‌سقف.
+- محتوای مکالمه و فایل در گزارش قابل مشاهده خواهد بود؛ متن/آرگومان‌ها برای عیب‌یابی ثبت می‌شوند، پس خروجی را فقط پس از مرور و با گیرندهٔ موردنظر به اشتراک بگذار.
+
+### ۳۲٫۶ انتشار
+- تغییرها و این checkpoint پس از تست در commit مستقل روی `main` push می‌شوند؛ run Android Actions همان SHA باید برای نتیجهٔ دو ABI بررسی شود. تا conclusion واقعی build را successful نمی‌نامم.
