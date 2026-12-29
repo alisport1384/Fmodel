@@ -818,3 +818,33 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 - تکمیل patch 29: parser با `javac` علیه AAR واقعی PDFBox-Android compile شد؛ JAXP/JVM harness سند عادی `hello` را خواند و DTD خارجی را رد کرد. در اپ، `docx_read` برای درخواست تبدیل/ویرایش صریح به‌عنوان مرحلهٔ خواندن فقط مجاز شد؛ denial chip و متن ادامه حالا میان «هیچ file intent نبود» و «عملیات/ابزار با هم جور نبودند» تمایز می‌گذارند. این آزمون‌ها هنوز جای آزمون روی Android 10 گوشی کاربر را نمی‌گیرند.
 - نتیجهٔ local نهایی patch: JS syntax ok؛ **۵۸/۵۸** logic؛ **۲۷/۲۷** PathPolicy؛ compile actual PdfBox API ok؛ `git diff --check` ok. بعد از push باید GitHub Actions و سپس APK تازه/device test ثبت شود.
 - Patch screenshot به commit `020b9f3` با پیام `Fix DOCX parsing on Android XML implementation` روی `main` push شد؛ `HEAD=origin/main=020b9f3`. GitHub Actions run همان SHA: `52573359537`, queued (https://github.com/alisport1384/Fmodel/actions/runs/52573359537). CI run قبلی برای `1362808` موفق بود، ولی این success parser fix را پوشش نمی‌دهد. تا completion، APK تازه و رفتار روی دستگاه نامعلوم‌اند.
+
+---
+
+## Checkpoint 30 — workspace inventory intent and token-authenticated push
+
+### ۳۰٫۱ درخواست و قیود
+- درخواست جاری از متن و زمینهٔ پیوست‌شده: رفع این واقعیت که مدل‌های چت به فضای کاری دسترسی مستقیم/شناخت قبلی ندارند و گاهی سؤال محلی را به وب‌سرچ می‌فرستند؛ تغییر محلی موجود باید با credential ارسالی کاربر push شود.
+- روند صریح کاربر: اول جستجوی کامل وب؛ گزارش هر فعالیت در همین فایل؛ پیش از ویرایش، خواندن همین گزارش؛ ثبت دلیل پذیرش/رد و مثال نقض؛ ثبت checkpoint کامل مرحله‌به‌مرحله.
+- کاربر صریحاً اعلام کرد token را آگاهانه و به تصمیم خودش فرستاده و هیچ هشدار یا دخالتی دربارهٔ باطل‌کردن آن نمی‌خواهد؛ این تصمیم رعایت می‌شود. مقدار token نباید در گزارش یا خروجی فرمان نوشته شود.
+
+### ۳۰٫۲ جستجوی وب و شواهد
+- پیش از اقدام، جستجوی وب دربارهٔ GitHub HTTPS token authentication و permissionهای push انجام شد.
+- مستند رسمی GitHub می‌گوید PAT جایگزین password برای HTTPS Git است؛ برای fine-grained token دسترسی باید به repository مجاز شود و permission `Contents: write` برای push لازم است. توصیهٔ رسمی استفاده از حداقل مجوز است؛ این checkpoint دربارهٔ مجوز واقعی token ادعایی نمی‌کند تا push آزمایش شود.
+- منبع رسمی: [Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) و [About authentication to GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github).
+- مثال نقض فرض «token file یعنی هر push حتماً موفق است»: token ممکن است منقضی/بدون Contents write/برای مخزن دیگری باشد؛ تنها push واقعی می‌تواند دسترسی را ثابت کند. credential در URL/سطر فرمان/گزارش قرار داده نخواهد شد.
+
+### ۳۰٫۳ تشخیص کد و تصمیم معماری
+- گزارش تا Checkpoint 29 ابتدا خوانده شد. در `main` commit قبلی `66d71d8` به‌صورت local ثبت شده، اما `git push origin main` بدون credential شکست خورد (`could not read Username ... No such device or address`).
+- تغییر موجود در `app.js` قبل از درخواست مدل، intent فهرست موجودی را تشخیص می‌دهد و خود اپ `fs.list` را روی فضای clone فعال اجرا می‌کند؛ نتیجهٔ واقعی محدودشده را به context مدل می‌فرستد. این انتخاب عمدی است چون providerها tool schema بومی/قابل‌اتکا ندارند. سؤال محلی از جستجوی وب bypass می‌شود؛ مدل به فایل سیستم مستقیم دسترسی ندارد.
+- مثال نقض/تست: متن دقیق «چندتا فایل در فضای کاری داریم؟ فرمتشون چیه؟» اکنون `classifySearchIntent(...).needed=false`, `needsWorkspaceTools=true`, `isWorkspaceInventoryQuestion=true` و `canUseWorkspaceTool(...,'ws_list')=true` می‌دهد. اگر native `fs.list` خطا دهد، مسیر پاسخ با خطای واقعی متوقف می‌شود؛ هیچ محتوای ساختگی به‌عنوان فهرست ساخته نمی‌شود.
+- مرز: این اصلاح فقط inventory question را به‌صورت deterministic می‌خواند؛ مدل هنوز فقط داده‌ای را می‌بیند که اپ صریحاً در همان turn به آن می‌دهد، نه دسترسی عمومی به workspace.
+
+### ۳۰٫۴ تست‌های محلی و commit
+- regression test دقیق اضافه شد؛ Node logic **۵۹ بررسی موفق**، JS syntax سالم، و `git diff --check` سالم.
+- commit محلی: `66d71d8` (`Route workspace inventory questions to native listing`).
+- اولین push پس از commit به دلیل نبود credential در sandbox شکست خورد؛ بنابراین هنوز هیچ push/CI تازه‌ای از این تغییر ثابت نشده است.
+
+### ۳۰٫۵ اقدام باقی‌مانده و نتیجه
+- credential پیوست‌شده باید فقط از مسیر امن prompt/helper برای احراز هویت HTTPS مصرف شود؛ مقدارش در URL، shell history، log، commit یا این گزارش قرار نمی‌گیرد.
+- پس از push، باید SHA remote و Actions run مربوط به همان SHA بررسی شوند؛ اگر توکن permission نداشته باشد یا CI شکست بخورد، علت و نتیجه ثبت می‌شود و هیچ force-push انجام نمی‌شود.
