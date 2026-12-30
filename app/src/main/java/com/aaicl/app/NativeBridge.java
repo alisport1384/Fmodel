@@ -490,6 +490,21 @@ public final class NativeBridge {
                     result = new JSONObject().put("ok", true);
                     break;
                 }
+                case "diag.save": {
+                    String content = p.optString("content", "");
+                    if (content.length() > 8 * 1024 * 1024) {
+                        content = content.substring(0, 8 * 1024 * 1024);
+                    }
+                    File dir = new File(activity.getFilesDir(), "diagnostics");
+                    if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("ساخت پوشهٔ گزارش ممکن نشد.");
+                    File out = new File(dir, "fmodel-diagnostics.md");
+                    try (FileOutputStream stream = new FileOutputStream(out, false)) {
+                        stream.write(content.getBytes(StandardCharsets.UTF_8));
+                        stream.flush();
+                    }
+                    result = new JSONObject().put("ok", true).put("name", out.getName()).put("bytes", out.length());
+                    break;
+                }
                 default:
                     result = new JSONObject().put("error", "متد ناشناخته: " + method);
             }

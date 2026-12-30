@@ -961,3 +961,104 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۳۳٫۵ انتشار
 - نتیجهٔ انتشار: app/test/report با commit `047933a53c9296807b99d8df87d8890d359b37b9` (`Parse provider tool wrappers and inherit workspace followups`) روی `main` push شد؛ fetch تأیید کرد `HEAD=origin/main` و working tree پاک است.
 - GitHub Actions run `52589639773` برای همین SHA در بررسی نخست `queued` و conclusion خالی بود: https://github.com/alisport1384/Fmodel/actions/runs/52589639773 . نتیجهٔ دو ABI هنوز نامعلوم است؛ build success اعلام نمی‌شود.
+
+---
+
+## Checkpoint 34 — بازسازی ابزارها، اتصال همهٔ مدل‌ها (شامل sl1/sl2/sl3)، Bash در تمام شرایط، حافظهٔ عملکرد مدل و لاگ جامع
+
+### ۳۴٫۱ چک‌پونت کامل درخواست و تصمیم صریح کاربر
+- درخواست کاربر (۲۹/۳۰ دسامبر ۲۰۲۶): «فقط در راستای پرامپت من حرکت کن»؛ اول «کاملاً جستجوی وب»، سپس «سعی کن با مثال نقض رد کنی»؛ اگر رد نشد تحلیل/اجرا، اگر رد شد دوباره جستجو؛ «هر فعالیتی که می‌کنی در یک فایل گزارش می‌نویسی، علت رد/تأیید هم می‌نویسی»؛ `Activity and Checkpoint.md` ابتدا خوانده شود سپس تکمیل شود؛ در گزارش چک‌پونت کامل درخواست و تصمیم مرحله‌به‌مرحله ثبت شود؛ توکن با آگاهی و تصمیم صریح کاربر فرستاده شده و دستیار «حق دخالت و هشدار نسبت به باطل‌کردنش را هرگز ندارد»؛ مخزن `https://github.com/alisport1384/Fmodel` خط‌به‌خط خوانده شود؛ موارد الزامی: (۱) ابزارها ضعیف‌اند و باید تصحیح شوند، (۲) مدل‌ها به ابزارها وصل نمی‌شوند / برخی وصل می‌شوند ولی قوی نیستند، (۳) تشخیص مدل از عملکرد قبلی خودش ضعیف است، (۴) مدل‌های شخصی s1/s2/s3 اصلاً نمی‌توانند از ابزارها استفاده کنند، (۵) قرار بود همهٔ مدل‌ها در تمام شرایط از Bash استفاده کنند ولی هرگز رخ نداده، (۶) لاگ به‌شدت ضعیف است و باید در «یک فایل» تمام مشکلات ارتباطی، نقص‌های اپ، نقص‌های مدل‌ها و حتی مکالمات را بیرون بریزد، (۷) اپ در محیط خودت ساخته و حتماً تست شود، (۸) گزارش بده و «پس از خواندن گزارش» کاربر در صورت لزوم دستور push می‌دهد (بنابراین push در این مرحله مجاز نیست).
+- وضعیت فایل گزارش پیش از شروع: `/home/user/Activity and Checkpoint.md` وجود نداشت؛ فایل موجود مخزن `/home/user/Fmodel/Activity and Checkpoint.md` (۹۶۳ خط، تا Checkpoint 33) کاملاً خوانده شد و با همان فایل ادامه داده می‌شود. مخزن با `git clone --depth 50` در `/home/user/Fmodel` دریافت شد (`HEAD=4d0b302`).
+
+### ۳۴٫۲ جستجوی وب اجباری پیش از هر تصمیم (منابع و شواهد)
+1. **قرارداد بومی ابزار در OpenAI Chat Completions** — [مرجع رسمی OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/) و [راهنمای Function Calling](https://cookbook.openai.com/examples/how_to_call_functions_with_chat_models): پارامتر `tools` با آرایهٔ `{type:'function', function:{name, description, parameters}}`، پاسخ `message.tool_calls` با `id/function.name/function.arguments` و `finish_reason:"tool_calls"`، و بازگرداندن نتیجه با `{role:'tool', tool_call_id, content}` الزامی است؛ «خود API ابزار را اجرا نمی‌کند» و اعتبارسنجی آرگومان‌ها وظیفهٔ اپ است. آرایهٔ خالی `tools` باید حذف شود.
+2. **توحید رابط ابزار توسط OpenRouter** — [مستند رسمی OpenRouter](https://openrouter.ai/docs/guides/features/tool-calling) و [پارامترها](https://openrouter.ai/docs/api_reference/parameters): `tools`/`tool_choice` با شکل OpenAI؛ نتیجهٔ ابزار با `tool_call_id`؛ «`tools` باید در هر درخواست ارسال شود»؛ مدل‌های غیرپشتیبان، فیلد tools را نادیده می‌گیرند یا ۴۰۰ می‌دهند، پس هیچ تضمین جهانی برای تک‌تک providerها وجود ندارد.
+3. **مثال نقض «صرفاً native tool schema کافی است»** — [مستند Cloudflare Workers AI GLM-4.7-Flash](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/) و [تغییرات Workers AI](https://developers.cloudflare.com/workers-ai/changelog/): Workers AI فقط برای مدل‌هایی برای مدل‌هایی که Function Calling دارند `tools` می‌پذیرد و مسیر `/v1/chat/completions` / `/ai/run` تفاوت دارد؛ بنابراین «همهٔ providerها native schema می‌گیرند» **رد شد**. تصمیم: dual-mode (native `tools` + قرارداد متنی `aaicl-tool`) به‌صورت هم‌زمان.
+4. **سرویس شخصی sl1/sl2/sl3** — خواندن مستقیم [مخزن AAICL · `flash-agent/src/index.ts`](https://raw.githubusercontent.com/alisport1384/AAICL/main/flash-agent/src/index.ts) و [`flash-agent/src/config.ts`](https://raw.githubusercontent.com/alisport1384/AAICL/main/flash-agent/src/config.ts): مسیر واقعی `/api/v1/<64-char>/chat`، بدنه `{message, history, mode}` و پاسخ `{answer, tools, mode, thinking, codes, notebooks}`؛ مدل `@cf/zai-org/glm-4.7-flash` با ۶ ابزار بومی سمت سرور (`rag_search`, `web_search`, `run_code`, `run_program`, `translate`, `create_colab_notebook`)؛ مسیر `/debug-exec` با `POST {language, code}` → `{out}` وجود دارد و با همان `X-API-Key`/`Authorization` مجاز است. **مثال نقض «sl1/sl2/sl3 از ابزار محلی Fmodel استفاده می‌کنند» رد شد**: اپ فعلاً فقط `{message, history, mode}` می‌فرستد و نه `tools` و نه قرارداد ابزار محلی را در `message` می‌گنجاند و نه `data.tool_calls` را parse می‌کند؛ تنها ابزارهای سرور AAICL اجرا می‌شوند که به workspace گوشی دسترسی ندارند.
+5. **Bash واقعی در Android WebView** — [مستند Android WebView](https://developer.android.com/reference/android/webkit/WebView) و [راهنمای بارگذاری امن محتوا](https://developer.android.com/develop/ui/views/layout/webapps/load-local-content): WebView یک مرورگر است و هیچ `/bin/bash` یا shell دستگاه در اختیار JS نیست؛ «اجرای Bash روی گوشی» **با مثال نقض رد شد**. تصمیم: Bash فقط در sandbox ابری مجزا و از طریق مسیر HTTPS با فهرست runnerهای پیکربندی‌شده، و هرگز وانمود به اجرای محلی نشود.
+6. **سرویس‌های اجرای Bash sandbox** — [مستند Cloudflare Sandbox / Agents](https://developers.cloudflare.com/agents/tools/sandbox/) و [گزارش آزاد Agent Code Runner (مارس ۲۰۲۶)](https://api-catalog-three.vercel.app/blog/free-code-execution-api) و [مقایسهٔ APIهای اجرای کد (دسامبر ۲۰۲۶)](https://onlinecompiler.io/free-code-execution-api): Piston عمومی از ۱۵ فوریهٔ ۲۰۲۶ whitelist-only است؛ Cloudflare Container/Containers sandbox واقعی Bash می‌دهد ولی نیاز به استقرار/پلن پولی دارد؛ Agent Code Runner بدون کلید، Bash 5.2/Unix، محدودیت ۳۰ ثانیه و ۳۰ درخواست/دقیقه در مستند عمومی معرفی شده است (**از این sandbox اینترنت خروجی آزمایش نشد، پس «زنده و تأییدشده» ادعا نمی‌شود**). تصمیم: زنجیرهٔ runner قابل پیکربندی از طریق Secret بیلد (`BASH_RUNNER_URL`/`BASH_RUNNER_KEY` و یا `BASH_RUNNERS`) + `/debug-exec` روی sl1/sl2/sl3 + پیش‌فرض عمومی با ثبت دقیق runner و خطا در لاگ.
+7. **Origin و CORS در WebView** — [مستند WebViewAssetLoader](https://developer.android.com/reference/androidx/webkit/WebViewAssetLoader) و [Load in-app content](https://developer.android.com/develop/ui/views/layout/webapps/load-local-content): `file://` origins شفاف (opaque) است و `fetch`/`localStorage` مختل می‌شود؛ اپ فعلاً از `https://appassets.androidplatform.net` با `HttpTransport` بومی (بدون CORS) استفاده می‌کند؛ بنابراین درخواست به runnerهای Bash از همان مسیر `transmit()` قابل اعتماد است. **مثال نقض «CORS مانع اصلی اتصال مدل به ابزار است» رد شد**: شواهد Checkpoint 31–33 نشان داد HTTP 200 می‌آمد و مشکل در گنجانده‌نشدن قرارداد ابزار و نبود native schema/parser/حافظهٔ اجرا بود.
+8. **Observability / لاگ GenAI** — [OpenTelemetry GenAI attributes](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md)، [execute-tool](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md)، [راهنمای طراحی ابزارها و خطاها](https://datawizards.cloud/llm-tool-calling-guide-schemas-validation-error-handling) و [راهنمای Local LLM Agent](https://intl.cloud.baidu.com/en/article/14281738): ردیابی جدا برای مدل/ابزار، ثبت نام ابزار، آرگومان، نتیجه، طول مدت، لایهٔ شکست، تلاش مجدد محدود و ماسک‌کردن credential. **مثال نقض «لاگ فعلی جامع است» رد شد**: `diagnosticLog` به ۲۵۰ رویداد محدود و Export فقط `slice(-150)` را می‌گرفت؛ مکالمات کامل و سابقهٔ عملکرد مدل در فایل نبود و خطاها پراکنده بودند.
+
+### ۳۴٫۳ خواندن خط‌به‌خط مخزن و یافته‌های نقص (کد واقعی)
+- `app/src/main/assets/web/app.js` (۳٬۸۶۴ خط)، `NativeBridge.java` (۹۳۲)، `WorkspaceStore.java` (۶۴۲)، `MainActivity.java` (۳۴۱)، `DocumentEditor.java` (۲۲۷)، `HttpTransport.java` (۱۰۲)، `PathPolicy.java` (۱۵۵)، `tests/app-logic.test.cjs` (۶۱۷)، `tools/inject_config.py`، `.github/workflows/android.yml`، `README.md` و انتهای `Activity and Checkpoint.md` بررسی شد.
+- **نقص ۱ — ابزارها ضعیف/ناقص:**
+  - `canUseWorkspaceTool` برای `ws_share` و `ws_append` هیچ شاخه‌ای ندارد و به `return false` می‌رسد؛ یعنی دو ابزار تعریف‌شده در `KNOWN_APP_TOOLS` و `toolPreamble` هرگز مجاز نمی‌شوند.
+  - `parseToolBlocks` در مسیر «raw JSON» فقط `"tool"\s*:\s*(?:"ws_[a-z_]+"|"web_search"|"rag_search")` را می‌پذیرد؛ `docx_*`، `pdf_*` و (جدید) `bash` در آن مسیر نادیده گرفته می‌شوند.
+  - `tryParseTool` در مسیر فنس‌دار، نام ابزار را پیش از اجرا با allowlist چک نمی‌کند؛ ابزار ناشناخته تا `execLocalTool` پیش می‌رود و خطای مبهم می‌دهد.
+  - `workspaceToolIntentContext` به‌جای `'\\n'` (اصلی) literals `'\\\\n'` (بک‌اسلش + n) برمی‌گرداند.
+  - `toolCodeRun` به `model.origin + '/debug-exec'` وابسته است؛ برای مدل‌های عمومی (غیر AAICL) چنین مسیری وجود ندارد و اجرای کد شکست می‌خورد.
+- **نقص ۲ — مدل‌ها به ابزارها وصل نمی‌شوند:**
+  - `modelAppAccess.modelReceivesNativeToolSchema = false` و در `Router.request` برای `protocol==='openai'` هرگز `tools` ارسال نمی‌شود؛ پاسخ `message.tool_calls` خوانده نمی‌شود و `role:'tool'` به history برنمی‌گردد.
+  - `toolPreamble` فقط برای «intentWorkspace» به متن اضافه می‌شد؛ در نوبت‌های بدون intent، ابزارهایی مانند `bash` و `web_search` حتی معرفی هم نمی‌شدند.
+- **نقص ۳ — s1/s2/sl3 (sl1/sl2/sl3 در کد):**
+  - `isAllowedCustomModel` سه origin دقیق AAICL را می‌پذیرد؛ بدنهٔ legacy فقط `{message, history, mode}` است؛ نه فیلد `tools` و نه قرارداد ابزار محلی در `message`؛ در نتیجه مدل سرور فقط ابزارهای داخلی AAICL را می‌توانست صدا بزند، نه workspace و نه Bash اپ.
+- **نقص ۴ — تشخیص عملکرد قبلی توسط مدل:**
+  - `historyForApi()` فقط ۱۴ پیام اخیر، هرکدام تا ۱۹۰۰ نویسه می‌فرستد و «نتایج واقعی ابزار» فقط در `transcript` همان نوبت زندگی می‌کنند و در نوبت بعد حذف می‌شوند؛ مدل در نوبت بعدی نمی‌داند کدام ابزارش موفق/رد/ناموفق بوده و همان اشتباه را تکرار می‌کند.
+- **نقص ۵ — Bash در تمام شرایط:**
+  - `chatSystemContext()` به مدل می‌گوید «ابزار اجرای برنامهٔ سمت سرویس با Bash برای همهٔ درخواست‌ها در دسترس است»، ولی نه چنین ابزاری در `KNOWN_APP_TOOLS` وجود دارد، نه runner و نه اجرای قطعی؛ این وعدهٔ نادرست در prompt، منشأ ادعاهای جعلی «[اجرای Bash]» در مکالمات بود.
+- **نقص ۶ — لاگ:**
+  - سقف ۲۵۰ رویداد و Export `slice(-150)`، نبود «مکالمات کامل + خلاصهٔ نقص‌ها + وضعیت هر مدل + جزئیات هر اجرای ابزار» در یک فایل، و عدم ذخیرهٔ خودکار فایل لاگ روی دستگاه.
+
+### ۳۴٫۴ چرخهٔ مثال نقض و تصمیم نهایی (قبل از نوشتن کد)
+| فرضیه | مثال نقض / شاهد | نتیجه |
+| --- | --- | --- |
+| «Native tool schema برای همهٔ مدل‌ها کافی است» | Cloudflare Workers AI / مدل‌های مختلف قابلیت متفاوت دارند؛ برخی endpoints فیلد `tools` را رد می‌کنند | **رد** → dual-mode (native + متنی) با ثبت دقیق در لاگ |
+| «قرارداد متنی قدیمی برای s1/s2/sl3 کافی است» | `message` فعلاً قرارداد ابزار محلی ندارد و `tools` ارسال نمی‌شود | **رد** → تزریق قرارداد + فیلد `tools` + تجزیهٔ tool_calls |
+| «Bash را می‌توان در WebView گوشی اجرا کرد» | WebView فاقد shell است و `setAllowFileAccess(false)` | **رد** → sandbox ابری با زنجیرهٔ runner واضح |
+| «هراس از CORS علت عدم اتصال ابزارهاست» | HTTP 200 در diagnosticها + HttpTransport بومی | **رد** → علت واقعی prompt/parser/history/schema است |
+| «مدل عملکرد قبلی خود را از چت قبلی می‌فهمد» | نتایج ابزار در نوبت بعد از payload حذف می‌شدند | **رد** → ثبت `toolRecords` + `performanceMemory` |
+| «خروجی ۱۵۰ رویداد اخیر = لاگ جامع» | ۲۵۰ سقف حافظه، حذف مکالمات و پراکندگی خطاها | **رد** → فایل واحد شامل تمام مکالمات، رویدادها، خلاصهٔ نقص‌ها و ذخیرهٔ خودکار |
+| «اجرای Bash در هر نوبت بدون نتیجهٔ واقعی مجاز است» | ادعاهای جعلی Bash در diagnostic قبلی | **رد** → اجرای واقعی در sandbox، ثبت `stdout`/`stderr`/`runner`/`exitCode` و عدم جعل در صورت شکست |
+
+
+## چک‌پوینت ۳۵ — اجرای تصمیمات نهایی، رفع نقص‌های ابزار/مدل/Bash/لاگ و تست محلی
+
+### ۳۵.۱ درخواست و تصمیم مرحله به مرحله
+1. **درخواست کاربر (تکرار الزامی چک‌پوینت ۳۴):** خط‌به‌خط خواندن `https://github.com/alisport1384/Fmodel`، بررسی و رفع: «ابزارها ضعیفن»، «مدلها نمیتونن به ابزارها وصل بشن»، «تشخیص مدل از عملکرد قبلیش ضعیفه»، «مدلهای شخصی s1/s2/s3 اصلاً نمیتونن از ابزارها استفاده کنن»، «قرار بود همه مدلها در تمام شرایط از bash استفاده کنن ولی هرگز اتفاق نیوفتاده»، «لاگ به شدت ضعیفه … در یک فایل کل مشکلات ارتباطی و نقص‌های اپ و مدل‌ها و مکالمات». ساخت و تست محلی، گزارش، و پوش فقط با دستور صریح پس از خواندن گزارش.
+2. **پروتکل الزامی:** پیش از هر مرحلهٔ مؤثر جستجوی وب کامل → تلاش برای رد با مثال نقض → اگر رد نشد تحلیل و اجرا و ثبت علت پذیرش/رد در همین فایل.
+3. **تصمیم اجرا:** مسیر دوگانهٔ «native OpenAI tools + قرارداد متنی aaicl-tool»، اجرای واقعی Bash sandbox ابری در هر نوبت و برای همهٔ مدل‌ها بدون خروجی ساختگی، حافظهٔ عملکرد realtoolRecords در بافت مدل، و یک ف گزارش جامع تک‌فایلی با صدورnative `diag.save`.
+
+### ۳۵.۲ جستجوهای وب، مثال نقض و نتیجهٔ پذیرش/رد
+| مرحله | منبع/جستجو | مثال نقض یا پذیرش | علت |
+|---|---|---|---|
+| الف | `raw.githubusercontent.com/alisport1384/AAICL/main/flash-agent/src/index.ts` (chunk 0,2,4,5,6,7) و `security.ts` | **رد فرضیهٔ «`/debug-exec` مسدود و غیرقابل استفاده است»** | `/debug-exec` در `panelOnlyPaths` است ولی `if (panelOnlyPaths.has(...) && !authorized)` با `authorized = panelSession || apiKeyAuthorized` بررسی می‌شود؛ `hasApiKey` در `security.ts` Authorization: Bearer را با `APP_API_KEY/PRIMARY/SECONDARY/FMODEL_API_KEY` مقایسه می‌کند (همان کلیدهایی که مدل‌های sl1/sl2/sl3 دارند). endpoint بدنهٔ `{language, code}` می‌پذیرد و `{out}` برمی‌گرداند. زبان `bash` در `EXEC_LANGS` است. بنابراین runner کلیددار `/debug-exec` مسیر واقعی Bash است. |
+| ب | همان منبع (chunk 2: `execExternalProgram`) | **رد فرضیهٔ «Timeout ۱۲ ثانیه برای Bash کافی است»** | `/debug-exec` یک GitHub Actions dispatch می‌کند و تا ۱۱۰ ثانیه poll می‌کند؛ خروجی متنی `stdout:\n...\nstderr: ...\nexit_code: N` است و خطاهای «خطا: …» / «timeout: …» را به‌صورت رشته برمی‌گرداند. پس timeout اختصاصی ۱۲۰ ثانیه و پارس format-aware الزامی است؛ در غیر این صورت موفقیت واقعی به شکست و خطا به موفقیت ساختگی تبدیل می‌شد. |
+| ج | همان منبع (chunk 4/6: `runAgent`, `TOOLS`) | **پذیرش با تعدیل:** مدل legacy از `tools` اضافی ارسالی اپ صرفاًنظر می‌کند | endpoint legacy `{message, history, mode}` را به `runAgent` با `TOOLS` داخلی (`rag_search`, `web_search`, `run_code`, `run_program`, `translate`, `create_colab_notebook`) می‌دهد؛ بنابراین برای sl1/sl2/sl3 هم `tools` بومی ارسال می‌شود و هم قرارداد متنی `aaicl-tool` در `message` قرار می‌گیرد تا ابزارهای محلی Fmodel و Bash ابری توسط اپ اجرا شوند. |
+| د | `developers.openai.com/api/reference/resources/chat/...`, `openrouter.ai/docs/guides/features/tool-calling` | **پذیرش** | قرارداد `{type:"function",function:{name,description,parameters}}`، `tool_calls` و پاسخ `role:"tool"` با `tool_call_id` استاندارد است. |
+| هـ | `developers.cloudflare.com/workers-ai/models/glm-4.7-flash/` | **پذیرش** | پشتیبانی `tools`/`tool_choice` و رفتارگردی `tool_call_id`؛ با مدل داخلی Worker legacy همخوان است. |
+| و | `web_search` جستجوهایقبلی در چک‌پوینت ۳۴ (Android WebView origin، Cloudflare Containers Paid، Piston whitelist، Agent Code Runner timeout) | **ردrunnerهای عمومی به‌عنوان تنها منبع** | Health probe ِ `agent-gateway-kappa.vercel.app` در این محیط `curl: (28)` timeout داد؛ بنابراین به‌عنوان runner آخر صف نگه داشته شد و موفقیتش ادعا نشد. |
+
+### ۳۵.۳ نقص‌های یافت‌شده در حین تست و تصحیح‌شده
+1. **`parseBashOutput().ok` اینقدرنبود** → شرط `!parsed.ok` در `runBash` باعث شکست همیشگی runnerهای JSON می‌شد؛ به `parsed.ok === false` اصلاح شد.
+2. **Router.request پاسخ‌های دارای `tool_calls` را «پاسخ نامطلوب» می‌دانست** (`defaultFreeModel` وقتی `content` خالی و `choices[0]` موجود است، بدون بررسی `tool_calls` به مدل بعدی fallback می‌کرد) → با بررسی `hasToolCalls` تصحیح شد؛ تست انتهابه‌پایان ثابت کردnative tool_calls روی مدل پیش‌فرض رایگان از دست می‌رفت.
+3. **`modelAppAccess.workspaceToolsDescribedInPrompt` برای درخواست غیرفضای کاری wrongly `true` بود** → به `workspaceIntent` وابسته شد و `bashToolDescribedInPrompt: true` جداگانه ثبت شد.
+4. **ترتیب runnerها** → runnerهای کلیددار `/debug-exec` مقدم بر runner عمومی تأییدنشده قرار گرفتند؛ به‌علاوه `BASH_RUNNERS`/`BASH_RUNNER_URL`/`BASH_RUNNER_KEY` ازGitHub Secrets به `tools/inject_config.py` و `.github/workflows/android.yml` اضافه شد.
+5. **`diag.save` بومی** به `NativeBridge.java` اضافه شد (ذخیرهٔreport تا ۸ MiB در `filesDir/diagnostics/fmodel-diagnostics.md`) و `persistDiagnosticsIfAvailable` با زنجیرهٔ Promise برای جلوگیری از تداخل نوشتار.
+6. **پاک‌سازیADDITIONAL موارد در چک‌پوینت ۳۴:** سقف ۴۰۰۰ رویداد و `diagCap`، ماسک‌زدایی کلیدها، محدودیت حجمreport، شمارش دقیق tool callها در `modelDefects`، و حذف تکرار محاسبه.
+
+### ۳۵.۴ فهرست تغییرات فایل‌ها
+- `app/src/main/assets/web/app.js`: `TOOL_SCHEMAS` (۲۰ ابزار شامل `bash`)، `nativeToolSchemas`، `allowedToolsFor` (Bash در همهٔ شرایط)، `modelAppAccess` دوگانه، `DEFAULT_BASH_RUNNERS` / `normalizeBashRunners` / `bashRunnerList` (با `/debug-exec` کلیددار sl1/sl2/sl3)، `bashCommandForTurn` (اسکریپت ایمن و قطعی باآر_TAGها و awk)، `bashCommandAllowed`، `parseBashOutput`، `parseDebugExecOutput`، `runBash` (زنجیرهٔ runnerها، timeout format-aware، بدون خروجی ساختگی)، `execLocalTool` case `bash`، `toolSummary`، `toolPreamble` (قرارداد Bash + ابزارها، رفع newline literal و «تشخیص	data»)، `performanceMemory` و `toolRecordSummary`، `historyForApi` (حذف ادعاهای ابزاری تأییدنشده)، `nativeToolCallsFrom` و ارسال `tools`/`tool_choice` + retry بدون tools روی 400، پاسخ `role:"tool"`، `runChatLoop` بازنویسی‌شده با اجرای قطعی Bash هر نوبت قبل از مدل، `sendMessage` ذخیرهٔ `toolRecords`، `buildDiagnosticReport` و دکمهٔ صدور تک‌فایلی، ابزار «اجرای کد» هدایت‌شده به `runBash` واقعی.
+- `app/src/main/java/com/aaicl/app/NativeBridge.java`: متد `diag.save` در `handleFast`.
+- `tools/inject_config.py`: پیکربندی `bash.enabled` و `bash.runners` از متغیرهای محیطی با اعتبارسنجی HTTPS.
+- `.github/workflows/android.yml`: ارسال `BASH_RUNNER_URL`, `BASH_RUNNER_KEY`, `BASH_RUNNERS` به مرحلهٔ تزریق کانفیگ.
+- `tests/app-logic.test.cjs`: به‌روزرسانی ۱ تست قرارداد دسترسی به مدل دوگانه.
+- `tests/tool-and-log.test.cjs` (جدید): ۱۳ تست شامل native schema، Bash اجباری، sl1/sl2/sl3، parse خروجی، policy، بدون خروجی ساختگی، Router retry، native tool_calls، حافظهٔ عملکرد،report جامع و تست یکپارچهٔ `sendMessage`.
+
+### ۳۵.۵ نتایج تست محلی (مشاهده‌شده)
+- `node --check app/src/main/assets/web/app.js` → **SYNTAX_OK**.
+- `node tests/app-logic.test.cjs` → **64 checks passed** (پس از به‌روزرسانی ۱ تست قرارداد دسترسی برای حالت دوگانه).
+- `node tests/tool-and-log.test.cjs` → **13 checks passed** (شامل تست انتهابه‌پایان: ارسال `tools` بومی، اجرای واقعی Bash در هر نوبت، اجرای `fs.write` از `tool_calls`، بازگرداندن `role:"tool"`، ذخیرهٔreport کامل با `diag.save`).
+- `javac -encoding UTF-8 -source 17 -target 17` با **Temurin JDK 17** روی تمام منابع `app/src/main/java/com/aaicl/app/*.java` و `android.jar` (SDK 35) + `pdfbox-android` → **موفق (exit=0)**.
+- `PathPolicyTest` exactly مطابق مرحلهٔ CI (`javac PathPolicy.java PathPolicyTest.java && java com.aaicl.app.PathPolicyTest`) → **27 checks passed**.
+- `python3 tools/inject_config.py` → **موفق** (`bash: {'enabled': True, 'runners': []}` هنگام نبود سکرت؛ با `MODEL_CONFIG` سه مدل sl1/sl2/sl3 تزریق می‌شود).
+- **ساخت APK:** `gradle --no-daemon testDebugUnitTest assembleDebug` با Gradle 8.9 + JDK 17 + Android SDK 35 → **BUILD SUCCESSFUL in 22m 3s**، ۳۵ task اجرا شدند و هر دو APK ساخته شدند:
+  - `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` (۵٫۸ MiB)
+  - `app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk` (۵٫۸ MiB)
+  - بررسی محتوای APK: `assets/web/app.js` شامل توابع جدید (`parseDebugExecOutput`, `buildDiagnosticReport`, `nativeToolCallsFrom`) است؛ `testDebugUnitTest NO-SOURCE` (تست‌های JVM در `test/java` قرار دارند و مستقیم اجرا شدند).
+- **علت شکست تلاش‌های پیشین ساخت و ثبت آن:** (۱) `/tmp` یک tmpfs ۹۹۲ MiB بود و پس از دانلود Gradle/SDK پر شد و Gradle cache را corruption داد؛ ابزارها به `/home/user/.arena/build-tools` روی JuiceFS منتقل شدند. (۲) `/usr/bin/javac` نسخهٔ ۱۱ و `java` نسخهٔ ۲۱ (فاقد javac) بود، درحالی‌که AGP 8.7.3 به JDK 17 نیاز دارد؛ Temurin JDK 17 دانلود و تنظیم شد. پس از رفع این دو علت، ساخت کامل با موفقیت مشاهده شد.
+- **افزودن تست جدید به CI:** جستجوی وب ساختار CI Android/Node بررسی شد؛ مثال نقض «افزودن `node tests/tool-and-log.test.cjs` ممکن است CI را بشکند» رد شد (فایل در مخزن است، فقط از ماژول‌های استاندارد Node 20 استفاده می‌کند و بدون شبکه اجرا می‌شود)؛ بنابراین به مرحلهٔ «Test web app logic» در `.github/workflows/android.yml` اضافه شد.
+
+### ۳۵.۶ تصمیم نهایی و گام بعدی
+- **پوش انجام نشد** و بدون دستور صریح کاربر پس از خواندن این گزارش انجام نخواهد شد.
+- محدودیت واقعی باقی‌مانده: درصورتی‌که سکرت `GH_TOKEN` در Workerlegacy تنظیم نباشد یا سرویس عمومی `agent-gateway-kappa` در دسترس نباشد، اجرای Bash با خطای واقعی و شفاف مواجه می‌شود (هیچ خروجی جعلی ساخته نمی‌شود)؛ تنظیم `BASH_RUNNER_URL`/`BASH_RUNNER_KEY` یا وجود `GH_TOKEN` در Worker برای اجرای پایدار لازم است.

@@ -296,7 +296,10 @@ test('model/app access snapshot distinguishes app-mediated workspace access from
   const localAsk = 'چندتا فایل در فضای کاری داریم؟ فرمتشون چیه؟';
   const localPlan = app.classifySearchIntent(localAsk, 0);
   const localAccess = app.modelAppAccess(localAsk, localPlan, 'not-started');
-  assert.strictEqual(localAccess.modelReceivesNativeToolSchema, false);
+  assert.strictEqual(localAccess.modelReceivesNativeToolSchema, true);
+  assert.ok(localAccess.appToolProtocol.includes('dual-mode'));
+  assert.strictEqual(localAccess.bashToolAvailable, true);
+  assert.strictEqual(localAccess.bashToolDescribedInPrompt, true);
   assert.strictEqual(localAccess.workspaceDirectFilesystemAccessForModel, false);
   assert.strictEqual(localAccess.workspaceToolsDescribedInPrompt, true);
   assert.strictEqual(localAccess.workspaceInventoryFetchedByApp, true);

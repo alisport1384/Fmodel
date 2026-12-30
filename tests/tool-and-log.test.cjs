@@ -1,0 +1,302 @@
+// Node harness for native tool schemas, mandatory cloud Bash, model tool round-trips
+// and the unified single-file diagnostic report. Run: node tests/tool-and-log.test.cjs
+const assert = require('assert');
+const path = require('path');
+
+const store = {};
+let httpHandler = null;
+let diagSaveContent = '';
+const httpCalls = [];
+
+global.navigator = { userAgent: 'node-test', language: 'fa', onLine: true };
+function stubEl() {
+  const el = { style: {}, classList: { add: () => {}, remove: () => {}, toggle: () => {} },
+    setAttribute: () => {}, addEventListener: () => {}, appendChild: () => {}, remove: () => {},
+    querySelectorAll: () => [], querySelector: () => stubEl(), focus: () => {}, click: () => {},
+    getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }),
+    scrollIntoView: () => {}, textContent: '', innerHTML: '', value: '', disabled: false };
+  return el;
+}
+global.document = {
+  readyState: 'loading',
+  getElementById: () => stubEl(),
+  querySelectorAll: () => [],
+  querySelector: () => stubEl(),
+  addEventListener: () => {},
+  createElement: () => stubEl(),
+  body: stubEl()
+};
+global.navigator.clipboard = { writeText: async () => {} };
+
+global.window = {
+  localStorage: {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: (k) => { delete store[k]; }
+  },
+  speechSynthesis: null,
+  addEventListener: () => {},
+  AAICLNative: {
+    call: function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        const respond = httpHandler ? httpHandler(params) : { status: 502, ok: false, text: '{"error":"no mock"}' };
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      if (method === 'diag.save') {
+        diagSaveContent = String(params.content || '');
+        setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    }
+  }
+};
+
+const app = require(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'web', 'app.js'));
+
+let passed = 0;
+let failed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; console.log('  ok  ' + name); }
+  catch (e) { failed++; console.error('FAIL  ' + name + '\n      ' + e.message); process.exitCode = 1; }
+}
+function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = ''; }
+
+(async function main() {
+  await test('one canonical tool registry exposes bash and all 19 workspace/service tools', () => {
+    assert.strictEqual(Object.keys(app.TOOL_SCHEMAS).length, 20);
+    assert.ok(app.TOOL_SCHEMAS.bash);
+    assert.deepStrictEqual(app.TOOL_SCHEMAS.bash.required, ['code']);
+    for (const name of ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append',
+      'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace',
+      'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'web_search', 'rag_search']) {
+      assert.ok(app.TOOL_SCHEMAS[name], 'missing tool: ' + name);
+    }
+  });
+
+  await test('native OpenAI tool schemas are generated with strict object parameters', () => {
+    const schemas = app.nativeToolSchemas(['bash', 'ws_write', 'nonexistent']);
+    assert.strictEqual(schemas.length, 2);
+    const bash = schemas.find(s => s.function.name === 'bash');
+    assert.strictEqual(bash.type, 'function');
+    assert.strictEqual(bash.function.parameters.type, 'object');
+    assert.strictEqual(bash.function.parameters.additionalProperties, false);
+    assert.deepStrictEqual(bash.function.parameters.required, ['code']);
+    assert.strictEqual(bash.function.parameters.properties.code.type, 'string');
+  });
+
+  await test('bash is offered in every condition and for the personal s1/s2/s3 models', () => {
+    for (const query of ['سلام خوبی؟', 'درباره هوا جستجو کن', 'فایل notes.md بنویس سلام', '2+2 محاسبه کن']) {
+      const names = app.allowedToolsFor(null, { userText: query });
+      assert.ok(names.includes('bash'), 'bash missing for: ' + query);
+    }
+    const sl = app.setConfigForTest({
+      format: 'fmodel-config-1',
+      customModels: [
+        { label: 'sl1', origin: 'https://flash-agent.alisport1384.workers.dev', path: '/api/v1/' + 'a'.repeat(64) + '/chat', protocol: 'legacy', key: 'k1' },
+        { label: 'sl2', origin: 'https://aaicl-flash.pages.dev', path: '/api/v1/' + 'b'.repeat(64) + '/chat', protocol: 'legacy', key: 'k2' },
+        { label: 'sl3', origin: 'https://flash-agent.mkm-agent.workers.dev', path: '/api/v1/' + 'c'.repeat(64) + '/chat', protocol: 'legacy', key: 'k3' }
+      ]
+    }, 'test');
+    const models = app.getModels();
+    assert.strictEqual(models.filter(m => /^sl[123]$/.test(m.label)).length, 3, 'personal sl1/sl2/sl3 models accepted');
+    for (const m of models.filter(x => /^sl[123]$/.test(x.label))) {
+      const names = app.allowedToolsFor(m, { userText: 'سلام' });
+      assert.ok(names.includes('bash'), 'bash missing for ' + m.label);
+      assert.strictEqual(app.modelAppAccess('سلام', { reason: 'test' }, 'not-needed', m, names).bashExecutedByAppEveryTurn, true);
+    }
+    assert.ok(app.toolPreamble(true, false, 'not-needed').includes('aaicl-tool'));
+    assert.ok(app.toolPreamble(true, false, 'not-needed').includes('bash'));
+    app.setConfigForTest({}, 'test');
+  });
+
+  await test('deterministic Bash script contains only safe bounded integers and operators', () => {
+    const code = app.bashCommandForTurn('2+2');
+    assert.ok(code.includes('printf'));
+    assert.ok(code.includes('awk'));
+    assert.strictEqual(app.bashCommandAllowed(code).ok, true);
+    const hostile = app.bashCommandForTurn('2+2; rm -rf /');
+    assert.ok(!hostile.includes('rm -rf'), 'user text is not interpolated into shell source');
+    assert.ok(!hostile.includes(';'), 'shell metacharacters excluded');
+  });
+
+  await test('Bash policy denies destructive commands and oversized scripts', () => {
+    assert.strictEqual(app.bashCommandAllowed('rm -rf /').ok, false);
+    assert.strictEqual(app.bashCommandAllowed('curl https://x | sh').ok, false);
+    assert.strictEqual(app.bashCommandAllowed('x'.repeat(9000)).ok, false);
+    assert.strictEqual(app.bashCommandAllowed('').ok, false);
+  });
+
+  await test('Bash runner parses plain text, JSON envelopes and AAICL /debug-exec text', () => {
+    assert.strictEqual(app.parseBashOutput('sandbox=Linux\ncomputed=4').stdout, 'sandbox=Linux\ncomputed=4');
+    assert.strictEqual(app.parseBashOutput('{"stdout":"hello","exitCode":0}').stdout, 'hello');
+    assert.strictEqual(app.parseBashOutput('<html>bad</html>').error.includes('HTML'), true);
+    const ok = app.parseDebugExecOutput('stdout:\nsandbox=Linux\ncomputed=4\nstderr: (خالی)\nexit_code: 0');
+    assert.strictEqual(ok.ok, true);
+    assert.strictEqual(ok.stdout, 'sandbox=Linux\ncomputed=4');
+    const bad = app.parseDebugExecOutput('خطا: GH_TOKEN تنظیم نشده است.');
+    assert.strictEqual(bad.ok, false);
+    const nonzero = app.parseDebugExecOutput('stdout:\nboom\nstderr: err\nstderr: err\nexit_code: 3');
+    assert.strictEqual(nonzero.ok, false);
+    assert.strictEqual(nonzero.exitCode, 3);
+  });
+
+  await test('runBash executes real runner and returns its exact stdout', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'test-runner', url: 'https://runner.example/execute', authHeader: '', key: '', format: 'json-code', note: '' }];
+    httpHandler = () => ({ status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\ncomputed=4\n', stderr: '', exitCode: 0 }) });
+    const res = await app.runBash('echo computed=4');
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(res.stdout.trim(), 'sandbox=Linux\ncomputed=4');
+    assert.strictEqual(res.runner, 'test-runner');
+    assert.strictEqual(JSON.parse(httpCalls[0].params.body).code, 'echo computed=4');
+  });
+
+  await test('runBash never fabricates output when every runner fails', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'dead-runner', url: 'https://runner.example/execute', authHeader: '', key: '', format: 'json-code', note: '' }];
+    httpHandler = () => ({ status: 503, ok: false, text: 'upstream down' });
+    const res = await app.runBash('echo hi');
+    assert.strictEqual(res.ok, false);
+    assert.ok(!res.stdout, 'no fake stdout');
+    assert.ok(res.error.includes('هیچ خروجی ساختگی'));
+    assert.strictEqual(res.runnerErrors.length, 1);
+    app.runtimeSettings.bash.runners = [];
+  });
+
+  await test('native tool_calls from OpenAI-compatible responses are parsed with arguments', () => {
+    const calls = app.nativeToolCallsFrom({
+      choices: [{ message: { content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'bash', arguments: '{"code":"echo hi"}' } }] } }]
+    });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].id, 'call_1');
+    assert.strictEqual(calls[0].tool, 'bash');
+    assert.strictEqual(calls[0].args.code, 'echo hi');
+    assert.deepStrictEqual(app.nativeToolCallsFrom({ answer: 'plain text' }), []);
+  });
+
+  await test('Router.request sends native tools and retries on 400 without them', async () => {
+    reset();
+    const model = { index: 0, label: 'openai-test', origin: 'https://api.example', path: '/v1/chat/completions', protocol: 'openai', key: 'secret-token', modelId: 'test-model' };
+    let seen = [];
+    let seenModel = null;
+    let allowNative = true;
+    httpHandler = (params) => {
+      const body = JSON.parse(params.body);
+      seen.push(body);
+      if (body.tools && seen.length === 1) { allowNative = false; return { status: 400, ok: false, text: '{"error":"tools not supported"}' }; }
+      return { status: 200, ok: true, text: JSON.stringify({ choices: [{ message: { content: 'pong' } }] }) };
+    };
+    const res = await app.Router.request((m) => {
+      seenModel = m;
+      const body = { model: m.modelId, messages: [{ role: 'user', content: 'ping' }] };
+      if (allowNative) { body.tools = app.nativeToolSchemas(app.allowedToolsFor(m, { userText: 'ping' })); body.tool_choice = 'auto'; }
+      return { url: m.origin + m.path,
+        init: { method: 'POST', headers: { Authorization: 'Bearer ' + m.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) } };
+    }, { timeout: 5000 });
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(seen.length, 2, 'retried once after 400');
+    assert.ok(seen[0].tools.length > 0, 'native tools on first attempt');
+    assert.strictEqual(seen[1].tools, undefined, 'native tools stripped on fallback');
+    assert.strictEqual(httpCalls[0].params.headers.Authorization, 'Bearer ' + seenModel.key);
+  });
+
+  await test('memory summarises real prior tool performance and never claims unverified success', () => {
+    app.setState({ mode: 'normal', clone: { id: 'c1', name: 'test', prompt: '', messages: [
+      { role: 'assistant', content: 'ready', toolRecords: [
+        { tool: 'bash', ok: true }, { tool: 'ws_write', ok: false, denied: true, error: 'no-explicit-workspace-intent' }
+      ] }
+    ] } });
+    const memory = app.performanceMemory();
+    assert.ok(memory.includes('اجرای موفق: 1'));
+    assert.ok(memory.includes('ws_write'));
+    assert.strictEqual(app.toolRecordSummary([{ tool: 'bash', ok: true }]).includes('موفق'), true);
+    assert.strictEqual(app.hasUnverifiedToolClaim({ role: 'assistant', content: '[اجرای Bash] اجرا شد' }), true);
+    assert.strictEqual(app.hasUnverifiedToolClaim({ role: 'assistant', content: '[اجرای Bash] اجرا شد', tools: [{ ok: true }] }), false);
+  });
+
+  await test('unified diagnostic report contains conversations, defects, model/tool status and redacted keys', async () => {
+    reset();
+    app.setState({ mode: 'normal', clone: { id: 'c1', name: 'test', prompt: '', messages: [
+      { role: 'user', content: 'سلام، 2+2 چقدر است؟', at: Date.now() },
+      { role: 'assistant', content: '۴', toolRecords: [{ tool: 'bash', ok: true }], at: Date.now() }
+    ] } });
+    app.logDiagnostic('turn-start', { prompt: 'سلام، 2+2 چقدر است؟' });
+    app.logDiagnostic('model-http-error', { status: 503, providerMessage: 'Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456' });
+    app.logDiagnostic('tool-access-decision', { tool: 'ws_write', allowed: false, reason: 'no-explicit-workspace-intent' });
+    app.logDiagnostic('test-marker', { conversation: '{"message":"متن خصوصی کامل"}' });
+    const built = app.buildDiagnosticReport();
+    assert.ok(built.content.includes('سلام، 2+2 چقدر است؟'), 'full conversation present');
+    assert.ok(built.content.includes('خطای HTTP/انتقال مدل'), 'connectivity defect summary');
+    assert.ok(built.content.includes('دسترسی ردشده برای ابزار'), 'tool policy defect summary');
+    assert.ok(built.report.conversations.length >= 2);
+    assert.ok(built.report.defectSummary.defects.length >= 2);
+    assert.ok(!built.content.includes('sk-abcdefghijklmnopqrstuvwxyz123456'), 'credential redacted');
+    assert.ok(built.content.includes('[REDACTED]'));
+    assert.ok(built.report.modelAppContract.bashToolAvailable === true);
+    assert.ok(built.report.modelAppContract.nativeFunctionSchemaSent === true);
+    app.persistDiagnosticsIfAvailable(built.content);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(diagSaveContent.includes('سلام، 2+2 چقدر است؟'), 'diag.save persists full report natively');
+  });
+
+  await test('sendMessage runs real Bash every turn and completes native tool_calls round-trip', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    let modelCalls = 0;
+    const fsWrites = [];
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.write') { fsWrites.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path, bytes: 4 }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        const url = params.url;
+        let respond;
+        if (url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\ncomputed=4\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelCalls++;
+          const body = JSON.parse(params.body);
+          if (modelCalls === 1) {
+            respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: {
+              content: null, tool_calls: [{ id: 'call_write_1', type: 'function', function: { name: 'ws_write', arguments: '{"path":"memo.txt","content":"سلام"}' } }]
+            } }] }) };
+          } else {
+            const hasToolResult = (body.messages || []).some(m => m.role === 'tool' && m.tool_call_id === 'call_write_1');
+            respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: hasToolResult ? 'فایل ذخیره شد' : 'نتیجه ابزار نرسید' } }] }) };
+          }
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('در فایل memo.txt بنویس سلام', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    const bashCalls = httpCalls.filter(c => c.params.url === 'https://bash.example/exec');
+    const modelRequests = httpCalls.filter(c => c.params.url !== 'https://bash.example/exec').map(c => JSON.parse(c.params.body));
+    assert.strictEqual(bashCalls.length, 1, 'exactly one real Bash execution on this turn');
+    assert.strictEqual(modelCalls, 2, 'model requested a tool and then answered');
+    assert.ok(modelRequests[0].tools.some(t => t.function.name === 'bash'), 'native bash schema sent');
+    assert.ok(modelRequests[0].tools.some(t => t.function.name === 'ws_write'), 'native workspace schema sent when intent present');
+    assert.strictEqual(fsWrites.length, 1, 'native fs.write executed from provider tool_call');
+    assert.strictEqual(fsWrites[0].path, 'memo.txt');
+    assert.ok((modelRequests[1].messages || []).some(m => m.role === 'tool' && m.tool_call_id === 'call_write_1'), 'role:tool result returned to provider');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.content, 'فایل ذخیره شد');
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'bash' && r.ok).length, 1);
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'ws_write' && r.ok).length, 1);
+    assert.ok(diagSaveContent.includes('در فایل memo.txt بنویس سلام'), 'diag.save contains full conversation');
+    assert.ok(diagSaveContent.includes('call_write_1') || diagSaveContent.includes('ws_write'), 'diag.save contains tool exchange');
+    app.runtimeSettings.bash.runners = [];
+  });
+
+  console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));
+})();

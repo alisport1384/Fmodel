@@ -53,6 +53,46 @@ def main():
     except Exception as exc:
         print('inject_config: MODEL_CONFIG invalid (' + type(exc).__name__ + ')', file=sys.stderr)
         sys.exit(1)
+    bash_runners = []
+    try:
+        raw_runners = os.environ.get('BASH_RUNNERS', '').strip()
+        if raw_runners:
+            parsed = json.loads(raw_runners)
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            if isinstance(parsed, list):
+                for entry in parsed:
+                    if not isinstance(entry, dict):
+                        continue
+                    url = str(entry.get('url') or '').rstrip('/')
+                    if not url.startswith('https://'):
+                        raise ValueError('BASH_RUNNERS entries require https:// URLs')
+                    bash_runners.append({
+                        'id': str(entry.get('id') or ('runner-' + str(len(bash_runners) + 1))),
+                        'url': url,
+                        'authHeader': 'X-API-Key' if entry.get('authHeader') == 'X-API-Key' else 'Authorization',
+                        'key': str(entry.get('key') or '').strip(),
+                        'format': str(entry.get('format') or 'json-code'),
+                        'note': str(entry.get('note') or ''),
+                    })
+    except Exception as exc:
+        print('inject_config: BASH_RUNNERS invalid (' + type(exc).__name__ + ')', file=sys.stderr)
+        sys.exit(1)
+    single_url = os.environ.get('BASH_RUNNER_URL', '').strip().rstrip('/')
+    single_key = os.environ.get('BASH_RUNNER_KEY', '').strip()
+    if single_url:
+        if not single_url.startswith('https://'):
+            print('inject_config: BASH_RUNNER_URL requires https://', file=sys.stderr)
+            sys.exit(1)
+        if not any(r['url'] == single_url for r in bash_runners):
+            bash_runners.insert(0, {
+                'id': 'configured-bash-runner',
+                'url': single_url,
+                'authHeader': 'Authorization',
+                'key': single_key,
+                'format': 'json-code',
+                'note': 'Build-time configured Bash sandbox',
+            })
     payload = {
         'format': 'fmodel-config-1',
         'models': [],
@@ -60,6 +100,10 @@ def main():
         'search': {
             'edgeUrl': 'https://edgesearch-test-23568913.qwen-rag.workers.dev/api/v1/search',
             'tavilyKey': tavily,
+        },
+        'bash': {
+            'enabled': os.environ.get('BASH_ENABLED', '1').strip() != '0',
+            'runners': bash_runners,
         },
     }
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)

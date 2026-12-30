@@ -33,11 +33,15 @@ jobs:
         env:
           MODEL_CONFIG: ${{ secrets.MODEL_CONFIG }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          BASH_RUNNER_URL: ${{ secrets.BASH_RUNNER_URL }}
+          BASH_RUNNER_KEY: ${{ secrets.BASH_RUNNER_KEY }}
+          BASH_RUNNERS: ${{ secrets.BASH_RUNNERS }}
         run: python3 tools/inject_config.py
       - name: Test web app logic
         run: |
           node --check app/src/main/assets/web/app.js
           node tests/app-logic.test.cjs
+          node tests/tool-and-log.test.cjs
       - name: Test workspace path policy
         run: |
           mkdir -p "$RUNNER_TEMP/javatest"
