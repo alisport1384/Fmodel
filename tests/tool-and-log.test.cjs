@@ -532,5 +532,147 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.ok(legacySummary.includes('PDF متنی ساخته شد'), 'result without mode is never claimed faithful');
   });
 
+
+  await test('checkpoint 39: blank-output complaints inherit workspace intent and are not web-searched', () => {
+    assert.strictEqual(app.needsWorkspaceTools('فایل پی دی اف سفیده و هیچی توش نیست'), true, 'file + blank complaint is workspace work');
+    const prior = [
+      { role: 'user', content: 'همون یک فایل رو تبدیل به پی دی اف کن' },
+      { role: 'assistant', content: 'فایل final.pdf ساخته شد.' },
+      { role: 'user', content: 'سفیده، چیزی توش دیده نمیشه' },
+      { role: 'assistant', content: 'تبدیل شد.' }
+    ];
+    const expanded = app.workspaceToolIntentContext('بازم سفیده، علتش رو جستجو کن', prior);
+    assert.ok(expanded.includes('تبدیل به پی دی اف'), 'prior conversion task carried into blank complaint: ' + expanded);
+    assert.ok(expanded.includes('سفیده'), 'current complaint retained');
+    const plan = app.classifySearchIntent(expanded, 2);
+    assert.strictEqual(plan.needed, false, 'no web search for a local blank-file complaint');
+    assert.strictEqual(plan.reason, 'local-workspace', 'search suppressed as local-workspace, got: ' + plan.reason);
+    assert.strictEqual(app.canUseWorkspaceTool(expanded, 'docx_to_pdf'), true, 'deterministic re-conversion allowed for blank complaint');
+    const standalone = app.workspaceToolIntentContext('سفیده', []);
+    assert.strictEqual(standalone, 'سفیده', 'standalone word without workspace history does not invent intent');
+  });
+
+  await test('sendMessage answers a pure inventory question deterministically with exact filenames', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const prevNativeCall = window.AAICLNative.call;
+    let modelCalls = 0;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }, { path: 'docs', dir: true, bytes: 0 }] }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelCalls++;
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'مدل نباید برای فهرست ساده فراخوانی شود' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('چندتا فایل در فضای کاری هست و اسمشون چیه؟', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(modelCalls, 0, 'model not consulted for a pure inventory question');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.ok(last.content.includes('final.docx'), 'exact filename in deterministic answer: ' + last.content);
+    assert.ok(last.content.includes('۱'), 'file count in answer: ' + last.content);
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'ws_list' && r.ok && r.deterministic).length, 1);
+  });
+
+  await test('sendMessage reconverts on a blank-output complaint without overwriting existing PDFs', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [
+      { role: 'user', content: 'همون یک فایل رو تبدیل به پی دی اف کن' },
+      { role: 'assistant', content: 'فایل final.pdf ساخته شد.' }
+    ] } });
+    const docxCalls = [];
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [
+        { path: 'final.docx', dir: false, bytes: 2048 },
+        { path: 'final.pdf', dir: false, bytes: 1031 },
+        { path: 'final-converted.pdf', dir: false, bytes: 39064 }
+      ] }), 0); return; }
+      if (method === 'docx.toPdf') { docxCalls.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.outputPath, source: params.path, bytes: 39064, faithful: true, mode: 'faithful-layout', conversionNote: 'تبدیل دقیق انجام شد' }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'نسخهٔ تازه ساخته شد.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('بازم سفیده، چیزی توش دیده نمیشه', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    window.confirm = prevConfirm;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(docxCalls.length, 1, 'blank complaint deterministically re-converted');
+    assert.strictEqual(docxCalls[0].path, 'final.docx');
+    assert.strictEqual(docxCalls[0].outputPath, 'final-converted-2.pdf', 'existing PDFs are never overwritten');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_to_pdf' && r.ok && r.deterministic).length, 1);
+  });
+
+  await test('sendMessage blocks a model docx_to_pdf repeat after deterministic conversion', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const docxCalls = [];
+    let modelRound = 0;
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.toPdf') { docxCalls.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.outputPath, source: params.path, bytes: 39064, faithful: true, mode: 'faithful-layout', conversionNote: 'تبدیل دقیق انجام شد' }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelRound++;
+          const content = modelRound === 1
+            ? '```aaicl-tool\n{"tool":"docx_to_pdf","args":{}}\n```'
+            : 'تبدیل انجام شده است.';
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: content } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('فایل final.docx رو به پی دی اف تبدیل کن', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    window.confirm = prevConfirm;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(docxCalls.length, 1, 'model repeat did not re-execute native conversion');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.content, 'تبدیل انجام شده است.');
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_to_pdf' && !r.ok).length, 0, 'no failed docx_to_pdf record from the mangled repeat');
+  });
+
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));
 })();

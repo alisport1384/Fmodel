@@ -1505,6 +1505,9 @@
     if (/\.(?:docx|pdf|md|txt|json|csv)\b/i.test(t) && /(?:بررسی\s*کن|چک\s*کن|دوباره\s*ببین|موجود|هست)/i.test(t)) return true;
     // Common Persian follow-up forms omit the file noun: "در فضای کاری ایجادش کن".
     if (workspaceRef && /(?:ایجاد\s*(?:ش\s*)?کن|بساز(?:ش)?|ذخیره\s*(?:اش|ش)?\s*کن|قرار\s*(?:ش\s*)?بده|بذار|بگذار|قابل\s*مشاهده|موجود|نیست|دانلود)/i.test(t)) return true;
+    // Complaints about a blank/unreadable output file are workspace work too:
+    // a PDF that is white/empty must fetch the inventory and re-convert.
+    if (/(?:فایل|سند|pdf|پی\s*دی\s*اف|docx|word|ورد)/i.test(t) && /(?:سفید|خالی|دیده\s*نمیشه|دیده\s*نمی.?شه|هیچی\s*(?:توش|داخلش)|باز\s*نمی|مشاهده\s*نیست|دانلود)/i.test(t)) return true;
     var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|ریپو|ریپازیتوری|repository|repo|github|گیت\\s*هاب|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
     var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove|کلون\\s*کن|clone|دانلود\\s*کن|download)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
@@ -1515,11 +1518,14 @@
     // A bare filename (or a very short confirmation/check) continues the prior file task.
     if (/^(?:[\w\-\u0600-\u06FF]+\/)*[\w\-\u0600-\u06FF ]+\.(?:docx|pdf|md|txt|json|csv|png|jpe?g|webp|zip|html?|js|py|java|kt|xml|svg)\s*[!.؟?]*$/i.test(trimmed)) return true;
     if (trimmed.split(/\s+/).filter(Boolean).length <= 5 && /(?:هست|موجوده|بررسی\s*کن|چک\s*کن|مجدد)/i.test(trimmed)) return true;
-    return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست|نمی\s*بینم|مجدد\s*بررسی|بررسی\s*مجدد|دوباره\s*(?:بررسی|چک|ببین))/i.test(t);
+    return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست|نمی\s*بینم|مجدد\s*بررسی|بررسی\s*مجدد|دوباره\s*(?:بررسی|چک|ببین)|سفید(?:ه|ی)?\s*(?:بود|شد|هست)?|بازم?\s+سفید|خالی(?:ه|ست)?|هیچی\s*(?:توش|داخلش|درش)|چیزی\s*(?:توش\s*)?دیده\s*نمیشه|دیده\s*نمیشه|دیده\s*نمی.?شه|باز\s*نمی.?شه|مشاهده\s*نیست|دانلود\s*نمی.?شه|چیزی\s*واسه\s*دانلود)/i.test(t);
   }
   function workspaceToolIntentContext(text, conversationMessages) {
     var current = String(text || '');
-    if (explicitWebSearchRequest(current)) return current;
+    // NOTE: no early return for explicit search requests here. A complaint like
+    // «بازم سفیده، علتش رو جستجو کن» still continues the prior workspace task;
+    // classifySearchIntent then decides (local-workspace) whether web search is
+    // really appropriate for the expanded context.
     var cloneMessages = (conversationMessages || ((state && state.clone && state.clone.messages) || [])).slice();
     if (cloneMessages.length && cloneMessages[cloneMessages.length - 1].role === 'user' && String(cloneMessages[cloneMessages.length - 1].content || '') === current) cloneMessages.pop();
     if (!isWorkspaceFollowUp(current)) return current;
@@ -1810,7 +1816,11 @@
         return createdDoc.error ? {tool:call.tool,ok:false,error:createdDoc.error} : {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes};
       }
       case 'docx_to_pdf': {
-        var convertedDoc = await nativeCall('docx.toPdf', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath) }, 150000);
+        // Weak models often omit one of path/outputPath; derive the missing one
+        // deterministically instead of failing on an empty extension check.
+        var convertIn = cleanToolPath(args.path || (args.outputPath ? String(args.outputPath).replace(/\.pdf$/i, '.docx') : ''));
+        var convertOut = cleanToolPath(args.outputPath || convertIn.replace(/\.docx$/i, '.pdf'));
+        var convertedDoc = await nativeCall('docx.toPdf', { id:cloneId, path:convertIn, outputPath:convertOut }, 150000);
         return convertedDoc.error ? {tool:call.tool,ok:false,error:convertedDoc.error} : {tool:call.tool,ok:true,path:convertedDoc.path,source:convertedDoc.source,bytes:convertedDoc.bytes,faithful:convertedDoc.faithful===true,mode:convertedDoc.mode||(convertedDoc.faithful===true?'faithful-layout':'text-fallback'),conversionNote:convertedDoc.conversionNote||'',approximations:convertedDoc.approximations||'',paragraphs:convertedDoc.paragraphs,tables:convertedDoc.tables,images:convertedDoc.images};
       }
       case 'docx_replace': {
@@ -2803,6 +2813,7 @@
     var previousToolResults = Object.create(null);
     var callHistory = [];
     var turnToolRecords = [];
+    var deterministicDocxOk = null;
     var allowedToolNames = allowedToolsFor(null, { intentText: toolIntentText, allowWebSearch: searchPlan.needed, allowRag: mediaModelAllowed() && !!fmodelSettings().rag.endpoint });
     logDiagnostic('turn-plan', {
       access: modelAppAccess(userText, searchPlan, searchState, null, allowedToolNames),
@@ -2874,6 +2885,20 @@
           transcript += '\n[فهرست واقعی فایل‌های فضای کاری فعال از ابزار داخلی اپ — مسیرها دقیق هستند و نام فایل را باید عیناً از همین فهرست برداری؛ حدس نزن و پسوند را تکرار نکن]\n' + JSON.stringify({ total: inventoryRows.length, entries: inventoryRows }) +
             '\nپاسخ را به زبان کاربر بده؛ تعداد فایل‌ها را جدا از پوشه‌ها بشمار و پسوند/فرمت فایل‌ها را از مسیرها مشخص کن. اگر فهرست خالی است صریح بگو.';
           onTool('فهرست فضای کاری دریافت شد', true);
+          // A pure inventory question is a simple task the app can answer exactly
+          // itself; weak models garbled the filenames even with the list in context
+          // (checkpoint 39). Combined requests (list + convert/edit/...) continue
+          // through the normal model + deterministic routes below.
+          if (isWorkspaceInventoryQuestion(userText) && !/(?:تبدیل|convert|بساز|ایجاد|حذف|ویرایش|ادیت|اصلاح|بخوان|دانلود|کلون|بنویس|ذخیره|پاک)/i.test(intentNorm(userText))) {
+            var inventoryFilesOnly = inventoryRows.filter(function (e) { return !e.dir; });
+            var inventoryFoldersOnly = inventoryRows.filter(function (e) { return e.dir; });
+            var inventoryAnswer = inventoryFilesOnly.length
+              ? (fa(inventoryFilesOnly.length) + ' فایل در فضای کاری هست:\n' + inventoryFilesOnly.map(function (e, i) { return (i + 1) + '. ' + e.path; }).join('\n'))
+              : 'فضای کاری خالی است و فایلی در آن نیست.';
+            if (inventoryFoldersOnly.length) inventoryAnswer += '\n' + fa(inventoryFoldersOnly.length) + ' پوشه هم هست: ' + inventoryFoldersOnly.map(function (e) { return e.path; }).join('، ');
+            logDiagnostic('inventory-direct-answer', { files: inventoryFilesOnly.length, folders: inventoryFoldersOnly.length, source: 'app-deterministic-inventory' });
+            return { ok: true, answer: inventoryAnswer, thinking: '', images: [], mode: state.mode, codes: [], notebooks: [], serverTools: [], toolRecords: turnToolRecords };
+          }
         }
       }
     }
@@ -2909,9 +2934,18 @@
       var docxTarget = resolveDocxTarget(deterministicInventory, toolIntentText);
       var docxFilesNow = deterministicInventory.filter(function (e) { return !e.dir && /\.docx$/i.test(String(e.path || '')); }).map(function (e) { return e.path; });
       if (docxTarget) {
-        var pdfOutput = docxTarget.replace(/\.docx$/i, '.pdf');
-        var pdfExists = deterministicInventory.some(function (e) { return !e.dir && String(e.path || '').toLowerCase() === pdfOutput.toLowerCase(); });
-        if (pdfExists) pdfOutput = docxTarget.replace(/\.docx$/i, '-converted.pdf');
+        // Never overwrite an existing file: a blank retry must not destroy a
+        // previously good output (checkpoint 39: a 1031-byte blank overwrote a
+        // 39064-byte good PDF). Pick the first unused name.
+        var existingPaths = Object.create(null);
+        deterministicInventory.forEach(function (e) { if (!e.dir) existingPaths[String(e.path || '').toLowerCase()] = true; });
+        var pdfStem = docxTarget.replace(/\.docx$/i, '');
+        var pdfOutput = pdfStem + '.pdf';
+        if (existingPaths[pdfOutput.toLowerCase()]) {
+          pdfOutput = pdfStem + '-converted.pdf';
+          var pdfSuffixN = 2;
+          while (existingPaths[pdfOutput.toLowerCase()]) { pdfOutput = pdfStem + '-converted-' + pdfSuffixN + '.pdf'; pdfSuffixN++; }
+        }
         var docxConfirmText = 'مدل/اپ می‌خواهد فایل Word را به PDF تبدیل کند.\nمسیر ورودی: ' + docxTarget + '\nخروجی: ' + pdfOutput + '\nاجازه می‌دهی؟';
         if (typeof window.confirm !== 'function' || !window.confirm(docxConfirmText)) {
           logDiagnostic('tool-execution-skipped', { tool: 'docx_to_pdf', deterministic: true, reason: 'user-denied-or-confirmation-unavailable', sideEffectExecuted: false });
@@ -2929,6 +2963,7 @@
             onTool('تبدیل Word به PDF ناموفق بود', false);
           } else {
             var convertedOk = { tool: 'docx_to_pdf', ok: true, path: converted.path || pdfOutput, source: converted.source || docxTarget, bytes: converted.bytes, faithful: converted.faithful === true, mode: converted.mode || (converted.faithful === true ? 'faithful-layout' : 'text-fallback'), conversionNote: converted.conversionNote || '', approximations: converted.approximations || '' };
+            deterministicDocxOk = convertedOk;
             logDiagnostic('tool-execution-success', { tool: 'docx_to_pdf', deterministic: true, elapsedMs: Date.now() - docxStartedAt, ok: true, toolExchange: JSON.stringify({ path: docxTarget, outputPath: pdfOutput, result: convertedOk }) });
             turnToolRecords.push({ tool: 'docx_to_pdf', ok: true, error: '', path: convertedOk.path, deterministic: true, mode: convertedOk.mode, faithful: convertedOk.faithful });
             transcript += '\n[تبدیل DOCX به PDF توسط خود اپ انجام شد]\n' + JSON.stringify(convertedOk) + '\n[تبدیل انجام شده است؛ دوباره docx_to_pdf اجرا نکن و نتیجه را به کاربر اعلام کن. اگر mode=text-fallback است صریح بگو تبدیل دقیق ممکن نشد و نسخهٔ متنی ساخته شده؛ اگر faithful است بگو چیدمان حفظ شده است.]';
@@ -3185,6 +3220,15 @@
         }
         onTool('اجرای تکراری ابزار مسدود شد؛ نتیجهٔ قبلی دوباره ارائه شد.', false);
         transcript += '\n[کنترل تکرار ابزار] این ابزار با همین ورودی قبلاً اجرا شده و نتیجهٔ قبلی کافی است؛ آن را دوباره اجرا نکن. نتیجه: ' + JSON.stringify(previousToolResults[callSignature] || {}).slice(0, 5000) + '\nاکنون پاسخ نهایی را بنویس.';
+        continue;
+      }
+      // If the app already converted deterministically this turn, a model repeat
+      // of docx_to_pdf (often with mangled/missing args) must not re-execute or
+      // error: hand back the real completed result instead (checkpoint 39).
+      if (call.tool === 'docx_to_pdf' && deterministicDocxOk) {
+        logDiagnostic('tool-execution-skipped', { toolEventId: toolEventId, tool: 'docx_to_pdf', deterministic: true, reason: 'already-converted-deterministically-this-turn', path: deterministicDocxOk.path });
+        turnToolRecords.push({ tool: 'docx_to_pdf', ok: true, error: '', path: deterministicDocxOk.path, deterministic: true, mode: deterministicDocxOk.mode, faithful: deterministicDocxOk.faithful });
+        transcript += '\n[کنترل تکرار تبدیل] تبدیل DOCX به PDF در همین نوبت توسط خود اپ انجام شده و نتیجهٔ واقعی این است:\n' + JSON.stringify(deterministicDocxOk) + '\nدوباره اجرا نکن؛ همین نتیجه را به کاربر اعلام کن.';
         continue;
       }
       var isWorkspaceCall = /^(?:ws_|docx_|pdf_)/.test(call.tool);
