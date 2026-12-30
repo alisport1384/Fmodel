@@ -31,6 +31,7 @@ public final class WorkspaceStore {
     public static final int MAX_TOTAL_BYTES_PER_CLONE = 24 * 1024 * 1024;
     public static final int MAX_SEARCH_HITS = 60;
     public static final int MAX_TRANSFER_BYTES = 48 * 1024 * 1024;
+    public static final int MAX_BINARY_BYTES = 16 * 1024 * 1024;
 
     private static final String DEFAULT_CLONE_NAME = "فضای من";
     private static final long DEFAULT_CLONE_TIME = 1700000000000L;
@@ -300,9 +301,15 @@ public final class WorkspaceStore {
     }
 
     public JSONObject writeBytes(String id, String rawPath, byte[] bytes) throws Exception {
+        return writeBytes(id, rawPath, bytes, MAX_FILE_BYTES);
+    }
+
+    public JSONObject writeBytes(String id, String rawPath, byte[] bytes, int maxBytes) throws Exception {
         String normalized = PathPolicy.normalize(rawPath);
         if (normalized.isEmpty()) throw new PathPolicy.InvalidPathException("مسیر فایل مشخص نیست.");
-        if (bytes.length > MAX_FILE_BYTES) throw new IOException("حجم فایل از سقف ۲ مگابایت بیشتر است.");
+        if (bytes == null) throw new IOException("دادهٔ خالی است.");
+        int cap = Math.max(1, Math.min(maxBytes, MAX_BINARY_BYTES));
+        if (bytes.length > cap) throw new IOException("حجم فایل از سقف مجاز (" + (cap / (1024 * 1024)) + " مگابایت) بیشتر است.");
         synchronized (lock) {
             File target = fileFor(id, normalized);
             File parent = target.getParentFile();
@@ -336,11 +343,16 @@ public final class WorkspaceStore {
     }
 
     public byte[] readBytes(String id, String rawPath) throws Exception {
+        return readBytes(id, rawPath, MAX_FILE_BYTES);
+    }
+
+    public byte[] readBytes(String id, String rawPath, int maxBytes) throws Exception {
         String normalized = PathPolicy.normalize(rawPath);
         if (normalized.isEmpty()) throw new PathPolicy.InvalidPathException("مسیر فایل مشخص نیست.");
         File target = fileFor(id, normalized);
         if (!target.isFile()) throw new IOException("فایل پیدا نشد.");
-        if (target.length() > MAX_FILE_BYTES) throw new IOException("حجم فایل بیش از حد مجاز است.");
+        int cap = Math.max(1, Math.min(maxBytes, MAX_BINARY_BYTES));
+        if (target.length() > cap) throw new IOException("حجم فایل بیش از حد مجاز است.");
         try (InputStream in = new FileInputStream(target)) {
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             byte[] chunk = new byte[16 * 1024];

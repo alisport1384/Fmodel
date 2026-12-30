@@ -47,6 +47,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/javatest"
           javac -encoding UTF-8 -d "$RUNNER_TEMP/javatest" app/src/main/java/com/aaicl/app/PathPolicy.java test/java/com/aaicl/app/PathPolicyTest.java
           java -cp "$RUNNER_TEMP/javatest" com.aaicl.app.PathPolicyTest
+      - name: Test DOCX HTML converter
+        run: |
+          mkdir -p "$RUNNER_TEMP/docxhtmltest"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/docxhtmltest" app/src/main/java/com/aaicl/app/DocxHtml.java test/java/com/aaicl/app/DocxHtmlTest.java
+          java -cp "$RUNNER_TEMP/docxhtmltest" com.aaicl.app.DocxHtmlTest
       - name: Build ABI-specific debug APK
         run: gradle --no-daemon assembleDebug -PtargetAbi=${{ matrix.abi }}
       - name: Upload ${{ matrix.abi }} APK

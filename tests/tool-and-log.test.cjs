@@ -243,6 +243,227 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.ok(diagSaveContent.includes('سلام، 2+2 چقدر است؟'), 'diag.save persists full report natively');
   });
 
+  await test('workspace intent covers GitHub clone, ZWNJ PDF phrasing, follow-ups and bare filenames', () => {
+    const clonePhrase = 'https://github.com/alisport1384/Fmodel این ریپوی عمومی رو کلون کن';
+    assert.strictEqual(app.needsWorkspaceTools(clonePhrase), true);
+    assert.strictEqual(app.canUseWorkspaceTool(clonePhrase, 'ws_new_clone'), true);
+    assert.strictEqual(app.canUseWorkspaceTool(clonePhrase, 'ws_list'), true);
+    assert.deepStrictEqual(app.parseGithubRepoRequest(clonePhrase), { owner: 'alisport1384', repo: 'Fmodel' });
+    assert.strictEqual(app.parseGithubRepoRequest('درباره این ریپو https://github.com/alisport1384/Fmodel توضیح بده'), null);
+    assert.strictEqual(app.needsWorkspaceTools('این ریپو رو کلون کن'), true);
+    assert.strictEqual(app.needsWorkspaceTools('clone this repo https://github.com/alisport1384/Fmodel'), true);
+    assert.strictEqual(app.needsWorkspaceTools('در فضای کاری نمیبینمش، میتونی بگی اپ در مورد چیه'), true);
+    assert.strictEqual(app.needsDocumentTools('در مورد این موضوع توضیح بده'), false, '«مورد» must not be read as Word');
+    assert.strictEqual(app.needsDocumentTools('فایل را به پی‌دی‌اف تبدیل کن'), true, 'ZWNJ پی‌دی‌اف recognised');
+    assert.strictEqual(app.canUseWorkspaceTool('Final.docx رو به پی‌دی‌اف تبدیل کن جوری که بهم نریزه', 'docx_to_pdf'), true);
+    assert.strictEqual(app.canUseWorkspaceTool('Final.docx رو به پی دی اف تبدیل کن جوری که بهم نریزه', 'ws_list'), true, 'conversion intent may list the workspace');
+    const history = [
+      { role: 'user', content: 'Final.docx رو به پی دی اف تبدیل کن جوری که بهم نریزه' },
+      { role: 'assistant', content: 'فایل پیدا نشد' }
+    ];
+    for (const followup of ['final.docx', 'هست مجدد بررسی کن', 'تبدیلش کن']) {
+      const ctx = app.workspaceToolIntentContext(followup, history);
+      assert.ok(ctx.includes('Final.docx'), 'follow-up inherits docx task: ' + followup);
+      assert.strictEqual(app.canUseWorkspaceTool(ctx, 'docx_to_pdf'), true, followup);
+      assert.strictEqual(app.canUseWorkspaceTool(ctx, 'ws_list'), true, followup);
+    }
+    assert.strictEqual(app.resolveDocxTarget([{ path: 'Final.docx', dir: false }], 'Final.docx.docx رو تبدیل کن'), 'Final.docx');
+    assert.strictEqual(app.resolveDocxTarget([{ path: 'Final.docx', dir: false }, { path: 'x.docx', dir: false }], 'نامشخص.docx رو تبدیل کن'), '');
+    assert.strictEqual(app.resolveDocxTarget([{ path: 'docs/Final.docx', dir: false }], 'final.docx'), 'docs/Final.docx');
+    for (const unrelated of ['سلام، خوبی؟', 'این بازیگر در فیلم نقش خودش را تبدیل به قهرمان می‌کند', 'قیمت نبشی را با جدول بگو']) {
+      assert.strictEqual(app.needsWorkspaceTools(unrelated), false, unrelated);
+    }
+    assert.strictEqual(app.isTextClonePath('logo.png'), false);
+    assert.strictEqual(app.isTextClonePath('.github/workflows/android.yml'), true);
+    assert.strictEqual(app.isTextClonePath('Dockerfile'), true);
+  });
+
+  await test('diagnostic defects flag sandbox-only git clone and false file-not-found', () => {
+    reset();
+    app.logDiagnostic('turn-start', { prompt: 'تست نقص' });
+    app.logDiagnostic('workspace-access-success', { operation: 'fs.list', entriesReturned: 3 });
+    app.logDiagnostic('model-response', { model: 'APIAIFree · Free AI', answer: 'فایل پیدا نشد.' });
+    app.logDiagnostic('tool-execution-success', { tool: 'bash', ok: true, toolExchange: JSON.stringify({ code: 'cd /tmp && git clone https://github.com/alisport1384/Fmodel.git' }) });
+    const built = app.buildDiagnosticReport();
+    const labels = built.report.defectSummary.defects.map(d => d.defect).join('|');
+    assert.ok(labels.includes('فقط در Bash sandbox'), 'sandbox-only clone defect: ' + labels);
+    assert.ok(labels.includes('«پیدا نشد»'), 'false not-found defect: ' + labels);
+  });
+
+  await test('sendMessage deterministically converts the real DOCX from workspace inventory to PDF', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const docxCalls = [];
+    const modelBodies = [];
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'Final.docx', dir: false, bytes: 2048 }, { path: 'notes.txt', dir: false, bytes: 10 }] }), 0); return; }
+      if (method === 'docx.toPdf') { docxCalls.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.outputPath, source: params.path, bytes: 4096, faithful: true, mode: 'faithful-layout', conversionNote: 'تبدیل دقیق با حفظ چیدمان انجام شد', paragraphs: 12, tables: 1, images: 2 }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelBodies.push(JSON.parse(params.body));
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'فایل Final.pdf در فضای کاری ساخته شد.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('Final.docx رو به پی دی اف تبدیل کن جوری که بهم نریزه', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    window.confirm = prevConfirm;
+    assert.strictEqual(docxCalls.length, 1, 'app executed docx.toPdf deterministically');
+    assert.strictEqual(docxCalls[0].path, 'Final.docx', 'real inventory path used, not a guessed name');
+    assert.strictEqual(docxCalls[0].outputPath, 'Final.pdf');
+    assert.ok(modelBodies.length >= 1, 'model was consulted after deterministic conversion');
+    const sentText = JSON.stringify(modelBodies[0].messages || []);
+    assert.ok(sentText.includes('Final.docx'), 'model received the real inventory');
+    assert.ok(sentText.includes('تبدیل DOCX به PDF توسط خود اپ انجام شد'), 'model received deterministic conversion result');
+    assert.ok(sentText.includes('faithful-layout'), 'model received faithful mode from native conversion');
+    assert.ok(sentText.includes('تبدیل دقیق با حفظ چیدمان انجام شد'), 'model received conversionNote from native conversion');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.content, 'فایل Final.pdf در فضای کاری ساخته شد.');
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_to_pdf' && r.ok && r.deterministic).length, 1);
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'ws_list' && r.ok && r.deterministic).length, 1);
+    const docxRecord = last.toolRecords.find(r => r.tool === 'docx_to_pdf' && r.deterministic);
+    assert.strictEqual(docxRecord.mode, 'faithful-layout', 'deterministic record carries faithful mode');
+    assert.strictEqual(docxRecord.faithful, true, 'deterministic record carries faithful=true');
+    app.runtimeSettings.bash.runners = [];
+  });
+
+  await test('sendMessage deterministically clones a GitHub repo into the active workspace', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const fsWrites = [];
+    const modelBodies = [];
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [] }), 0); return; }
+      if (method === 'fs.write') { fsWrites.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path, bytes: String(params.content || '').length }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        const url = String(params.url || '');
+        let respond;
+        if (url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else if (url === 'https://api.github.com/repos/alisport1384/Fmodel') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ default_branch: 'main' }) };
+        } else if (url.includes('/git/trees/')) {
+          respond = { status: 200, ok: true, text: JSON.stringify({ truncated: false, tree: [
+            { path: 'README.md', type: 'blob', size: 5 },
+            { path: 'app/src/main/java/com/aaicl/app/MainActivity.java', type: 'blob', size: 5 },
+            { path: '.github/workflows/android.yml', type: 'blob', size: 5 },
+            { path: 'logo.png', type: 'blob', size: 5 }
+          ] }) };
+        } else if (url.startsWith('https://raw.githubusercontent.com/')) {
+          respond = { status: 200, ok: true, text: 'content:' + decodeURIComponent(url.split('/').slice(6).join('/')) };
+        } else {
+          modelBodies.push(JSON.parse(params.body));
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'ریپو در پوشه Fmodel/ در فضای کاری کلون شد.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('https://github.com/alisport1384/Fmodel این ریپوی عمومی رو کلون کن', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    assert.deepStrictEqual(fsWrites.map(w => w.path), [
+      'Fmodel/README.md',
+      'Fmodel/app/src/main/java/com/aaicl/app/MainActivity.java',
+      'Fmodel/_github/workflows/android.yml'
+    ], 'repo text files written into the active workspace (binary skipped, dot-folder renamed)');
+    assert.ok(fsWrites.every(w => w.id === 'c1' && typeof w.content === 'string' && w.content.length > 0));
+    assert.ok(modelBodies.length >= 1, 'model informed after deterministic clone');
+    const sentText = JSON.stringify(modelBodies[0].messages || []);
+    assert.ok(sentText.includes('کلون ریپو توسط خود اپ به فضای کاری فعال انجام شد'), 'model received clone result');
+    const joinedBodies = (modelBodies[0].messages || []).map(m => String(m.content || '')).join('\n');
+    assert.ok(joinedBodies.includes('"written":3'), 'clone counts in context');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'repo_clone' && r.ok && r.deterministic).length, 1);
+    assert.ok(diagSaveContent.includes('repo-clone-success'), 'clone recorded in unified diagnostic');
+    app.runtimeSettings.bash.runners = [];
+  });
+
+  await test('sl1 legacy worker path: deterministic DOCX conversion runs and {answer} envelope is parsed', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setConfigForTest({
+      format: 'fmodel-config-1',
+      customModels: [
+        { label: 'sl1', origin: 'https://flash-agent.alisport1384.workers.dev', path: '/api/v1/' + 'a'.repeat(64) + '/chat', protocol: 'legacy', key: 'k1' },
+        { label: 'sl2', origin: 'https://aaicl-flash.pages.dev', path: '/api/v1/' + 'b'.repeat(64) + '/chat', protocol: 'legacy', key: 'k2' },
+        { label: 'sl3', origin: 'https://flash-agent.mkm-agent.workers.dev', path: '/api/v1/' + 'c'.repeat(64) + '/chat', protocol: 'legacy', key: 'k3' }
+      ]
+    }, 'test');
+    const sl1Index = app.getModels().findIndex(m => m.label === 'sl1');
+    assert.ok(sl1Index >= 0, 'sl1 model present');
+    app.Router.selected = sl1Index;
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const docxCalls = [];
+    const slBodies = [];
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'Final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.toPdf') { docxCalls.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.outputPath, source: params.path, bytes: 4096, faithful: true, mode: 'faithful-layout', conversionNote: 'تبدیل دقیق با حفظ چیدمان انجام شد', paragraphs: 12, tables: 1, images: 2 }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        const url = String(params.url || '');
+        let respond;
+        if (url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else if (url.includes('/debug-exec')) {
+          // The sl1 config also registers a bash runner on the same origin; answer in debug-exec format.
+          respond = { status: 200, ok: true, text: JSON.stringify({ out: 'stdout:\nsandbox=Linux\nstderr:\n\nexit_code: 0' }) };
+        } else if (url.includes('flash-agent.alisport1384.workers.dev') && url.includes('/chat')) {
+          slBodies.push(JSON.parse(params.body));
+          // AAICL long-chat worker envelope: it ignores client tools and answers
+          // from its own internal agent loop.
+          respond = { status: 200, ok: true, text: JSON.stringify({ answer: 'فایل Final.pdf در فضای کاری ساخته شد.', tools: ['run_program'], mode: 'normal', thinking: '', codes: [], notebooks: [] }) };
+        } else {
+          respond = { status: 503, ok: false, text: '{"error":"unexpected model endpoint in sl1 test"}' };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('Final.docx رو به پی دی اف تبدیل کن جوری که بهم نریزه', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    window.confirm = prevConfirm;
+    assert.strictEqual(docxCalls.length, 1, 'deterministic conversion ran before the sl1 worker was even called');
+    assert.strictEqual(docxCalls[0].path, 'Final.docx');
+    app.Router.selected = 0;
+    app.setConfigForTest({}, 'test');
+    app.runtimeSettings.bash.runners = [];
+    assert.ok(slBodies.length >= 1, 'sl1 worker was called');
+    assert.ok(String(slBodies[0].message || '').startsWith('[دستور ابزار اپ Fmodel'), 'legacy message carries the textual tool directive first');
+    assert.ok(String(slBodies[0].message || '').includes('تبدیل DOCX به PDF توسط خود اپ انجام شد'), 'worker context contains the real conversion result');
+    assert.ok(Array.isArray(slBodies[0].tools), 'native tool metadata is still sent for forward compatibility (worker may ignore it)');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.content, 'فایل Final.pdf در فضای کاری ساخته شد.', 'worker {answer} envelope parsed as final answer');
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_to_pdf' && r.ok && r.deterministic).length, 1);
+  });
+
   await test('sendMessage runs real Bash every turn and completes native tool_calls round-trip', async () => {
     reset();
     app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
@@ -296,6 +517,19 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.ok(diagSaveContent.includes('در فایل memo.txt بنویس سلام'), 'diag.save contains full conversation');
     assert.ok(diagSaveContent.includes('call_write_1') || diagSaveContent.includes('ws_write'), 'diag.save contains tool exchange');
     app.runtimeSettings.bash.runners = [];
+  });
+
+  await test('docx_to_pdf summary and schema describe faithful conversion honestly', () => {
+    assert.ok(app.TOOL_SCHEMAS.docx_to_pdf.desc.includes('حفظ چیدمان'), 'tool description promises layout preservation');
+    assert.ok(app.TOOL_SCHEMAS.docx_to_pdf.desc.includes('text-fallback'), 'tool description names the fallback mode');
+    const faithfulSummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf', faithful: true, mode: 'faithful-layout', conversionNote: 'تبدیل دقیق انجام شد' });
+    assert.ok(faithfulSummary.includes('با حفظ چیدمان ساخته شد'), 'faithful summary: ' + faithfulSummary);
+    assert.ok(faithfulSummary.includes('Final.pdf'), 'faithful summary path');
+    const fallbackSummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf', faithful: false, mode: 'text-fallback', conversionNote: 'رندر ممکن نشد' });
+    assert.ok(fallbackSummary.includes('PDF متنی ساخته شد'), 'fallback summary: ' + fallbackSummary);
+    assert.ok(fallbackSummary.includes('تبدیل دقیق ممکن نشد'), 'fallback summary admits infidelity');
+    const legacySummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf' });
+    assert.ok(legacySummary.includes('PDF متنی ساخته شد'), 'result without mode is never claimed faithful');
   });
 
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));

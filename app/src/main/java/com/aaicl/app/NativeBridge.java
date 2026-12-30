@@ -583,9 +583,40 @@ public final class NativeBridge {
                 String source = documentPath(p.optString("path", ""), ".docx");
                 String output = documentPath(p.optString("outputPath", ""), ".pdf");
                 if (source.equals(output)) throw new IllegalArgumentException("مسیر فایل ورودی و خروجی نمی‌توانند یکی باشند.");
-                String text = DocumentEditor.readDocx(store.readBytes(p.getString("id"), source));
-                byte[] pdf = DocumentEditor.createPdf(text);
-                return store.writeBytes(p.getString("id"), output, pdf).put("source", source).put("format", "pdf");
+                String cloneId = p.getString("id");
+                byte[] docxBytes = store.readBytes(cloneId, source, 8 * 1024 * 1024);
+                // Faithful route first: DOCX -> HTML (DocxHtml) -> on-device WebView
+                // raster pages -> PDF sized from the document's own sectPr.
+                // Any failure falls back to the honest plain-text route, labelled
+                // text-fallback; nothing is ever claimed faithful unless it is.
+                try {
+                    DocxHtml.Result meta = DocxHtml.convert(docxBytes);
+                    byte[] pdf = FaithfulPdfPrinter.printHtml(activity, meta.html, meta);
+                    String noteText = "تبدیل دقیق با حفظ چیدمان انجام شد (فونت، اندازه، جدول، تصویر، تراز و راست‌به‌چپ)؛ متن صفحات به‌صورت تصویر است و قابل انتخاب نیست.";
+                    if (meta.note != null && !meta.note.isEmpty()) noteText += " تقریب‌های اعمال‌شده: " + meta.note;
+                    return store.writeBytes(cloneId, output, pdf, WorkspaceStore.MAX_BINARY_BYTES)
+                            .put("source", source)
+                            .put("format", "pdf")
+                            .put("faithful", true)
+                            .put("mode", "faithful-layout")
+                            .put("conversionNote", noteText)
+                            .put("paragraphs", meta.paragraphs)
+                            .put("tables", meta.tables)
+                            .put("images", meta.images)
+                            .put("approximations", meta.note == null ? "" : meta.note);
+                } catch (Throwable faithfulError) {
+                    String reason = String.valueOf(faithfulError.getMessage());
+                    if (reason.length() > 240) reason = reason.substring(0, 240);
+                    String text = DocumentEditor.readDocx(docxBytes);
+                    byte[] pdf = DocumentEditor.createPdf(text);
+                    return store.writeBytes(cloneId, output, pdf)
+                            .put("source", source)
+                            .put("format", "pdf")
+                            .put("faithful", false)
+                            .put("mode", "text-fallback")
+                            .put("conversionNote", "تبدیل دقیق ممکن نشد (" + reason + ")؛ نسخهٔ متنی ساده ساخته شد و چیدمان/تصاویر/جدول‌ها حفظ نشده‌اند.")
+                            .put("fallbackReason", reason);
+                }
             }
             case "docx.replace": {
                 String source = documentPath(p.optString("path", ""), ".docx");

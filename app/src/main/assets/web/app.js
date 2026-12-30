@@ -45,7 +45,10 @@
       bashToolDescribedInPrompt: true,
       bashToolAvailable: true,
       bashExecutedByAppEveryTurn: true,
-      workspaceInventoryFetchedByApp: inventoryIntent,
+      workspaceInventoryFetchedByApp: inventoryIntent || workspaceIntent,
+      legacyWorkerToolHandling: (model && model.protocol === 'legacy')
+        ? 'AAICL sl* worker ignores client body.tools/tool_choice and runs its own server TOOLS; textual aaicl-tool contract plus deterministic app routes (inventory, docx_to_pdf, GitHub repo clone) are operative for sl*'
+        : '',
       workspaceDirectFilesystemAccessForModel: false,
       workspaceScope: workspaceIntent ? 'active clone only; app enforces operation/path policy' : 'not granted',
       webSearchDecision: searchPlan ? searchPlan.reason : 'unknown',
@@ -97,6 +100,17 @@
     addDefect('خطای JS / rejection', (byType['js-error'] || 0) + (byType['unhandled-rejection'] || 0));
     addDefect('کوتاه‌شدن محتوا در لاگ', events.filter(function (e) { return e.conversationContentTruncated || e.toolExchangeTruncatedInLog || e.answerTruncatedInLog; }).length);
     addDefect('رویدادهای حذف‌شده به‌دلیل سقف حافظه', diagnosticOverflow);
+    var repoClonedIntoWorkspace = events.some(function (e) { return e.event === 'repo-clone-success'; });
+    addDefect('کلون ریپو فقط در Bash sandbox ابری انجام شد (در فضای کاری گوشی نامرئی است)', repoClonedIntoWorkspace ? 0 : events.filter(function (e) {
+      return e.event === 'tool-execution-success' && e.tool === 'bash' && /git\s+clone/i.test(String(e.toolExchange || ''));
+    }).length, 'git clone داخل sandbox گذراست؛ کلون درست باید با رویداد repo-clone-success به فضای کاری برسد');
+    var falseNotFoundByTurn = Object.create(null), falseNotFoundCount = 0;
+    events.forEach(function (e) {
+      var t = e.turnId || 'no-turn';
+      if (e.event === 'workspace-access-success' && Number(e.entriesReturned || 0) > 0) falseNotFoundByTurn[t] = true;
+      if (e.event === 'model-response' && falseNotFoundByTurn[t] && /(?:پیدا نشد|یافت نشد|موجود نیست|وجود ندارد)/.test(String(e.answer || ''))) falseNotFoundCount++;
+    });
+    addDefect('گزارش «پیدا نشد» برای فایل در حالی که فهرست فضای کاری فایل دارد', falseNotFoundCount);
 
     var modelDefects = Object.create(null);
     (config.models || []).forEach(function (m, i) { modelDefects[m.label || ('مدل ' + (i + 1))] = { responses: 0, nativeToolCalls: 0, textualToolCalls: 0, failures: 0, fallbacksFrom: 0, fallbacksTo: 0 }; });
@@ -137,7 +151,7 @@
       title: 'Fmodel diagnostic log',
       generatedAt: new Date().toISOString(),
       app: { userAgent: navigator.userAgent, language: navigator.language || '', online: navigator.onLine },
-      buildInfo: window.__aaiclBuildInfo || { app: 'Fmodel', version: '2.0', diagnosticSchema: 6 },
+      buildInfo: window.__aaiclBuildInfo || { app: 'Fmodel', version: '2.0', diagnosticSchema: 7 },
       modelAppContract: {
         modelRunsOnProvider: true,
         nativeFunctionSchemaSent: true,
@@ -150,6 +164,7 @@
         bashExecutedByAppEveryTurn: true,
         bashRuntime: 'isolated cloud sandbox; deterministic real execution on every turn for every model',
         workspaceAccess: 'app-only; explicit intent; active clone and operation/path policy',
+        legacySlWorkerTools: 'AAICL sl1/sl2/sl3 long-chat worker ignores client body.tools/tool_choice and runs its own fixed server TOOLS; Fmodel therefore drives sl* through the textual aaicl-tool contract plus deterministic app routes (workspace inventory injection, docx_to_pdf, GitHub repo clone into the active workspace)',
         deniedToolCallsAreExecuted: false,
         errorsCapturedByLayer: ['intent/search planner', 'provider HTTP/transport/router', 'tool parser/policy', 'cloud Bash sandbox runner', 'Fmodel app/native bridge/workspace store']
       },
@@ -289,13 +304,14 @@
   }
   function nativeAvailable() { return !!(window.AAICLNative && window.AAICLNative.call); }
 
-  function nativeCall(method, params) {
+  function nativeCall(method, params, timeoutMs) {
     if (!nativeAvailable()) return fallbackCall(method, params);
+    var waitMs = Math.max(5000, Math.min(300000, Number(timeoutMs) || 60000));
     return new Promise(function (resolve) {
       var id = 'r' + (++bridgeSeq) + '-' + Date.now();
       var timer = setTimeout(function () {
         if (bridgePending[id]) { delete bridgePending[id]; resolve({ error: 'زمان پاسخ دستگاه تمام شد.' }); }
-      }, 60000);
+      }, waitMs);
       bridgePending[id] = function (payload) { clearTimeout(timer); resolve(payload); };
       try { window.AAICLNative.call(id, method, JSON.stringify(params || {})); }
       catch (e) { clearTimeout(timer); delete bridgePending[id]; resolve({ error: String((e && e.message) || e) }); }
@@ -1163,7 +1179,7 @@
     pdf_read: { desc: 'استخراج متن از فایل PDF', props: { path: { type: 'string' } }, required: ['path'] },
     pdf_create: { desc: 'ساخت فایل PDF متنی', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     pdf_append_page: { desc: 'افزودن صفحهٔ متنی به نسخهٔ جدا از PDF', props: { path: { type: 'string' }, outputPath: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'outputPath', 'content'] },
-    docx_to_pdf: { desc: 'تبدیل متن DOCX به PDF ساده', props: { path: { type: 'string' }, outputPath: { type: 'string' } }, required: ['path', 'outputPath'] },
+    docx_to_pdf: { desc: 'تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت و اندازهٔ واقعی، بولد/ایتالیک، جدول، تصویر، تراز و فارسی راست‌به‌چپ، اندازه و حاشیهٔ صفحه از خود سند). نتیجه شامل faithful/mode/conversionNote است؛ اگر رندر دقیق ممکن نباشد نسخهٔ متنی با mode=text-fallback ساخته می‌شود و باید همین‌طور به کاربر گفته شود.', props: { path: { type: 'string' }, outputPath: { type: 'string' } }, required: ['path', 'outputPath'] },
     web_search: { desc: 'جستجوی وب و بازگرداندن منابع', props: { query: { type: 'string' } }, required: ['query'] },
     rag_search: { desc: 'جستجو در دانش داخلی (RAG)', props: { query: { type: 'string' } }, required: ['query'] }
   };
@@ -1458,26 +1474,48 @@
   function isIdentityQuestion(text) {
     return /^(?:اسم(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|نام(?:ت| شما)?\s*(?:چی(?:ه|ه؟|ست)|چیه|چیست)|who\s+are\s+you|what(?:'s|\s+is)\s+your\s+name)\s*[؟?!.]*$/i.test(String(text || '').trim());
   }
+  function intentNorm(text) {
+    // JavaScript \s does not match U+200C (Persian half-space/ZWNJ), so patterns
+    // written with \s silently fail on words like «پی‌دی‌اف» and «نمی‌بینم».
+    // Normalise ZWNJ/ZWSP to a plain space before intent matching only.
+    return String(text || '').replace(/[\u200c\u200b]/g, ' ');
+  }
   function isWorkspaceInventoryQuestion(text) {
-    var t = String(text || '');
+    var t = intentNorm(text);
     return /(?:فضا(?:ی[\\s‌]*کاری)?|workspace|my\\s+workspace)/i.test(t) &&
       /(?:فایل|پرونده|سند|file|document)/i.test(t) &&
       /(?:چند|چه\\s+تعداد|فهرست|لیست|فرمت|پسوند|موجود|دار(?:یم|م|د)|how\\s+many|list|format|extension)/i.test(t);
   }
   function needsWorkspaceTools(text) {
-    var t = String(text || '');
+    // Strip «مورد» so its substring «ورد» cannot masquerade as Microsoft Word.
+    var t = intentNorm(text).replace(/مورد/g, ' ');
     var inventoryAsk = /(?:چند(?:تا|\s*تا|\s+عدد)?|چه\s+تعداد|کدام|چه\s+فایل|فهرست|لیست|فرمت|پسوند|موجود(?:ه|است|ند)?|دار(?:یم|م|د|ند))/i.test(t);
     var workspaceRef = /(?:فضا(?:ی[\s‌]*کاری)?|workspace|این\s+فضا|my\s+workspace)/i.test(t);
     var fileRef = /(?:فایل|پرونده|سند|folder|file|document)/i.test(t);
     if (inventoryAsk && workspaceRef && fileRef) return true;
+    // A bare filename typed on its own (e.g. just «final.docx») refers to the workspace file.
+    if (/^(?:[\w\-\u0600-\u06FF]+\/)*[\w\-\u0600-\u06FF ]+\.(?:docx|pdf|md|txt|json|csv|png|jpe?g|webp|zip|html?|js|py|java|kt|xml|svg)\s*[!.؟?]*$/i.test(t.trim()) && t.trim().length <= 140) return true;
+    // GitHub repo clone/download requests are workspace operations: the result must
+    // land in the visible workspace, not in an ephemeral cloud sandbox.
+    var repoRef = /(?:github\.com\/|ریپو|ریپازیتوری|\brepo(?:sitory)?\b|گیت\s*هاب)/i.test(t);
+    var cloneVerb = /(?:کلون\s*کن|کلونش\s*کن|clone|دانلود\s*کن|download|بگیر|بکش)/i.test(t);
+    if (repoRef && cloneVerb) return true;
+    // «در فضای کاری نمی‌بینمش / هست مجدد بررسی کن» style follow-ups about workspace contents.
+    if (workspaceRef && /(?:نمی\s*بینم|پیدا\s*نمی|قابل\s*مشاهده\s*نیست|وجود\s*ندار|بررسی\s*کن|دوباره\s*ببین|چک\s*کن|هست\s+مجدد)/i.test(t)) return true;
+    if (/\.(?:docx|pdf|md|txt|json|csv)\b/i.test(t) && /(?:بررسی\s*کن|چک\s*کن|دوباره\s*ببین|موجود|هست)/i.test(t)) return true;
     // Common Persian follow-up forms omit the file noun: "در فضای کاری ایجادش کن".
     if (workspaceRef && /(?:ایجاد\s*(?:ش\s*)?کن|بساز(?:ش)?|ذخیره\s*(?:اش|ش)?\s*کن|قرار\s*(?:ش\s*)?بده|بذار|بگذار|قابل\s*مشاهده|موجود|نیست|دانلود)/i.test(t)) return true;
-    var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
-    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove)';
+    var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|ریپو|ریپازیتوری|repository|repo|github|گیت\\s*هاب|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
+    var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove|کلون\\s*کن|clone|دانلود\\s*کن|download)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
   }
   function isWorkspaceFollowUp(text) {
-    return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست)/i.test(String(text || ''));
+    var t = intentNorm(text);
+    var trimmed = t.trim();
+    // A bare filename (or a very short confirmation/check) continues the prior file task.
+    if (/^(?:[\w\-\u0600-\u06FF]+\/)*[\w\-\u0600-\u06FF ]+\.(?:docx|pdf|md|txt|json|csv|png|jpe?g|webp|zip|html?|js|py|java|kt|xml|svg)\s*[!.؟?]*$/i.test(trimmed)) return true;
+    if (trimmed.split(/\s+/).filter(Boolean).length <= 5 && /(?:هست|موجوده|بررسی\s*کن|چک\s*کن|مجدد)/i.test(trimmed)) return true;
+    return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست|نمی\s*بینم|مجدد\s*بررسی|بررسی\s*مجدد|دوباره\s*(?:بررسی|چک|ببین))/i.test(t);
   }
   function workspaceToolIntentContext(text, conversationMessages) {
     var current = String(text || '');
@@ -1495,18 +1533,18 @@
     return current;
   }
   function needsDocumentTools(text) {
-    var t = String(text || '');
+    var t = intentNorm(text).replace(/مورد/g, ' ');
     return /(?:docx|word|pdf|پی\s*دی\s*اف|ورد)/i.test(t) && needsWorkspaceTools(t);
   }
   function canUseWorkspaceTool(text, tool) {
-    var t = workspaceToolIntentContext(text), name = String(tool || '');
+    var t = intentNorm(workspaceToolIntentContext(text)), name = String(tool || '');
     if (!/^(?:ws_|docx_|pdf_)/.test(name)) return true;
     if (!needsWorkspaceTools(t)) return false;
     var docIntent = needsDocumentTools(t);
     var has = function (rx) { return rx.test(t); };
     if (/^(?:docx_|pdf_)/.test(name) && !docIntent) return false;
     if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') {
-      var readIntent = has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش)/i);
+      var readIntent = has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش|بررسی\s*کن|چک\s*کن|ببین|موجود)/i);
       if (name === 'docx_read' && /(?:تبدیل|convert|export|ویرایش|ادیت|اصلاح|بازنویسی|edit|modify)/i.test(t)) return true;
       return readIntent;
     }
@@ -1514,14 +1552,17 @@
     if (name === 'docx_replace') return has(/(?:edit|revise|rewrite|correct|modify|replace|update|ویرایش|ادیت|اصلاح|بازنویسی|بازنویس|دستکاری|اعمال|قالب(?:بندی)?|تجدیدنظر|بازبینی|جایگزین|تغییر|عوض|درست)/i);
     if (name === 'docx_to_pdf') return has(/(?:convert|transform|transcode|reformat|export|save[\s_-]*as|change[\s_-]+format|تبدیل|برگردون|برگردان|خروجی|صادر|فرمت|پی[\s‌]*دی[\s‌]*اف(?:ش)?[\s‌]*کن|pdf(?:ش)?[\s‌]*کن|در(?:بیار|آور))/i);
     if (name === 'pdf_append_page') return has(/(?:append|add|افزودن|اضافه\s*کن).{0,25}(?:page|صفحه)|(?:page|صفحه).{0,25}(?:append|add|افزودن|اضافه\s*کن)/i);
-    if (name === 'ws_new_clone') return has(/(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)/i);
+    if (name === 'ws_new_clone') return has(/(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)|(?:کلون\s*کن|clone|دانلود\s*کن|download).{0,45}(?:ریپو|repo|github|گیت\s*هاب)|(?:ریپو|repo|github).{0,45}(?:کلون\s*کن|clone|دانلود\s*کن|download)/i);
     if (name === 'ws_mkdir') return has(/(?:create|make|بساز|ایجاد|ساخت).{0,30}(?:folder|directory|پوشه)|(?:folder|directory|پوشه).{0,30}(?:create|make|بساز|ایجاد|ساخت)/i);
     if (name === 'ws_share') return has(/(?:share|اشتراک|ارسال\s*برای)/i);
     if (name === 'ws_append') return has(/(?:append|add|افزودن|اضافه|الحاق)/i);
     if (name === 'ws_delete') return has(/(?:delete|remove|حذف)/i);
     if (name === 'ws_move') return has(/(?:move|rename|جابه\s*جا|انتقال|تغییر\s*نام)/i);
     if (name === 'ws_share') return has(/(?:share|اشتراک)/i);
-    if (name === 'ws_list') return has(/(?:list|browse|فهرست|لیست|چه\s+فایل|کدام\s+فایل|چند(?:تا|\s+تا)?\s+فایل|فرمت|پسوند)/i);
+    // Listing the active workspace is read-only and a prerequisite for every other
+    // workspace operation (exact filenames); allow it for any workspace intent.
+    // Write/delete/move operations keep their per-operation verb gates above.
+    if (name === 'ws_list') return true;
     if (name === 'ws_search') return has(/(?:search|find|جستجو|پیدا\s*کن)/i);
     return false;
   }
@@ -1624,7 +1665,7 @@
       'ws_delete {"path":"x"} حذف؛ ' +
       'ws_move {"from":"x","to":"y"} جابه‌جایی؛ ' +
       'ws_search {"query":"..."} جستجو در فایل‌های فضای کاری. ' +
-      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","content":"..."} ساخت DOCX؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل متن DOCX به PDF ساده (بدون تضمین حفظ صفحه‌آرایی/تصاویر/جدول‌ها). همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
+      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","content":"..."} ساخت DOCX؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت/اندازه/بولد/ایتالیک/رنگ، جدول، تصویر، لینک، تراز، فارسی RTL و اندازه/حاشیهٔ صفحه از خود سند). نتیجه faithful/mode/conversionNote برمی‌گرداند؛ mode=text-fallback یعنی نسخهٔ متنی ساده ساخته شده و باید صریح به کاربر گفته شود. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
       searchNote +
       'درخواست خارج از فایل/فضای کاری را عادی پاسخ بده و هیچ ابزار محلی نساز. ابزارهای نوشتن/حذف را فقط با خواستهٔ روشن کاربر اجرا کن. ' + tail;
   }
@@ -1769,8 +1810,8 @@
         return createdDoc.error ? {tool:call.tool,ok:false,error:createdDoc.error} : {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes};
       }
       case 'docx_to_pdf': {
-        var convertedDoc = await nativeCall('docx.toPdf', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath) });
-        return convertedDoc.error ? {tool:call.tool,ok:false,error:convertedDoc.error} : {tool:call.tool,ok:true,path:convertedDoc.path,source:convertedDoc.source,bytes:convertedDoc.bytes};
+        var convertedDoc = await nativeCall('docx.toPdf', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath) }, 150000);
+        return convertedDoc.error ? {tool:call.tool,ok:false,error:convertedDoc.error} : {tool:call.tool,ok:true,path:convertedDoc.path,source:convertedDoc.source,bytes:convertedDoc.bytes,faithful:convertedDoc.faithful===true,mode:convertedDoc.mode||(convertedDoc.faithful===true?'faithful-layout':'text-fallback'),conversionNote:convertedDoc.conversionNote||'',approximations:convertedDoc.approximations||'',paragraphs:convertedDoc.paragraphs,tables:convertedDoc.tables,images:convertedDoc.images};
       }
       case 'docx_replace': {
         var replacedDoc = await nativeCall('docx.replace', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), find:String(args.find || ''), replace:String(args.replace == null ? '' : args.replace) });
@@ -1850,7 +1891,9 @@
     switch (result.tool) {
       case 'docx_read': case 'pdf_read': return 'متن سند خوانده شد: ' + result.path;
       case 'docx_create': case 'pdf_create': return 'سند ساخته شد: ' + result.path;
-      case 'docx_to_pdf': return 'نسخهٔ PDF متنی ساخته شد: ' + result.path + ' (چیدمان پیچیدهٔ DOCX لزوماً حفظ نمی‌شود)';
+      case 'docx_to_pdf': return result.faithful === true || result.mode === 'faithful-layout'
+        ? 'نسخهٔ PDF با حفظ چیدمان ساخته شد: ' + result.path + (result.conversionNote ? ' — ' + result.conversionNote : '')
+        : 'نسخهٔ PDF متنی ساخته شد: ' + result.path + ' (تبدیل دقیق ممکن نشد؛ چیدمان پیچیدهٔ DOCX حفظ نشده است)' + (result.conversionNote ? ' — ' + result.conversionNote : '');
       case 'docx_replace': return 'نسخهٔ Word ویرایش‌شده ذخیره شد: ' + result.path + ' (' + fa(result.replacements || 0) + ' جایگزینی)';
       case 'pdf_append_page': return 'صفحه به نسخهٔ PDF افزوده شد: ' + result.path;
       case 'ws_new_clone': return 'فضای جدید ساخته شد: ' + result.name;
@@ -2640,6 +2683,100 @@
     }).filter(function (c) { return !!c.tool; });
   }
 
+  function resolveDocxTarget(entries, text) {
+    var files = (entries || []).filter(function (e) { return e && !e.dir && /\.docx$/i.test(String(e.path || '')); });
+    if (!files.length) return '';
+    var norm = intentNorm(text);
+    var mentioned = [], m, rx = /([^\s\/\\:*?"<>|]+\.docx(?:\.docx)*)/gi;
+    while ((m = rx.exec(norm)) !== null) mentioned.push(m[1]);
+    function baseName(path) { return String(path || '').split('/').pop() || ''; }
+    function stemOf(name) { return String(name || '').replace(/\.docx(?:\.docx)*$/i, ''); }
+    var i, v, f;
+    for (i = 0; i < mentioned.length; i++) {
+      var variants = [mentioned[i], mentioned[i].replace(/(?:\.docx)+$/i, '.docx')];
+      for (v = 0; v < variants.length; v++) {
+        var want = String(variants[v]).toLowerCase();
+        for (f = 0; f < files.length; f++) {
+          if (baseName(files[f].path).toLowerCase() === want || String(files[f].path).toLowerCase() === want) return String(files[f].path);
+        }
+      }
+    }
+    for (i = 0; i < mentioned.length; i++) {
+      var wantStem = stemOf(mentioned[i]).toLowerCase();
+      for (f = 0; f < files.length; f++) {
+        if (stemOf(baseName(files[f].path)).toLowerCase() === wantStem) return String(files[f].path);
+      }
+    }
+    if (files.length === 1) return String(files[0].path);
+    return '';
+  }
+
+  function parseGithubRepoRequest(text) {
+    var t = intentNorm(text);
+    if (!/(?:کلون\s*کن|کلونش\s*کن|clone|دانلود\s*کن|download)/i.test(t)) return null;
+    var m = t.match(/github\.com\/([A-Za-z0-9_.\-]+)\/([A-Za-z0-9_.\-]+)/i);
+    if (!m) return null;
+    var repo = m[2].replace(/\.git$/i, '');
+    if (!m[1] || !repo) return null;
+    return { owner: m[1], repo: repo };
+  }
+
+  var CLONE_TEXT_EXTS = Object.create(null);
+  ('md txt json js ts jsx tsx java kt kts py rb php go rs c h cpp hpp cs html htm css scss xml xsl svg yml yaml toml ini cfg conf properties gradle sh bash zsh sql csv tsv tex lua pl r swift m mm dart vue svelte map css js').split(' ').forEach(function (e) { CLONE_TEXT_EXTS[e] = true; });
+  function isTextClonePath(path) {
+    var base = String(path || '').split('/').pop() || '';
+    if (!base) return false;
+    if (/^(Dockerfile|LICENSE|LICENCE|README|Makefile|Gemfile|Rakefile|Vagrantfile|gradlew)$/i.test(base)) return true;
+    if (base.charAt(0) === '.') return true;
+    if (base.indexOf('.') < 0) return true;
+    return !!CLONE_TEXT_EXTS[base.slice(base.lastIndexOf('.') + 1).toLowerCase()];
+  }
+
+  async function deterministicRepoClone(req, cloneId) {
+    var owner = String(req.owner || ''), repo = String(req.repo || '');
+    var headers = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Fmodel' };
+    var enc = encodeURIComponent;
+    var infoRes = await transmit({ url: 'https://api.github.com/repos/' + enc(owner) + '/' + enc(repo), init: { method: 'GET', headers: headers } }, 20000);
+    if (!infoRes.ok) throw new Error('GitHub API برای «' + owner + '/' + repo + '» پاسخ HTTP ' + infoRes.status + ' داد (علت محتمل: محدودیت نرخ GitHub برای درخواست بدون توکن — ۶۰ درخواست در ساعت برای هر IP — یا خصوصی‌بودن ریپو).');
+    var branch = 'main';
+    try { branch = (JSON.parse(infoRes.text || '{}') || {}).default_branch || 'main'; } catch (e) { /* keep default */ }
+    var treeRes = await transmit({ url: 'https://api.github.com/repos/' + enc(owner) + '/' + enc(repo) + '/git/trees/' + enc(branch) + '?recursive=1', init: { method: 'GET', headers: headers } }, 30000);
+    if (!treeRes.ok) throw new Error('GitHub Trees API پاسخ HTTP ' + treeRes.status + ' داد.');
+    var treeData;
+    try { treeData = JSON.parse(treeRes.text || '{}'); } catch (e) { throw new Error('پاسخ GitHub Trees API معتبر نبود.'); }
+    var blobs = (treeData.tree || []).filter(function (x) { return x && x.type === 'blob' && x.path; });
+    var prefix = repo.replace(/[^\w.\-]+/g, '-') + '/';
+    var written = 0, totalChars = 0, skipped = [], renamedHidden = [];
+    var MAX_FILES = 200, MAX_FILE_CHARS = 512 * 1024, MAX_TOTAL_CHARS = 8 * 1024 * 1024;
+    var attempted = 0, overLimitNoted = false;
+    for (var i = 0; i < blobs.length; i++) {
+      var path = String(blobs[i].path);
+      if (attempted >= MAX_FILES) {
+        if (!overLimitNoted) { skipped.push('…و ' + (blobs.length - i) + ' فایل دیگر (سقف ' + MAX_FILES + ' فایل برای هر کلون)'); overLimitNoted = true; }
+        continue;
+      }
+      attempted++;
+      if (!isTextClonePath(path)) { skipped.push(path); continue; }
+      var declared = Number(blobs[i].size || 0);
+      if (declared > MAX_FILE_CHARS) { skipped.push(path + ' (حجم ' + declared + ')'); continue; }
+      if (totalChars >= MAX_TOTAL_CHARS) { skipped.push(path + ' (سقف حجم کل کلون)'); continue; }
+      var rawUrl = 'https://raw.githubusercontent.com/' + enc(owner) + '/' + enc(repo) + '/' + enc(branch) + '/' + path.split('/').map(enc).join('/');
+      var got;
+      try { got = await transmit({ url: rawUrl, init: { method: 'GET', headers: { 'User-Agent': 'Fmodel' } } }, 20000); }
+      catch (e) { skipped.push(path); continue; }
+      if (!got.ok) { skipped.push(path); continue; }
+      var content = String(got.text || '');
+      if (content.indexOf('\u0000') >= 0) { skipped.push(path + ' (باینری)'); continue; }
+      var outPath = prefix + path.split('/').map(function (seg) { return seg.charAt(0) === '.' && seg.length > 1 ? '_' + seg.slice(1) : seg; }).join('/');
+      if (outPath !== prefix + path) renamedHidden.push(path + ' → ' + outPath);
+      totalChars += content.length;
+      var wr = await nativeCall('fs.write', { id: cloneId, path: outPath, content: content, append: false });
+      if (wr && wr.error) { skipped.push(path + ' (' + String(wr.error).slice(0, 80) + ')'); continue; }
+      written++;
+    }
+    return { owner: owner, repo: repo, branch: branch, folder: prefix, written: written, totalFiles: blobs.length, truncated: !!treeData.truncated, totalChars: totalChars, skipped: skipped.slice(0, 30), skippedCount: skipped.length, renamedHidden: renamedHidden.slice(0, 10) };
+  }
+
   /** Runs the multi-round loop: deterministic sandbox Bash + model answer → tool execution → continue. */
   async function runChatLoop(userText, attachedImage, onTool, onPartial) {
     var MAX_ROUNDS = 8;
@@ -2709,26 +2846,100 @@
       return { ok: true, answer: 'تصویر ساخته شد.', images: [generated.image], mode: state.mode, codes: [], notebooks: [], serverTools: [], toolRecords: turnToolRecords };
     }
 
-    // Inventory questions are executed by the app itself. Most chat endpoints do not
-    // receive native tool schemas, so relying on the model to invent ws_list fails.
-    if (isWorkspaceInventoryQuestion(userText)) {
-      if (!state.clone || !state.clone.id) return { ok: false, error: 'فضای کاری فعالی برای فهرست‌کردن پیدا نشد.', toolRecords: turnToolRecords };
-      onTool('در حال خواندن فهرست فایل‌های فضای کاری…', true);
-      logDiagnostic('workspace-access-start', { operation: 'fs.list', scope: 'active-clone-root', depth: 5, source: 'app-deterministic-inventory-route' });
-      var inventoryStartedAt = Date.now();
-      var inventory = await nativeCall('fs.list', { id: state.clone.id, path: '', depth: 5 });
-      if (inventory.error) {
-        logDiagnostic('workspace-access-error', { operation: 'fs.list', scope: 'active-clone-root', elapsedMs: Date.now() - inventoryStartedAt, error: inventory.error, reason: 'native bridge or workspace store returned error' });
-        return { ok: false, error: inventory.error, toolRecords: turnToolRecords };
+    // Workspace inventory is executed deterministically by the app whenever the
+    // request has workspace intent (not only for explicit inventory questions):
+    // models must see the exact file paths instead of guessing them.
+    var deterministicInventory = null;
+    var wantsDeterministicInventory = isWorkspaceInventoryQuestion(userText) || needsWorkspaceTools(toolIntentText);
+    if (wantsDeterministicInventory) {
+      if (!state.clone || !state.clone.id) {
+        if (isWorkspaceInventoryQuestion(userText)) return { ok: false, error: 'فضای کاری فعالی برای فهرست‌کردن پیدا نشد.', toolRecords: turnToolRecords };
+        transcript += '\n[فضای کاری] فضای فعالی برای فهرست‌کردن در دسترس نیست؛ وانمود نکن فایلی دیده‌ای.';
+      } else {
+        onTool('در حال خواندن فهرست فایل‌های فضای کاری…', true);
+        logDiagnostic('workspace-access-start', { operation: 'fs.list', scope: 'active-clone-root', depth: 5, source: 'app-deterministic-inventory-route' });
+        var inventoryStartedAt = Date.now();
+        var inventory = await nativeCall('fs.list', { id: state.clone.id, path: '', depth: 5 });
+        if (inventory.error) {
+          logDiagnostic('workspace-access-error', { operation: 'fs.list', scope: 'active-clone-root', elapsedMs: Date.now() - inventoryStartedAt, error: inventory.error, reason: 'native bridge or workspace store returned error' });
+          if (isWorkspaceInventoryQuestion(userText)) return { ok: false, error: inventory.error, toolRecords: turnToolRecords };
+          transcript += '\n[فضای کاری] خواندن فهرست فایل‌ها ناموفق بود: ' + String(inventory.error) + '؛ وانمود نکن فایلی دیده‌ای.';
+        } else {
+          var inventoryRows = (inventory.entries || []).slice(0, 200).map(function (e) {
+            return { path: e.path, dir: !!e.dir, bytes: e.bytes };
+          });
+          deterministicInventory = inventoryRows;
+          logDiagnostic('workspace-access-success', { operation: 'fs.list', scope: 'active-clone-root', elapsedMs: Date.now() - inventoryStartedAt, entriesReturned: (inventory.entries || []).length, entriesPassedToModel: inventoryRows.length, truncated: (inventory.entries || []).length > inventoryRows.length, contentsIncludedInModelContext: true });
+          turnToolRecords.push({ tool: 'ws_list', ok: true, path: '(inventory)', deterministic: true });
+          transcript += '\n[فهرست واقعی فایل‌های فضای کاری فعال از ابزار داخلی اپ — مسیرها دقیق هستند و نام فایل را باید عیناً از همین فهرست برداری؛ حدس نزن و پسوند را تکرار نکن]\n' + JSON.stringify({ total: inventoryRows.length, entries: inventoryRows }) +
+            '\nپاسخ را به زبان کاربر بده؛ تعداد فایل‌ها را جدا از پوشه‌ها بشمار و پسوند/فرمت فایل‌ها را از مسیرها مشخص کن. اگر فهرست خالی است صریح بگو.';
+          onTool('فهرست فضای کاری دریافت شد', true);
+        }
       }
-      var inventoryRows = (inventory.entries || []).slice(0, 200).map(function (e) {
-        return { path: e.path, dir: !!e.dir, bytes: e.bytes };
-      });
-      logDiagnostic('workspace-access-success', { operation: 'fs.list', scope: 'active-clone-root', elapsedMs: Date.now() - inventoryStartedAt, entriesReturned: (inventory.entries || []).length, entriesPassedToModel: inventoryRows.length, truncated: (inventory.entries || []).length > inventoryRows.length, contentsIncludedInModelContext: true });
-      turnToolRecords.push({ tool: 'ws_list', ok: true, path: '(inventory)' });
-      transcript += '\n[فهرست واقعی فضای کاری از ابزار داخلی اپ]\n' + JSON.stringify({ total: inventoryRows.length, entries: inventoryRows }) +
-        '\nپاسخ را به زبان کاربر بده؛ تعداد فایل‌ها را جدا از پوشه‌ها بشمار و پسوند/فرمت فایل‌ها را از مسیرها مشخص کن. اگر فهرست خالی است صریح بگو.';
-      onTool('فهرست فضای کاری دریافت شد', true);
+    }
+
+    // Deterministic GitHub repo clone into the ACTIVE workspace. A bash `git clone`
+    // in the cloud sandbox lands in ephemeral /tmp and is invisible on the phone,
+    // so the app itself downloads the repo files into <repo>/… of this workspace.
+    var ghRepo = parseGithubRepoRequest(toolIntentText) || parseGithubRepoRequest(userText);
+    if (ghRepo && state.clone && state.clone.id) {
+      onTool('در حال کلون‌کردن «' + ghRepo.repo + '» به فضای کاری…', true);
+      logDiagnostic('repo-clone-start', { owner: ghRepo.owner, repo: ghRepo.repo, source: 'app-deterministic-github-api', targetScope: 'active-workspace/' + ghRepo.repo + '/' });
+      var repoStartedAt = Date.now();
+      try {
+        var repoResult = await deterministicRepoClone(ghRepo, state.clone.id);
+        logDiagnostic(repoResult.written ? 'repo-clone-success' : 'repo-clone-error', { owner: ghRepo.owner, repo: ghRepo.repo, branch: repoResult.branch, elapsedMs: Date.now() - repoStartedAt, filesWritten: repoResult.written, totalFiles: repoResult.totalFiles, skippedCount: repoResult.skippedCount, truncated: repoResult.truncated });
+        turnToolRecords.push({ tool: 'repo_clone', ok: repoResult.written > 0, error: repoResult.written ? '' : 'هیچ فایلی نوشته نشد', path: repoResult.folder, deterministic: true });
+        transcript += '\n[کلون ریپو توسط خود اپ به فضای کاری فعال انجام شد]\n' + JSON.stringify(repoResult) +
+          '\nبه کاربر بگو فایل‌های ریپو در پوشهٔ «' + repoResult.folder + '» در فضای کاری فعال قرار گرفتند و تعداد فایل‌های نوشته‌شده/ردشده را بگو؛ وانمود نکن در /tmp گوشی است.';
+        onTool(repoResult.written ? ('ریپو در فضای کاری کلون شد: ' + repoResult.folder) : 'کلون ریپو فایلی ننوشت', repoResult.written > 0);
+      } catch (repoErr) {
+        var repoErrText = String((repoErr && repoErr.message) || repoErr);
+        logDiagnostic('repo-clone-error', { owner: ghRepo.owner, repo: ghRepo.repo, elapsedMs: Date.now() - repoStartedAt, error: repoErrText });
+        turnToolRecords.push({ tool: 'repo_clone', ok: false, error: repoErrText, deterministic: true });
+        transcript += '\n[کلون ریپو به فضای کاری ناموفق بود] ' + repoErrText + '\nوانمود نکن کلون انجام شده است؛ محدودیت را به کاربر بگو.';
+        onTool('کلون ریپو ناموفق بود', false);
+      }
+    }
+
+    // Deterministic DOCX->PDF: resolve the real file from the fetched inventory
+    // instead of trusting the model to guess the path (it previously invented
+    // «Final.docx.docx»). The model is informed via transcript afterwards.
+    if (deterministicInventory && canUseWorkspaceTool(toolIntentText, 'docx_to_pdf')) {
+      var docxTarget = resolveDocxTarget(deterministicInventory, toolIntentText);
+      var docxFilesNow = deterministicInventory.filter(function (e) { return !e.dir && /\.docx$/i.test(String(e.path || '')); }).map(function (e) { return e.path; });
+      if (docxTarget) {
+        var pdfOutput = docxTarget.replace(/\.docx$/i, '.pdf');
+        var pdfExists = deterministicInventory.some(function (e) { return !e.dir && String(e.path || '').toLowerCase() === pdfOutput.toLowerCase(); });
+        if (pdfExists) pdfOutput = docxTarget.replace(/\.docx$/i, '-converted.pdf');
+        var docxConfirmText = 'مدل/اپ می‌خواهد فایل Word را به PDF تبدیل کند.\nمسیر ورودی: ' + docxTarget + '\nخروجی: ' + pdfOutput + '\nاجازه می‌دهی؟';
+        if (typeof window.confirm !== 'function' || !window.confirm(docxConfirmText)) {
+          logDiagnostic('tool-execution-skipped', { tool: 'docx_to_pdf', deterministic: true, reason: 'user-denied-or-confirmation-unavailable', sideEffectExecuted: false });
+          turnToolRecords.push({ tool: 'docx_to_pdf', ok: false, denied: true, error: 'user-denied', path: docxTarget, deterministic: true });
+          transcript += '\n[تبدیل DOCX به PDF اجرا نشد چون اجازهٔ اجرا داده نشد؛ فایل ورودی «' + docxTarget + '» در فضای کاری موجود است.]';
+          onTool('تبدیل Word به PDF لغو شد؛ اجازه داده نشد.', false);
+        } else {
+          logDiagnostic('tool-execution-start', { tool: 'docx_to_pdf', deterministic: true, executionBoundary: 'Fmodel app/native bridge', workspaceScope: 'active clone only', argumentKeys: ['path', 'outputPath'] });
+          var docxStartedAt = Date.now();
+          var converted = await nativeCall('docx.toPdf', { id: state.clone.id, path: docxTarget, outputPath: pdfOutput }, 150000);
+          if (converted.error) {
+            logDiagnostic('tool-execution-error', { tool: 'docx_to_pdf', deterministic: true, elapsedMs: Date.now() - docxStartedAt, error: converted.error, failureLayer: 'workspace/native-bridge/tool' });
+            turnToolRecords.push({ tool: 'docx_to_pdf', ok: false, error: converted.error, path: pdfOutput, deterministic: true });
+            transcript += '\n[تبدیل DOCX به PDF ناموفق بود] ' + String(converted.error) + '\nوانمود نکن PDF ساخته شده است.';
+            onTool('تبدیل Word به PDF ناموفق بود', false);
+          } else {
+            var convertedOk = { tool: 'docx_to_pdf', ok: true, path: converted.path || pdfOutput, source: converted.source || docxTarget, bytes: converted.bytes, faithful: converted.faithful === true, mode: converted.mode || (converted.faithful === true ? 'faithful-layout' : 'text-fallback'), conversionNote: converted.conversionNote || '', approximations: converted.approximations || '' };
+            logDiagnostic('tool-execution-success', { tool: 'docx_to_pdf', deterministic: true, elapsedMs: Date.now() - docxStartedAt, ok: true, toolExchange: JSON.stringify({ path: docxTarget, outputPath: pdfOutput, result: convertedOk }) });
+            turnToolRecords.push({ tool: 'docx_to_pdf', ok: true, error: '', path: convertedOk.path, deterministic: true, mode: convertedOk.mode, faithful: convertedOk.faithful });
+            transcript += '\n[تبدیل DOCX به PDF توسط خود اپ انجام شد]\n' + JSON.stringify(convertedOk) + '\n[تبدیل انجام شده است؛ دوباره docx_to_pdf اجرا نکن و نتیجه را به کاربر اعلام کن. اگر mode=text-fallback است صریح بگو تبدیل دقیق ممکن نشد و نسخهٔ متنی ساخته شده؛ اگر faithful است بگو چیدمان حفظ شده است.]';
+            onTool(toolSummary(convertedOk), true);
+            if (state.activeView === 'files') await renderFiles();
+            if (state.activeView === 'storage') await renderStorage();
+          }
+        }
+      } else if (docxFilesNow.length) {
+        transcript += '\n[تبدیل DOCX به PDF] نام فایل مشخص‌شده در فهرست واقعی فضای کاری پیدا نشد؛ فایل‌های DOCX موجود دقیقاً این‌ها هستند: ' + JSON.stringify(docxFilesNow) + '\nبر اساس همین فهرست دقیق پاسخ بده؛ وانمود نکن تبدیل انجام شده است.';
+      }
     }
 
     if (searchPlan.needed) {
@@ -2819,7 +3030,8 @@
           // sl1/sl2/sl3 (legacy AAICL Worker): both native tool metadata and the
           // textual aaicl-tool contract are sent, so GLM-4.7-Flash can reach
           // Fmodel local tools and the cloud Bash sandbox.
-          var legacyBody = { message: builtMessage, history: history, mode: state.mode };
+          var legacyMessage = '[دستور ابزار اپ Fmodel — مهم] سرور AAICL ابزارهای مشتری را نادیده می‌گیرد؛ برای عملیات فایل/Bash فقط دقیقاً یک بلوک aaicl-tool مطابق قرارداد داخل پیام بفرست و اپ آن را اجرا می‌کند. عملیات انجام‌نشده را انجام‌شده اعلام نکن.\n' + builtMessage;
+          var legacyBody = { message: legacyMessage, history: history, mode: state.mode };
           if (useNative) { legacyBody.tools = nativeToolSchemas(toolsForModel); legacyBody.tool_choice = 'auto'; nativeOffered = toolsForModel; }
           requestSpec = { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers, body: JSON.stringify(legacyBody) } };
         }
@@ -4424,6 +4636,11 @@
       performanceMemory: performanceMemory,
       toolRecordSummary: toolRecordSummary,
       buildDiagnosticReport: buildDiagnosticReport,
+      parseGithubRepoRequest: parseGithubRepoRequest,
+      resolveDocxTarget: resolveDocxTarget,
+      deterministicRepoClone: deterministicRepoClone,
+      isTextClonePath: isTextClonePath,
+      intentNorm: intentNorm,
       logDiagnostic: logDiagnostic,
       persistDiagnosticsIfAvailable: persistDiagnosticsIfAvailable,
       getModels: function () { return config.models.slice(); },
