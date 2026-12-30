@@ -1482,9 +1482,13 @@
   }
   function isWorkspaceInventoryQuestion(text) {
     var t = intentNorm(text);
-    return /(?:فضا(?:ی[\\s‌]*کاری)?|workspace|my\\s+workspace)/i.test(t) &&
-      /(?:فایل|پرونده|سند|file|document)/i.test(t) &&
-      /(?:چند|چه\\s+تعداد|فهرست|لیست|فرمت|پسوند|موجود|دار(?:یم|م|د)|how\\s+many|list|format|extension)/i.test(t);
+    var workspaceRef = /(?:فضا(?:ی[\s\u200c]*کاری)?|workspace|my\s+workspace)/i.test(t);
+    if (!workspaceRef) return false;
+    // «در فضای کاری چی داریم؟» omits the word فایل entirely (checkpoint 40).
+    var whatAsk = /(?:چی\s+داریم|چی\s+هست|چه\s+چیزی|چیا|چی\s+توش)/i.test(t);
+    var fileRef = /(?:فایل|پرونده|سند|file|document)/i.test(t);
+    if (!fileRef && !whatAsk) return false;
+    return /(?:چند|چه\s+تعداد|فهرست|لیست|فرمت|پسوند|موجود|دار(?:یم|م|د)|چی\s+داریم|چی\s+هست|چه\s+چیزی|how\s+many|list|format|extension)/i.test(t);
   }
   function needsWorkspaceTools(text) {
     // Strip «مورد» so its substring «ورد» cannot masquerade as Microsoft Word.
@@ -1505,6 +1509,11 @@
     if (/\.(?:docx|pdf|md|txt|json|csv)\b/i.test(t) && /(?:بررسی\s*کن|چک\s*کن|دوباره\s*ببین|موجود|هست)/i.test(t)) return true;
     // Common Persian follow-up forms omit the file noun: "در فضای کاری ایجادش کن".
     if (workspaceRef && /(?:ایجاد\s*(?:ش\s*)?کن|بساز(?:ش)?|ذخیره\s*(?:اش|ش)?\s*کن|قرار\s*(?:ش\s*)?بده|بذار|بگذار|قابل\s*مشاهده|موجود|نیست|دانلود)/i.test(t)) return true;
+    // «در فضای کاری چی داریم؟» — inventory asks without the word فایل (checkpoint 40).
+    if (workspaceRef && /(?:چی\s+داریم|چی\s+هست|چه\s+چیزی|چیا|چی\s+توش|چی\s+داخلش)/i.test(t)) return true;
+    // Reading/explaining a named document with colloquial verbs («بخونش و توضیح
+    // بده»، «داخلش چیه») — formal «بخوان» never matched «بخون» (checkpoint 40).
+    if (/\.(?:docx|pdf)\b/i.test(t) && /(?:بخون|بخوان|توضیح|نشون|داخلش|محتواش|متنش|خلاصه|شرح|بگو\s*چی)/i.test(t)) return true;
     // Complaints about a blank/unreadable output file are workspace work too:
     // a PDF that is white/empty must fetch the inventory and re-convert.
     if (/(?:فایل|سند|pdf|پی\s*دی\s*اف|docx|word|ورد)/i.test(t) && /(?:سفید|خالی|دیده\s*نمیشه|دیده\s*نمی.?شه|هیچی\s*(?:توش|داخلش)|باز\s*نمی|مشاهده\s*نیست|دانلود)/i.test(t)) return true;
@@ -1518,6 +1527,7 @@
     // A bare filename (or a very short confirmation/check) continues the prior file task.
     if (/^(?:[\w\-\u0600-\u06FF]+\/)*[\w\-\u0600-\u06FF ]+\.(?:docx|pdf|md|txt|json|csv|png|jpe?g|webp|zip|html?|js|py|java|kt|xml|svg)\s*[!.؟?]*$/i.test(trimmed)) return true;
     if (trimmed.split(/\s+/).filter(Boolean).length <= 5 && /(?:هست|موجوده|بررسی\s*کن|چک\s*کن|مجدد)/i.test(trimmed)) return true;
+    if (/(?:بخونش|بخون(?:ه)?\s*(?:و\s*)?توضیح|توضیح\s*بده|داخلش\s*چیه|محتواش\s*چیه|بگو\s*چی\s*(?:توش|داخلش)|چی\s*داخلشه)/i.test(t)) return true;
     return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست|نمی\s*بینم|مجدد\s*بررسی|بررسی\s*مجدد|دوباره\s*(?:بررسی|چک|ببین)|سفید(?:ه|ی)?\s*(?:بود|شد|هست)?|بازم?\s+سفید|خالی(?:ه|ست)?|هیچی\s*(?:توش|داخلش|درش)|چیزی\s*(?:توش\s*)?دیده\s*نمیشه|دیده\s*نمیشه|دیده\s*نمی.?شه|باز\s*نمی.?شه|مشاهده\s*نیست|دانلود\s*نمی.?شه|چیزی\s*واسه\s*دانلود)/i.test(t);
   }
   function workspaceToolIntentContext(text, conversationMessages) {
@@ -1550,7 +1560,7 @@
     var has = function (rx) { return rx.test(t); };
     if (/^(?:docx_|pdf_)/.test(name) && !docIntent) return false;
     if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') {
-      var readIntent = has(/(?:read|open|extract|show|بخوان|باز\s*کن|استخراج|نمایش|بررسی\s*کن|چک\s*کن|ببین|موجود)/i);
+            var readIntent = has(/(?:read|open|extract|show|بخوان|بخون|توضیح|نشون|داخلش|محتواش|متنش|خلاصه|شرح|باز\s*کن|استخراج|نمایش|بررسی\s*کن|چک\s*کن|ببین|موجود|بگو\s*چی)/i);
       if (name === 'docx_read' && /(?:تبدیل|convert|export|ویرایش|ادیت|اصلاح|بازنویسی|edit|modify)/i.test(t)) return true;
       return readIntent;
     }
@@ -2814,6 +2824,7 @@
     var callHistory = [];
     var turnToolRecords = [];
     var deterministicDocxOk = null;
+    var deterministicReadResults = {};
     var allowedToolNames = allowedToolsFor(null, { intentText: toolIntentText, allowWebSearch: searchPlan.needed, allowRag: mediaModelAllowed() && !!fmodelSettings().rag.endpoint });
     logDiagnostic('turn-plan', {
       access: modelAppAccess(userText, searchPlan, searchState, null, allowedToolNames),
@@ -2974,6 +2985,62 @@
         }
       } else if (docxFilesNow.length) {
         transcript += '\n[تبدیل DOCX به PDF] نام فایل مشخص‌شده در فهرست واقعی فضای کاری پیدا نشد؛ فایل‌های DOCX موجود دقیقاً این‌ها هستند: ' + JSON.stringify(docxFilesNow) + '\nبر اساس همین فهرست دقیق پاسخ بده؛ وانمود نکن تبدیل انجام شده است.';
+      }
+    }
+
+    // Deterministic document read (checkpoint 40): when the user asks to read or
+    // explain a DOCX/PDF in the workspace, the app itself extracts the real text
+    // and puts it in front of the model. Previously the model tried to "read"
+    // via cloud-sandbox Bash (which cannot see phone files) and fabricated text.
+    var readAskNorm = intentNorm(userText);
+    if (deterministicInventory && /(?:بخون|بخوان|توضیح|نشون\s*بده|داخلش|محتواش|متنش|خلاصه|شرح|read|show)/i.test(readAskNorm)) {
+      var readKind = '';
+      var mentionsPdf = /\.pdf\b/i.test(toolIntentText);
+      var mentionsDocx = /\.docx\b/i.test(toolIntentText);
+      if (canUseWorkspaceTool(toolIntentText, 'docx_read') && (mentionsDocx || !mentionsPdf)) readKind = 'docx';
+      else if (canUseWorkspaceTool(toolIntentText, 'pdf_read')) readKind = 'pdf';
+      else if (canUseWorkspaceTool(toolIntentText, 'docx_read')) readKind = 'docx';
+      if (readKind) {
+        var readToolName = readKind === 'docx' ? 'docx_read' : 'pdf_read';
+        var readTarget = '';
+        if (readKind === 'docx') {
+          readTarget = resolveDocxTarget(deterministicInventory, toolIntentText);
+        } else {
+          var pdfFilesForRead = deterministicInventory.filter(function (e) { return !e.dir && /\.pdf$/i.test(String(e.path || '')); });
+          var pdfMentioned = [], pdfM, pdfRx = /([^\s\/\\:*?"<>|]+\.pdf(?:\.pdf)*)/gi;
+          var pdfNormText = intentNorm(toolIntentText);
+          while ((pdfM = pdfRx.exec(pdfNormText)) !== null) pdfMentioned.push(pdfM[1]);
+          for (var pi = 0; pi < pdfMentioned.length && !readTarget; pi++) {
+            var pdfWant = String(pdfMentioned[pi]).replace(/\.pdf(?:\.pdf)*$/i, '.pdf').toLowerCase();
+            for (var pj = 0; pj < pdfFilesForRead.length; pj++) {
+              var pdfBase = String(pdfFilesForRead[pj].path || '').split('/').pop().toLowerCase();
+              if (pdfBase === pdfWant || String(pdfFilesForRead[pj].path || '').toLowerCase() === pdfWant) { readTarget = String(pdfFilesForRead[pj].path); break; }
+            }
+          }
+          if (!readTarget && pdfFilesForRead.length === 1) readTarget = String(pdfFilesForRead[0].path);
+        }
+        if (readTarget) {
+          logDiagnostic('tool-execution-start', { tool: readToolName, deterministic: true, executionBoundary: 'Fmodel app/native bridge', workspaceScope: 'active clone only', argumentKeys: ['path'] });
+          var readStartedAt = Date.now();
+          var readNative = await nativeCall(readKind === 'docx' ? 'docx.read' : 'pdf.read', { id: state.clone.id, path: readTarget });
+          if (readNative.error) {
+            logDiagnostic('tool-execution-error', { tool: readToolName, deterministic: true, elapsedMs: Date.now() - readStartedAt, error: readNative.error, failureLayer: 'workspace/native-bridge/tool' });
+            turnToolRecords.push({ tool: readToolName, ok: false, error: readNative.error, path: readTarget, deterministic: true });
+            transcript += '\n[خواندن فایل توسط اپ ناموفق بود] ' + String(readNative.error) + '\nوانمود نکن متن فایل را خوانده‌ای.';
+            onTool('خواندن فایل ناموفق بود', false);
+          } else {
+            var fullReadText = String(readNative.text || '');
+            var shownReadText = fullReadText.slice(0, 14000);
+            deterministicReadResults[readToolName] = { tool: readToolName, path: readTarget, text: shownReadText };
+            turnToolRecords.push({ tool: readToolName, ok: true, error: '', path: readTarget, deterministic: true });
+            logDiagnostic('tool-execution-success', { tool: readToolName, deterministic: true, elapsedMs: Date.now() - readStartedAt, ok: true, toolExchange: JSON.stringify({ path: readTarget, chars: fullReadText.length, truncated: fullReadText.length > shownReadText.length }) });
+            transcript += '\n[متن واقعی فایل «' + readTarget + '» توسط خود اپ خوانده شد]\n' + shownReadText + '\n[فقط بر اساس همین متن واقعی توضیح بده؛ چیزی بیرون از این متن به فایل نسبت نده و ادعا نکن ابزار دیگری فایل را خوانده است.]';
+            onTool('متن فایل خوانده شد: ' + readTarget, true);
+          }
+        } else {
+          var readCandidates = deterministicInventory.filter(function (e) { return !e.dir && (readKind === 'docx' ? /\.docx$/i : /\.pdf$/i).test(String(e.path || '')); }).map(function (e) { return e.path; });
+          if (readCandidates.length) transcript += '\n[خواندن سند] نام فایل مشخص‌شده در فهرست واقعی پیدا نشد؛ فایل‌های موجود دقیقاً این‌ها هستند: ' + JSON.stringify(readCandidates) + '\nبر اساس همین فهرست دقیق پاسخ بده؛ وانمود نکن فایل خوانده شده است.';
+        }
       }
     }
 
@@ -3249,7 +3316,9 @@
         executionBoundary: call.tool === 'bash' ? 'cloud Bash sandbox (isolated from phone)' : 'Fmodel app/native bridge',
         workspaceScope: isWorkspaceCall ? 'active clone only' : 'isolated service tool',
         argumentKeys: Object.keys(call.args || {}) });
-      var result = await execLocalTool(call, state.clone.id);
+      var cachedDeterministicRead = (call.tool === 'docx_read' || call.tool === 'pdf_read') ? deterministicReadResults[call.tool] : null;
+      if (cachedDeterministicRead) logDiagnostic('tool-execution-skipped', { toolEventId: toolEventId, tool: call.tool, deterministic: true, reason: 'already-read-deterministically-this-turn', path: cachedDeterministicRead.path });
+      var result = cachedDeterministicRead ? { tool: call.tool, ok: true, path: cachedDeterministicRead.path, text: cachedDeterministicRead.text } : await execLocalTool(call, state.clone.id);
       if (result.ok && /^(?:ws_write|ws_append|ws_share|docx_create|docx_replace|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
         if (state.activeView === 'files') await renderFiles();
         if (state.activeView === 'storage') await renderStorage();

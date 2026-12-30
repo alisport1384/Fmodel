@@ -674,5 +674,127 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_to_pdf' && !r.ok).length, 0, 'no failed docx_to_pdf record from the mangled repeat');
   });
 
+
+  await test('checkpoint 40: colloquial read/inventory phrasings are workspace intent', () => {
+    assert.strictEqual(app.isWorkspaceInventoryQuestion('در فضای کاری چی داریم'), true, 'inventory ask without the word فایل');
+    assert.strictEqual(app.needsWorkspaceTools('در فضای کاری چی داریم'), true, 'چی داریم is workspace work');
+    assert.strictEqual(app.needsWorkspaceTools('فایل final.docx رو بخون و توضیح بده'), true, 'بخون/توضیح with a named docx is workspace work');
+    assert.strictEqual(app.canUseWorkspaceTool('فایل final.docx رو بخون و توضیح بده', 'docx_read'), true, 'docx_read allowed for بخون/توضیح');
+    const prior = [{ role: 'user', content: 'فایل final.docx رو بخون و توضیح بده' }, { role: 'assistant', content: 'خواندم.' }];
+    const expanded = app.workspaceToolIntentContext('بخونش و توضیح بده چی فهمیدی', prior);
+    assert.ok(expanded.includes('final.docx'), 'pronoun بخونش inherits the named file: ' + expanded);
+  });
+
+  await test('sendMessage answers «در فضای کاری چی داریم» deterministically without the model', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const prevNativeCall = window.AAICLNative.call;
+    let modelCalls = 0;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelCalls++;
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'مدل نباید فراخوانی شود' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('در فضای کاری چی داریم', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(modelCalls, 0, 'model not consulted');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.ok(last.content.includes('final.docx'), 'exact filename answered: ' + last.content);
+  });
+
+  await test('sendMessage deterministically reads the DOCX and injects its real text', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const docxReadCalls = [];
+    const modelBodies = [];
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.read') { docxReadCalls.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path, text: 'متن واقعی و منحصربه‌فرد فایل: موشوکو و روکس دربارهٔ جادو حرف می‌زنند.' }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelBodies.push(JSON.parse(params.body));
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'سند دربارهٔ جادو است.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('فایل final.docx رو بخون و توضیح بده', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(docxReadCalls.length, 1, 'app executed docx.read deterministically');
+    assert.strictEqual(docxReadCalls[0].path, 'final.docx');
+    const sentText = JSON.stringify(modelBodies[0].messages || []);
+    assert.ok(sentText.includes('متن واقعی فایل'), 'model received the real extracted text');
+    assert.ok(sentText.includes('موشوکو و روکس'), 'extracted file text reached the model verbatim');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_read' && r.ok && r.deterministic).length, 1);
+  });
+
+  await test('sendMessage dedupes a model docx_read repeat after deterministic read', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const docxReadCalls = [];
+    let modelRound = 0;
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.read') { docxReadCalls.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path, text: 'متن کش‌شدهٔ واقعی فایل.' }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelRound++;
+          const content = modelRound === 1
+            ? '```aaicl-tool\n{"tool":"docx_read","args":{"file":"final.docx"}}\n```'
+            : 'توضیح بر اساس متن واقعی است.';
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: content } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('فایل final.docx رو بخون و توضیح بده', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(docxReadCalls.length, 1, 'native docx.read ran only once despite model repeat with wrong arg name');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.content, 'توضیح بر اساس متن واقعی است.');
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_read' && !r.ok).length, 0, 'no failed docx_read record');
+  });
+
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));
 })();
