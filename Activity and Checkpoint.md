@@ -1062,3 +1062,27 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ### ۳۵.۶ تصمیم نهایی و گام بعدی
 - **پوش انجام نشد** و بدون دستور صریح کاربر پس از خواندن این گزارش انجام نخواهد شد.
 - محدودیت واقعی باقی‌مانده: درصورتی‌که سکرت `GH_TOKEN` در Workerlegacy تنظیم نباشد یا سرویس عمومی `agent-gateway-kappa` در دسترس نباشد، اجرای Bash با خطای واقعی و شفاف مواجه می‌شود (هیچ خروجی جعلی ساخته نمی‌شود)؛ تنظیم `BASH_RUNNER_URL`/`BASH_RUNNER_KEY` یا وجود `GH_TOKEN` در Worker برای اجرای پایدار لازم است.
+
+
+## چک‌پوینت ۳۶ — دستور صریح پوش و ثبت نتیجه
+
+### ۳۶.۱ درخواست و پروتکل
+- **دستور کاربر:** «پوش کن» پس از خواندن گزارش، همراه با فایل `Token2.txt` در `/home/user/uploads/` (توکن با آگاهی و تصمیم صریح کاربر ارسال شده؛ دخالت یا هشدار دربارهٔ باطل‌سازی آن مجاز نیست).
+- **ترتیب الزامی:** جستجوی وب کامل → تلاش برای رد با مثال نقض → تحلیل و اجرا → ثبت فعالیت و علت رد/پذیرش در `Activity and Checkpoint`.
+
+### ۳۶.۲ جستجو و مثال نقض
+| مرحله | منبع | مثال نقض / نتیجه | علت |
+|---|---|---|---|
+| جستجو | `ad-m/github-push-action/blob/master/docs/personal-acces-token.md`؛ `jeffbailey.us/blog/2026/09/21/git-password-authentication-removed/`؛ `FerrLabs/FerrFleet-Runner/issues/78` | الزام حداقل مجوز `Contents: read/write` و تغییر workflow نیازمند مجوز `workflow`؛ محدودکردن `GIT_ASKPASS` به میزبان github.com | پیش از اجرا رعایت شد |
+| مثال نقض ۱ (رد شد) | اجرای واقعیpush با نام کاربری `x-access-token` و رمز توکن | **رد:** `remote: Invalid username or token. Password authentication is not supported for Git operations.` (خروجی ۱۲۸) | توکن ارسالی از نوع classic (`ghp_`) است و GitHub برای PAT کلاسیک نام کاربری حساب (`alisport1384`) را می‌خواهد، نه `x-access-token` (که برای installation tokenهاست). |
+| مثال نقض ۲ (رد نشد / پذیرش) | تکرارpush با نام کاربری `alisport1384` و همان توکن در فیلد رمز | **پذیرش:** `4d0b302..43df43a  main -> main`، خروجی ۰ | توکن معتبر و دارای مجوز لازم برای نوشتن به `alisport1384/Fmodel` شامل `.github/workflows/android.yml` بود. |
+
+### ۳۶.۳ فعالیت‌های اجراشده
+1. بررسی remote (`https://github.com/alisport1384/Fmodel.git`)، شاخهٔ فعلی (`main`) و HEAD (`4d0b302`).
+2. Stage و commit هفت فایل تغییریافته/جدید با پیام `Fix native tool calling, mandatory cloud Bash, model memory and unified diagnostics` → `43df43a` (۷ فایل، ۱۱۶۷ افزوده، ۱۱۹ حذف، شامل `tests/tool-and-log.test.cjs`).
+3. پوش با `GIT_ASKPASS` محدود به github.com (بدون ذخیرهٔ توکن در مخزن یا پیکربندی git) → **موفق**.
+4. ثبت این چک‌پوینت درreport و پوش آن برای حفظ تمیزی درخت کار و کامل‌بودنreport در مخزن.
+
+### ۳۶.۴ نتیجه
+- **پوش انجام شد:** `main -> main` در `https://github.com/alisport1384/Fmodel` تا کامیت `43df43a` (و سپس کامیت ثبت چک‌پوینت ۳۶).
+- توکن در هیچ فایل مخزن، لاگ یاreport ذخیره نشد.
