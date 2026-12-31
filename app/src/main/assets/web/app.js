@@ -1174,19 +1174,21 @@
     ws_move: { desc: 'جابه‌جایی یا تغییر نام فایل/پوشه', props: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
     ws_search: { desc: 'جستجو در محتوای فایل‌های فضای کاری', props: { query: { type: 'string' } }, required: ['query'] },
     docx_read: { desc: 'استخراج متن از فایل Word (.docx)', props: { path: { type: 'string' } }, required: ['path'] },
-    docx_create: { desc: 'ساخت فایل Word ساده از متن', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+    docx_create: { desc: 'ساخت فایل Word با کادربندی دقیق از blocks (تیتر، پاراگراف با تراز و جهت خودکار فارسی/عربی، جدول حاشیه‌دار با سایهٔ سربرگ و عرض ستون، اندازه و حاشیهٔ صفحه)؛ یا content متنی ساده', props: { path: { type: 'string' }, content: { type: 'string' }, blocks: { type: 'array', desc: 'آرایهٔ بلوک‌ها: {"type":"heading","level":1,"text":"عنوان"} یا {"type":"paragraph","text":"...","bold":true,"align":"right","size":12} یا {"type":"table","headerRows":1,"rows":[["ستون۱","ستون۲"],["۱","کالا"]],"colWidthsPt":[80,200],"fontSize":11} یا {"type":"blank"}' }, page: { type: 'object', desc: '{"size":"A4|Letter|A5","marginMm":20} یا marginTopMm/marginRightMm/marginBottomMm/marginLeftMm' }, font: { type: 'string' }, fontCs: { type: 'string' } }, required: ['path'] },
     docx_replace: { desc: 'جایگزینی لفظی در متن DOCX و ذخیره در خروجی جدا', props: { path: { type: 'string' }, outputPath: { type: 'string' }, find: { type: 'string' }, replace: { type: 'string' } }, required: ['path', 'outputPath', 'find', 'replace'] },
+    docx_set_cell: { desc: 'پرکردن یک خانهٔ جدول در DOCX (حتی خانهٔ خالی فرم) و ذخیره در خروجی جدا؛ اندیس جدول/ردیف/ستون از صفر', props: { path: { type: 'string' }, outputPath: { type: 'string' }, table: { type: 'integer' }, row: { type: 'integer' }, col: { type: 'integer' }, text: { type: 'string' }, bold: { type: 'boolean' }, align: { type: 'string' }, shade: { type: 'string' }, rtl: { type: 'boolean' }, size: { type: 'number' } }, required: ['path', 'outputPath', 'row', 'col', 'text'] },
+    docx_add_paragraphs: { desc: 'افزودن بلوک (پاراگراف/تیتر/جدول) به انتهای DOCX و ذخیره در خروجی جدا', props: { path: { type: 'string' }, outputPath: { type: 'string' }, blocks: { type: 'array', desc: 'همان قالب blocks ابزار docx_create' }, content: { type: 'string', desc: 'متن سادهٔ خط‌به‌خط اگر blocks نیست' } }, required: ['path', 'outputPath'] },
     pdf_read: { desc: 'استخراج متن از فایل PDF', props: { path: { type: 'string' } }, required: ['path'] },
     pdf_create: { desc: 'ساخت فایل PDF متنی', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     pdf_append_page: { desc: 'افزودن صفحهٔ متنی به نسخهٔ جدا از PDF', props: { path: { type: 'string' }, outputPath: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'outputPath', 'content'] },
-    docx_to_pdf: { desc: 'تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت و اندازهٔ واقعی، بولد/ایتالیک، جدول، تصویر، تراز و فارسی راست‌به‌چپ، اندازه و حاشیهٔ صفحه از خود سند). نتیجه شامل faithful/mode/conversionNote است؛ اگر رندر دقیق ممکن نباشد نسخهٔ متنی با mode=text-fallback ساخته می‌شود و باید همین‌طور به کاربر گفته شود.', props: { path: { type: 'string' }, outputPath: { type: 'string' } }, required: ['path', 'outputPath'] },
+    docx_to_pdf: { desc: 'تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت و اندازهٔ واقعی، بولد/ایتالیک، جدول، تصویر، تراز و فارسی راست‌به‌چپ، اندازه و حاشیهٔ صفحه از خود سند). نتیجه شامل faithful/mode/conversionNote است؛ اگر رندر دقیق ممکن نباشد نسخهٔ متنی با mode=text-fallback ساخته می‌شود و باید همین‌طور به کاربر گفته شود. با mode:"text" نسخهٔ PDF متنیِ واقعی و قابل انتخاب ساخته می‌شود (وقتی کاربر عکس نمی‌خواهد).', props: { path: { type: 'string' }, outputPath: { type: 'string' }, mode: { type: 'string', desc: '"faithful" پیش‌فرض (تصویر دقیق) یا "text" (متن قابل انتخاب)' } }, required: ['path', 'outputPath'] },
     web_search: { desc: 'جستجوی وب و بازگرداندن منابع', props: { query: { type: 'string' } }, required: ['query'] },
     rag_search: { desc: 'جستجو در دانش داخلی (RAG)', props: { query: { type: 'string' } }, required: ['query'] }
   };
   var KNOWN_APP_TOOLS = Object.create(null);
   Object.keys(TOOL_SCHEMAS).forEach(function (name) { KNOWN_APP_TOOLS[name] = true; });
   var CORE_TOOLS = ['bash'];
-  var WORKSPACE_TOOLS = ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append', 'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace', 'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf'];
+  var WORKSPACE_TOOLS = ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append', 'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace', 'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs'];
   function isKnownToolCall(call) { return !!(call && KNOWN_APP_TOOLS[call.tool]); }
   function nativeToolSchemas(names) {
     return (names || []).filter(function (n) { return !!TOOL_SCHEMAS[n]; }).map(function (name) {
@@ -1459,7 +1461,11 @@
     var t = String(text || '');
     if (isIdentityQuestion(t)) return { needed: false, required: false, reason: 'identity' };
     // Local clone questions must be answered from the workspace, not sent to web search.
-    if (needsWorkspaceTools(t) && !/(?:وب|web|internet|آنلاین|online)/i.test(t)) return { needed: false, required: false, reason: 'local-workspace' };
+    // An explicit hunt for current prices/sellers is web work even when it
+    // refers to the active document («قیمت کالاهاش رو پیدا کن»); the document
+    // context is injected separately so the search uses the real item names.
+    var externalPriceAsk = /(?:قیمت|نرخ).{0,40}(?:پیدا|جستجو|بازار|فروشنده|امروز|به\s*روز)|(?:پیدا|جستجو).{0,40}(?:قیمت|نرخ|فروشنده)/i.test(t);
+    if (needsWorkspaceTools(t) && !/(?:وب|web|internet|آنلاین|online)/i.test(t) && !(externalPriceAsk && !isDocComplaint(t))) return { needed: false, required: false, reason: 'local-workspace' };
     if (explicitWebSearchRequest(t)) return { needed: true, required: true, reason: 'explicit-search' };
     var fresh = /(امروز|الان|فعلی|اکنون|جدیدترین|آخرین|به\s?روز|خبر|اخبار|قیمت|نرخ|وضعیت|تازه|recent|latest|current|today|now|news|price|weather|stock)/i.test(t);
     if (fresh) return { needed: true, required: true, reason: 'fresh-information' };
@@ -1520,6 +1526,18 @@
       'convert this word document to pdf',
       'export the document as pdf',
       'turn this docx into a pdf'
+    ],
+    edit: [
+      'فرم رو پر کن',
+      'قیمت ها رو توی فایل بنویس',
+      'خانه های خالی جدول رو کامل کن',
+      'این سند را ویرایش کن',
+      'متن فایل را اصلاح کن',
+      'جدول را به روز کن',
+      'edit this document',
+      'fill in the form table',
+      'put the prices into the file',
+      'update the values in this form'
     ]
   };
   var semanticSeedVectors = {};
@@ -1569,6 +1587,51 @@
     if (!fileRef && !whatAsk) return false;
     return /(?:چند|چه\s+تعداد|فهرست|لیست|فرمت|پسوند|موجود|دار(?:یم|م|د)|چی\s+داریم|چی\s+هست|چه\s+چیزی|how\s+many|list|format|extension)/i.test(t);
   }
+  // Active document context (checkpoint 42): the last document the user
+  // worked with in this conversation, kept by the app itself. historyForApi
+  // only carries short message contents, so without this anchor the model
+  // "forgets" the file content on follow-up turns («فایل ساخته نشد»,
+  // «قیمت کالاهاش رو پیدا کن»). The gates below only honor complaint /
+  // referential phrasing when an anchor exists, so plain non-workspace
+  // chats are unaffected.
+  function activeDocContext() {
+    try {
+      var dc = state && state.docContext;
+      if (!dc || !dc.path) return null;
+      if (dc.cloneId && state.clone && String(dc.cloneId) !== String(state.clone.id)) return null;
+      return dc;
+    } catch (e) { return null; }
+  }
+  function rememberDocContext(patch) {
+    if (!patch || !patch.path) return;
+    var prev = activeDocContext() || {};
+    var next = {
+      cloneId: (state.clone && state.clone.id) || prev.cloneId || '',
+      path: String(patch.path),
+      kind: patch.kind || prev.kind || (/\.pdf$/i.test(String(patch.path)) ? 'pdf' : 'docx'),
+      text: patch.path === prev.path && prev.text ? prev.text : '',
+      lastOp: patch.lastOp || '',
+      lastOutput: patch.lastOutput || '',
+      mode: patch.mode || ''
+    };
+    if (patch.text != null) next.text = String(patch.text).slice(0, 14000);
+    if (!next.lastOp && patch.path === prev.path) next.lastOp = prev.lastOp || '';
+    if (!next.lastOutput && patch.path === prev.path) next.lastOutput = prev.lastOutput || '';
+    if (!next.mode && patch.path === prev.path) next.mode = prev.mode || '';
+    state.docContext = next;
+  }
+  function docComplaintKind(text) {
+    var t = intentNorm(text);
+    var wantsText = /(?:عکس\s*نمیخوام|عکسش\s*نکن|متن\s*میخوام|به\s*صورت\s*متن|متن\s*باشه|قابل\s*(?:انتخاب|کپی|جستجو)|انتخاب\s*نمیشه|کپی\s*نمی(?:شه|تونم)|selectable|as\s*text|text\s*only)/i.test(t);
+    var tiny = /(?:خیلی\s*کوچیک|کوچیک(?:ه|هست|شده)?|ریز(?:ه|هست)?|ناخوانا|دیده\s*نمیشه|خوانا\s*نیست|نمی.?شه\s*خوند)/i.test(t);
+    var complaint = wantsText || tiny || /(?:ساخته\s*نشد|درست\s*نشد|انجام\s*نشد|ساخته\s*نمی|باز\s*هم\s*(?:همونه|نشد|عکسه|کوچیکه)|همونه|تغییر(?:ی\s*)?(?:نکرد|نشد)|هیچ\s*تغییر(?:ی\s*)?(?:نکرد|نشد)|یادت\s*نمی(?:مونه|اد|ره)|ادامه\s*بده|تکمیلش\s*کن|کاملش\s*کن|درستش\s*کن|اصلاحش\s*کن|دوباره\s*(?:بساز|درست\s*کن|تبدیل\s*کن))/i.test(t);
+    return { complaint: !!complaint, wantsText: !!wantsText, tiny: !!tiny };
+  }
+  function isDocComplaint(text) { return docComplaintKind(text).complaint; }
+  function docReferential(text) {
+    var t = intentNorm(text);
+    return /(?:کالاها(?:ش|یش)?|درخواستیش|موارد(?:ش|هاش)|همه\s*موارد|تمام\s*موارد|قیمت\s*(?:هاش|اش|هایش)|قیمتهایش|همشون|همه\s*شون|اونا\s*رو|این(?:ها|ا)\s*رو|اون\s*فایل|همون\s*فایل|موارد\s*درخواستی)/i.test(t);
+  }
   function needsWorkspaceTools(text) {
     // Strip «مورد» so its substring «ورد» cannot masquerade as Microsoft Word.
     var t = intentNorm(text).replace(/مورد/g, ' ');
@@ -1598,10 +1661,15 @@
     if (/(?:فایل|سند|pdf|پی\s*دی\s*اف|docx|word|ورد)/i.test(t) && /(?:سفید|خالی|دیده\s*نمیشه|دیده\s*نمی.?شه|هیچی\s*(?:توش|داخلش)|باز\s*نمی|مشاهده\s*نیست|دانلود)/i.test(t)) return true;
     // Semantic matches additionally require a file/workspace reference, so
     // generic phrases like «این موضوع را توضیح بده» stay non-workspace work.
+    // Follow-ups that never name the file («فایل ساخته نشد»، «قیمت کالاهاش
+    // رو پیدا کن») are workspace work when the app has an active document.
+    if (activeDocContext() && (isDocComplaint(t) || docReferential(t))) return true;
+    if (activeDocContext() && semanticIntentScore('edit', t) >= 0.30 && semanticIntentScore('edit', t) > semanticIntentScore('convert', t)) return true;
     var semanticFileRef = /(?:فایل|سند|مدرک|فضای\s*کاری|workspace|document|file|folder|پوشه|متن|محتوا)/i.test(t);
     if (semanticFileRef && semanticIntentScore('inventory', t) >= 0.30) return true;
     if (semanticFileRef && semanticIntentScore('read', t) >= 0.25) return true;
     if (semanticFileRef && semanticIntentScore('convert', t) >= 0.28) return true;
+    if (semanticIntentScore('edit', t) >= 0.45 && /(?:جدول|فرم|فایل|سند|مدرک|متن|محتوا|خانه|ردیف|ستون|table|form|document|file|cell)/i.test(t)) return true;
     var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|ریپو|ریپازیتوری|repository|repo|github|گیت\\s*هاب|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
     var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove|کلون\\s*کن|clone|دانلود\\s*کن|download)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
@@ -1613,7 +1681,7 @@
     if (/^(?:[\w\-\u0600-\u06FF]+\/)*[\w\-\u0600-\u06FF ]+\.(?:docx|pdf|md|txt|json|csv|png|jpe?g|webp|zip|html?|js|py|java|kt|xml|svg)\s*[!.؟?]*$/i.test(trimmed)) return true;
     if (trimmed.split(/\s+/).filter(Boolean).length <= 5 && /(?:هست|موجوده|بررسی\s*کن|چک\s*کن|مجدد)/i.test(trimmed)) return true;
     if (/(?:بخونش|بخون(?:ه)?\s*(?:و\s*)?توضیح|توضیح\s*بده|داخلش\s*چیه|محتواش\s*چیه|بگو\s*چی\s*(?:توش|داخلش)|چی\s*داخلشه)/i.test(t)) return true;
-    return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست|نمی\s*بینم|مجدد\s*بررسی|بررسی\s*مجدد|دوباره\s*(?:بررسی|چک|ببین)|سفید(?:ه|ی)?\s*(?:بود|شد|هست)?|بازم?\s+سفید|خالی(?:ه|ست)?|هیچی\s*(?:توش|داخلش|درش)|چیزی\s*(?:توش\s*)?دیده\s*نمیشه|دیده\s*نمیشه|دیده\s*نمی.?شه|باز\s*نمی.?شه|مشاهده\s*نیست|دانلود\s*نمی.?شه|چیزی\s*واسه\s*دانلود)/i.test(t);
+    return /(?:این\s+دقیق\s+نیست|نیست|قابل\s*مشاهده|پیدا\s*نمی?شه|وجود\s+نداره|دانلودش|دانلود\s+نمی|تبدیلش|ایجادش|همین\s+فایل|همین\s+رو|در\s+فضا(?:ی\s*کاری)?\s+هم\s+نیست|نمی\s*بینم|مجدد\s*بررسی|بررسی\s*مجدد|دوباره\s*(?:بررسی|چک|ببین)|سفید(?:ه|ی)?\s*(?:بود|شد|هست)?|بازم?\s+سفید|خالی(?:ه|ست)?|هیچی\s*(?:توش|داخلش|درش)|چیزی\s*(?:توش\s*)?دیده\s*نمیشه|دیده\s*نمیشه|دیده\s*نمی.?شه|باز\s*نمی.?شه|مشاهده\s*نیست|دانلود\s*نمی.?شه|چیزی\s*واسه\s*دانلود|ساخته\s*نشد|درست\s*نشد|انجام\s*نشد|باز\s*هم\s*همونه|تغییر(?:ی\s*)?(?:نکرد|نشد)|ادامه\s*بده|تکمیلش\s*کن|کاملش\s*کن|درستش\s*کن|اصلاحش\s*کن|کالاها(?:ش)?|درخواستیش|مواردش|قیمت\s*هاش|همشون|همه\s*موارد|تمام\s*موارد)/i.test(t);
   }
   function workspaceToolIntentContext(text, conversationMessages) {
     var current = String(text || '');
@@ -1631,11 +1699,20 @@
       // Do not carry an old workspace task through a newer unrelated user request.
       if (!isWorkspaceFollowUp(prior)) break;
     }
+    var dcPathFallback = activeDocContext();
+    if (dcPathFallback && dcPathFallback.path && (isDocComplaint(current) || docReferential(current))) return dcPathFallback.path + '\n' + current;
     return current;
   }
   function needsDocumentTools(text) {
     var t = intentNorm(text).replace(/مورد/g, ' ');
     if (/(?:docx|word|pdf|پی\s*دی\s*اف|ورد)/i.test(t) && needsWorkspaceTools(t)) return true;
+    // Output complaints with an active document («عکس نمیخوام، متن میخوام»)
+    // are document work even without any docx/pdf word (checkpoint 42).
+    if (activeDocContext() && docComplaintKind(t).complaint) return true;
+    // Strong edit intent about a table/form/document counts as document
+    // work even without the words docx/pdf (checkpoint 42).
+    if (semanticIntentScore('edit', t) >= 0.45 && /(?:جدول|فرم|فایل|سند|مدرک|متن|محتوا|خانه|ردیف|ستون|table|form|document|file|cell)/i.test(t)) return true;
+    if (activeDocContext() && semanticIntentScore('edit', t) >= 0.30 && semanticIntentScore('edit', t) > semanticIntentScore('convert', t)) return true;
     // Semantic document intent (checkpoint 41): phrases that clearly mean
     // read/convert a document even without any docx/pdf word in them. Requires
     // a document reference and a stronger score so generic «توضیح بده» or news
@@ -1656,9 +1733,17 @@
       if (name === 'docx_read' && /(?:تبدیل|convert|export|ویرایش|ادیت|اصلاح|بازنویسی|edit|modify)/i.test(t)) return true;
       return readIntent;
     }
-    if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i);
-    if (name === 'docx_replace') return has(/(?:edit|revise|rewrite|correct|modify|replace|update|ویرایش|ادیت|اصلاح|بازنویسی|بازنویس|دستکاری|اعمال|قالب(?:بندی)?|تجدیدنظر|بازبینی|جایگزین|تغییر|عوض|درست)/i);
-        if (name === 'docx_to_pdf') return has(/(?:convert|transform|transcode|reformat|export|save[\s_-]*as|change[\s_-]+format|تبدیل|برگردون|برگردان|خروجی|صادر|فرمت|پی[\s‌]*دی[\s‌]*اف(?:ش)?[\s‌]*کن|pdf(?:ش)?[\s‌]*کن|در(?:بیار|آور)|ببرش?\s*(?:تو|به)|پی\s*دی\s*اف\s*(?:بکن|بساز|درست\s*کن))/i) || semanticIntentScore('convert', t) >= 0.28;
+    if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i) || !!(activeDocContext() && docComplaintKind(t).wantsText);
+    if (name === 'docx_replace' || name === 'docx_set_cell' || name === 'docx_add_paragraphs') {
+      var editVerbs = has(/(?:edit|revise|rewrite|correct|modify|replace|update|ویرایش|ادیت|اصلاح|بازنویسی|بازنویس|دستکاری|اعمال|قالب(?:بندی)?|تجدیدنظر|بازبینی|جایگزین|تغییر|عوض|درست|پر\s*کن|پرش\s*کن|کامل\s*کن|وارد\s*کن|درج\s*کن|ثبت\s*کن|بنویس|بذار\s*(?:تو|داخل)|اضافه\s*کن)/i);
+      if (editVerbs) return true;
+      // Semantic edit intent must dominate convert intent, so a plain
+      // «به پی دی اف تبدیل کن» request never opens the edit tools.
+      var editScore = semanticIntentScore('edit', t);
+      if (editScore >= 0.30 && editScore > semanticIntentScore('convert', t)) return true;
+      return !!(activeDocContext() && isDocComplaint(t));
+    }
+        if (name === 'docx_to_pdf') return has(/(?:convert|transform|transcode|reformat|export|save[\s_-]*as|change[\s_-]+format|تبدیل|برگردون|برگردان|خروجی|صادر|فرمت|پی[\s‌]*دی[\s‌]*اف(?:ش)?[\s‌]*کن|pdf(?:ش)?[\s‌]*کن|در(?:بیار|آور)|ببرش?\s*(?:تو|به)|پی\s*دی\s*اف\s*(?:بکن|بساز|درست\s*کن))/i) || semanticIntentScore('convert', t) >= 0.28 || !!(activeDocContext() && isDocComplaint(t));
     if (name === 'pdf_append_page') return has(/(?:append|add|افزودن|اضافه\s*کن).{0,25}(?:page|صفحه)|(?:page|صفحه).{0,25}(?:append|add|افزودن|اضافه\s*کن)/i);
     if (name === 'ws_new_clone') return has(/(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)|(?:کلون\s*کن|clone|دانلود\s*کن|download).{0,45}(?:ریپو|repo|github|گیت\s*هاب)|(?:ریپو|repo|github).{0,45}(?:کلون\s*کن|clone|دانلود\s*کن|download)/i);
     if (name === 'ws_mkdir') return has(/(?:create|make|بساز|ایجاد|ساخت).{0,30}(?:folder|directory|پوشه)|(?:folder|directory|پوشه).{0,30}(?:create|make|بساز|ایجاد|ساخت)/i);
@@ -1759,7 +1844,7 @@
       'هرگز بدون دریافت نتیجهٔ واقعی ابزار، ادعا نکن دستور Bash یا عملیات فایلی اجرا شده است.\n';
     if (!includeWorkspace) return bashNote +
       '[ابزارهای فایل در دسترس‌اند]\n' +
-      'همهٔ ابزارهای فایل فضای کاری (ws_list, ws_read, ws_write, ws_append, ws_delete, ws_move, ws_search, ws_mkdir, ws_share, ws_new_clone, docx_read, pdf_read, docx_create, pdf_create, docx_replace, docx_to_pdf, pdf_append_page) در schema ابزارها همیشه برایت فعال‌اند؛ اگر درخواست کاربر به فایل یا فضای کاری مربوط بود، دقیقاً یکی از آن‌ها را با بلوک aaicl-tool صدا بزن و بدون نتیجهٔ واقعی ابزار ادعای انجام کار نکن.\n' +
+      'همهٔ ابزارهای فایل فضای کاری (ws_list, ws_read, ws_write, ws_append, ws_delete, ws_move, ws_search, ws_mkdir, ws_share, ws_new_clone, docx_read, pdf_read, docx_create, pdf_create, docx_replace, docx_set_cell, docx_add_paragraphs, docx_to_pdf, pdf_append_page) در schema ابزارها همیشه برایت فعال‌اند؛ اگر درخواست کاربر به فایل یا فضای کاری مربوط بود، دقیقاً یکی از آن‌ها را با بلوک aaicl-tool صدا بزن و بدون نتیجهٔ واقعی ابزار ادعای انجام کار نکن.\n' +
       '[راهنمای پاسخ و جستجو] ' + searchNote + tail;
     return bashNote + '[قرارداد ابزار فضای کاری]\n' +
       'تو داخل اپ اندروید Fmodel هستی و فقط برای عملیات صریح کاربر روی فایل یا فضای کاری همین کلون ابزارهای زیر را داری. برای هر عملیات مجاز دقیقاً یک بلوک به این شکل بفرست:\n' +
@@ -1776,7 +1861,7 @@
       'ws_delete {"path":"x"} حذف؛ ' +
       'ws_move {"from":"x","to":"y"} جابه‌جایی؛ ' +
       'ws_search {"query":"..."} جستجو در فایل‌های فضای کاری. ' +
-      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","content":"..."} ساخت DOCX؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت/اندازه/بولد/ایتالیک/رنگ، جدول، تصویر، لینک، تراز، فارسی RTL و اندازه/حاشیهٔ صفحه از خود سند). نتیجه faithful/mode/conversionNote برمی‌گرداند؛ mode=text-fallback یعنی نسخهٔ متنی ساده ساخته شده و باید صریح به کاربر گفته شود. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
+      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","blocks":[{"type":"heading","level":1,"text":"عنوان","align":"center"},{"type":"paragraph","text":"...","align":"right"},{"type":"table","headerRows":1,"rows":[["ردیف","شرح","قیمت"],["۱","کالا",""]],"colWidthsPt":[60,220,120],"fontSize":11}],"page":{"size":"A4","marginMm":20}} ساخت DOCX با کادربندی دقیق (فارسی خودکار راست‌چین می‌شود)؛ یا content متنی ساده؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ docx_set_cell {"path":"form.docx","outputPath":"filled.docx","table":0,"row":1,"col":2,"text":"قیمت"} پرکردن یک خانهٔ جدول (حتی خانهٔ خالی؛ اندیس‌ها از صفر)؛ docx_add_paragraphs {"path":"a.docx","outputPath":"b.docx","blocks":[{"type":"paragraph","text":"..."}]} افزودن بلوک به انتهای سند؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت/اندازه/بولد/ایتالیک/رنگ، جدول، تصویر، لینک، تراز، فارسی RTL و اندازه/حاشیهٔ صفحه از خود سند). نتیجه faithful/mode/conversionNote برمی‌گرداند؛ mode=text-fallback یعنی نسخهٔ متنی ساده ساخته شده و باید صریح به کاربر گفته شود. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
       searchNote +
       'درخواست خارج از فایل/فضای کاری را عادی پاسخ بده و هیچ ابزار محلی نساز. ابزارهای نوشتن/حذف را فقط با خواستهٔ روشن کاربر اجرا کن. ' + tail;
   }
@@ -1905,6 +1990,19 @@
       exitCode: -1, runner: '', runnerErrors: errors, elapsedMs: Date.now() - started };
   }
 
+  function blocksPlainText(blocks) {
+    if (!Array.isArray(blocks)) return '';
+    var parts = [];
+    blocks.forEach(function (b) {
+      if (!b) return;
+      if (Array.isArray(b.rows)) {
+        b.rows.forEach(function (r) {
+          if (Array.isArray(r)) parts.push(r.map(function (c) { return c && c.text != null ? String(c.text) : (c == null ? '' : String(c)); }).join('\t'));
+        });
+      } else if (b.text != null) parts.push(String(b.text));
+    });
+    return parts.join('\n');
+  }
   async function execLocalTool(call, cloneId) {
     var args = call.args || {};
     var res;
@@ -1916,21 +2014,51 @@
         var readDoc = await nativeCall(call.tool === 'docx_read' ? 'docx.read' : 'pdf.read', { id: cloneId, path: cleanToolPath(args.path) });
         return readDoc.error ? {tool:call.tool,ok:false,error:readDoc.error} : {tool:call.tool,ok:true,path:readDoc.path,text:readDoc.text};
       }
-      case 'docx_create': case 'pdf_create': {
-        var createdDoc = await nativeCall(call.tool === 'docx_create' ? 'docx.create' : 'pdf.create', { id: cloneId, path: cleanToolPath(args.path), content: String(args.content || '') });
-        return createdDoc.error ? {tool:call.tool,ok:false,error:createdDoc.error} : {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes};
+      case 'docx_create': {
+        var createParams = { id: cloneId, path: cleanToolPath(args.path), content: String(args.content || '') };
+        if (Array.isArray(args.blocks)) createParams.blocks = args.blocks;
+        if (args.page && typeof args.page === 'object') createParams.page = args.page;
+        if (args.font) createParams.font = String(args.font);
+        if (args.fontCs) createParams.fontCs = String(args.fontCs);
+        var createdDoc = await nativeCall('docx.create', createParams);
+        if (createdDoc.error) return {tool:call.tool,ok:false,error:createdDoc.error};
+        return {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes,rich:createdDoc.rich===true,previewText:(Array.isArray(args.blocks) ? blocksPlainText(args.blocks) : String(args.content || '')).slice(0, 14000)};
+      }
+      case 'pdf_create': {
+        var createdPdf = await nativeCall('pdf.create', { id: cloneId, path: cleanToolPath(args.path), content: String(args.content || '') });
+        return createdPdf.error ? {tool:call.tool,ok:false,error:createdPdf.error} : {tool:call.tool,ok:true,path:createdPdf.path,bytes:createdPdf.bytes};
       }
       case 'docx_to_pdf': {
         // Weak models often omit one of path/outputPath; derive the missing one
         // deterministically instead of failing on an empty extension check.
         var convertIn = cleanToolPath(args.path || (args.outputPath ? String(args.outputPath).replace(/\.pdf$/i, '.docx') : ''));
         var convertOut = cleanToolPath(args.outputPath || convertIn.replace(/\.docx$/i, '.pdf'));
-        var convertedDoc = await nativeCall('docx.toPdf', { id:cloneId, path:convertIn, outputPath:convertOut }, 150000);
-        return convertedDoc.error ? {tool:call.tool,ok:false,error:convertedDoc.error} : {tool:call.tool,ok:true,path:convertedDoc.path,source:convertedDoc.source,bytes:convertedDoc.bytes,faithful:convertedDoc.faithful===true,mode:convertedDoc.mode||(convertedDoc.faithful===true?'faithful-layout':'text-fallback'),conversionNote:convertedDoc.conversionNote||'',approximations:convertedDoc.approximations||'',paragraphs:convertedDoc.paragraphs,tables:convertedDoc.tables,images:convertedDoc.images};
+        var convertParams = { id:cloneId, path:convertIn, outputPath:convertOut };
+        if (String(args.mode || '') === 'text') convertParams.mode = 'text';
+        var convertedDoc = await nativeCall('docx.toPdf', convertParams, 150000);
+        return convertedDoc.error ? {tool:call.tool,ok:false,error:convertedDoc.error} : {tool:call.tool,ok:true,path:convertedDoc.path,source:convertedDoc.source,bytes:convertedDoc.bytes,faithful:convertedDoc.faithful===true,mode:convertedDoc.mode||(convertedDoc.faithful===true?'faithful-layout':'text-fallback'),conversionNote:convertedDoc.conversionNote||'',approximations:convertedDoc.approximations||'',paragraphs:convertedDoc.paragraphs,tables:convertedDoc.tables,images:convertedDoc.images,pages:convertedDoc.pages||0,inkRatio:convertedDoc.inkRatio||0};
       }
       case 'docx_replace': {
         var replacedDoc = await nativeCall('docx.replace', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), find:String(args.find || ''), replace:String(args.replace == null ? '' : args.replace) });
-        return replacedDoc.error ? {tool:call.tool,ok:false,error:replacedDoc.error} : {tool:call.tool,ok:true,path:replacedDoc.path,source:replacedDoc.source,replacements:replacedDoc.replacements,bytes:replacedDoc.bytes};
+        return replacedDoc.error ? {tool:call.tool,ok:false,error:replacedDoc.error} : {tool:call.tool,ok:true,path:replacedDoc.path,source:replacedDoc.source,replacements:replacedDoc.replacements,bytes:replacedDoc.bytes,text:replacedDoc.text||''};
+      }
+      case 'docx_set_cell': {
+        var setCellParams = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), table:Number(args.table)||0, row:Number(args.row)||0, col:Number(args.col)||0, text:String(args.text==null?'':args.text) };
+        if (args.bold != null) setCellParams.bold = !!args.bold;
+        if (args.align) setCellParams.align = String(args.align);
+        if (args.shade) setCellParams.shade = String(args.shade);
+        if (args.rtl != null) setCellParams.rtl = !!args.rtl;
+        if (args.size != null) setCellParams.size = Number(args.size);
+        var setCellRes = await nativeCall('docx.setCell', setCellParams);
+        return setCellRes.error ? {tool:call.tool,ok:false,error:setCellRes.error} : {tool:call.tool,ok:true,path:setCellRes.path,source:setCellRes.source,bytes:setCellRes.bytes,text:setCellRes.text||''};
+      }
+      case 'docx_add_paragraphs': {
+        var appendParams = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:String(args.content||'') };
+        if (Array.isArray(args.blocks)) appendParams.blocks = args.blocks;
+        if (args.font) appendParams.font = String(args.font);
+        if (args.fontCs) appendParams.fontCs = String(args.fontCs);
+        var appendedRes = await nativeCall('docx.append', appendParams);
+        return appendedRes.error ? {tool:call.tool,ok:false,error:appendedRes.error} : {tool:call.tool,ok:true,path:appendedRes.path,source:appendedRes.source,bytes:appendedRes.bytes,text:appendedRes.text||''};
       }
       case 'pdf_append_page': {
         var appendedPage = await nativeCall('pdf.appendPage', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:String(args.content || '') });
@@ -2010,6 +2138,8 @@
         ? 'نسخهٔ PDF با حفظ چیدمان ساخته شد: ' + result.path + (result.conversionNote ? ' — ' + result.conversionNote : '')
         : 'نسخهٔ PDF متنی ساخته شد: ' + result.path + ' (تبدیل دقیق ممکن نشد؛ چیدمان پیچیدهٔ DOCX حفظ نشده است)' + (result.conversionNote ? ' — ' + result.conversionNote : '');
       case 'docx_replace': return 'نسخهٔ Word ویرایش‌شده ذخیره شد: ' + result.path + ' (' + fa(result.replacements || 0) + ' جایگزینی)';
+      case 'docx_set_cell': return 'خانهٔ جدول پر شد و نسخهٔ ویرایش‌شده ذخیره شد: ' + result.path;
+      case 'docx_add_paragraphs': return 'بلوک به سند افزوده شد: ' + result.path;
       case 'pdf_append_page': return 'صفحه به نسخهٔ PDF افزوده شد: ' + result.path;
       case 'ws_new_clone': return 'فضای جدید ساخته شد: ' + result.name;
       case 'ws_list': return 'فهرست فایل‌ها (' + fa(result.total || (result.entries || []).length) + ')';
@@ -2687,6 +2817,25 @@
       if (!content) return;
       out.push({ role: m.role, content: String(content).slice(0, 3600) });
     });
+    // Active document anchor (checkpoint 42): the stored messages do not
+    // retain extracted document text, so carry the current document and
+    // its excerpt into every later request. Follow-ups that never name
+    // the file («فایل ساخته نشد»، «قیمت کالاهاش») then still reach the
+    // model with the real content. Skipped when the excerpt is already
+    // present in this request (read this turn / transcript injection).
+    var dcHist = activeDocContext();
+    if (dcHist && dcHist.path && dcHist.text) {
+      var dcSnippet = '[سند فعال فعلی گفتگو: ' + dcHist.path + (dcHist.lastOutput ? '؛ آخرین خروجی: ' + dcHist.lastOutput : '') + '\nمتن استخراج‌شدهٔ سند:\n' + String(dcHist.text).slice(0, 6000) + ']';
+      var dcSerialized = '';
+      try { dcSerialized = JSON.stringify(out); } catch (e) { dcSerialized = ''; }
+      if (dcSerialized.indexOf(String(dcHist.text).slice(0, 80)) < 0) {
+        var dcAttached = false;
+        for (var di = out.length - 1; di >= 0; di--) {
+          if (out[di].role === 'user') { out[di].content = String(out[di].content) + '\n' + dcSnippet; dcAttached = true; break; }
+        }
+        if (!dcAttached) out.push({ role: 'user', content: dcSnippet });
+      }
+    }
     return out;
   }
   async function sendMessage(text, attachedImage, opts) {
@@ -3039,6 +3188,8 @@
     if (deterministicInventory && canUseWorkspaceTool(toolIntentText, 'docx_to_pdf')) {
       var docxTarget = resolveDocxTarget(deterministicInventory, toolIntentText);
       var docxFilesNow = deterministicInventory.filter(function (e) { return !e.dir && /\.docx$/i.test(String(e.path || '')); }).map(function (e) { return e.path; });
+      var dcConvertFallback = activeDocContext();
+      if (!docxTarget && dcConvertFallback && /\.docx$/i.test(dcConvertFallback.path) && docxFilesNow.indexOf(dcConvertFallback.path) >= 0) docxTarget = dcConvertFallback.path;
       if (docxTarget) {
         // Never overwrite an existing file: a blank retry must not destroy a
         // previously good output (checkpoint 39: a 1031-byte blank overwrote a
@@ -3046,11 +3197,17 @@
         var existingPaths = Object.create(null);
         deterministicInventory.forEach(function (e) { if (!e.dir) existingPaths[String(e.path || '').toLowerCase()] = true; });
         var pdfStem = docxTarget.replace(/\.docx$/i, '');
-        var pdfOutput = pdfStem + '.pdf';
+        // Complaint-aware mode (checkpoint 42): an explicit "no picture, I
+        // want text" complaint switches to the selectable-text route
+        // instead of repeating the faithful image conversion.
+        var convertComplaint = docComplaintKind(userText);
+        var convertMode = convertComplaint.wantsText ? 'text' : 'faithful';
+        var convInfix = convertMode === 'text' ? '-text' : '';
+        var pdfOutput = pdfStem + convInfix + '.pdf';
         if (existingPaths[pdfOutput.toLowerCase()]) {
-          pdfOutput = pdfStem + '-converted.pdf';
+          pdfOutput = pdfStem + convInfix + '-converted.pdf';
           var pdfSuffixN = 2;
-          while (existingPaths[pdfOutput.toLowerCase()]) { pdfOutput = pdfStem + '-converted-' + pdfSuffixN + '.pdf'; pdfSuffixN++; }
+          while (existingPaths[pdfOutput.toLowerCase()]) { pdfOutput = pdfStem + convInfix + '-converted-' + pdfSuffixN + '.pdf'; pdfSuffixN++; }
         }
         var docxConfirmText = 'مدل/اپ می‌خواهد فایل Word را به PDF تبدیل کند.\nمسیر ورودی: ' + docxTarget + '\nخروجی: ' + pdfOutput + '\nاجازه می‌دهی؟';
         if (typeof window.confirm !== 'function' || !window.confirm(docxConfirmText)) {
@@ -3061,18 +3218,19 @@
         } else {
           logDiagnostic('tool-execution-start', { tool: 'docx_to_pdf', deterministic: true, executionBoundary: 'Fmodel app/native bridge', workspaceScope: 'active clone only', argumentKeys: ['path', 'outputPath'] });
           var docxStartedAt = Date.now();
-          var converted = await nativeCall('docx.toPdf', { id: state.clone.id, path: docxTarget, outputPath: pdfOutput }, 150000);
+          var converted = await nativeCall('docx.toPdf', { id: state.clone.id, path: docxTarget, outputPath: pdfOutput, mode: convertMode }, 150000);
           if (converted.error) {
             logDiagnostic('tool-execution-error', { tool: 'docx_to_pdf', deterministic: true, elapsedMs: Date.now() - docxStartedAt, error: converted.error, failureLayer: 'workspace/native-bridge/tool' });
             turnToolRecords.push({ tool: 'docx_to_pdf', ok: false, error: converted.error, path: pdfOutput, deterministic: true });
             transcript += '\n[تبدیل DOCX به PDF ناموفق بود] ' + String(converted.error) + '\nوانمود نکن PDF ساخته شده است.';
             onTool('تبدیل Word به PDF ناموفق بود', false);
           } else {
-            var convertedOk = { tool: 'docx_to_pdf', ok: true, path: converted.path || pdfOutput, source: converted.source || docxTarget, bytes: converted.bytes, faithful: converted.faithful === true, mode: converted.mode || (converted.faithful === true ? 'faithful-layout' : 'text-fallback'), conversionNote: converted.conversionNote || '', approximations: converted.approximations || '' };
+            var convertedOk = { tool: 'docx_to_pdf', ok: true, path: converted.path || pdfOutput, source: converted.source || docxTarget, bytes: converted.bytes, faithful: converted.faithful === true, mode: converted.mode || (converted.faithful === true ? 'faithful-layout' : 'text-fallback'), conversionNote: converted.conversionNote || '', approximations: converted.approximations || '', pages: converted.pages || 0, inkRatio: converted.inkRatio || 0 };
             deterministicDocxOk = convertedOk;
+            rememberDocContext({ path: docxTarget, kind: 'docx', lastOp: 'convert', lastOutput: convertedOk.path, mode: convertedOk.mode });
             logDiagnostic('tool-execution-success', { tool: 'docx_to_pdf', deterministic: true, elapsedMs: Date.now() - docxStartedAt, ok: true, toolExchange: JSON.stringify({ path: docxTarget, outputPath: pdfOutput, result: convertedOk }) });
             turnToolRecords.push({ tool: 'docx_to_pdf', ok: true, error: '', path: convertedOk.path, deterministic: true, mode: convertedOk.mode, faithful: convertedOk.faithful });
-            transcript += '\n[تبدیل DOCX به PDF توسط خود اپ انجام شد]\n' + JSON.stringify(convertedOk) + '\n[تبدیل انجام شده است؛ دوباره docx_to_pdf اجرا نکن و نتیجه را به کاربر اعلام کن. اگر mode=text-fallback است صریح بگو تبدیل دقیق ممکن نشد و نسخهٔ متنی ساخته شده؛ اگر faithful است بگو چیدمان حفظ شده است.]';
+            transcript += '\n[تبدیل DOCX به PDF توسط خود اپ انجام شد]\n' + JSON.stringify(convertedOk) + '\n[تبدیل انجام شده است؛ دوباره docx_to_pdf اجرا نکن و نتیجه را به کاربر اعلام کن. اگر mode=text-fallback یا mode=text است صریح بگو نسخهٔ متنی ساخته شده و تبدیل دقیقِ تصویری انجام نشده؛ اگر faithful است بگو چیدمان حفظ شده است.]';
             onTool(toolSummary(convertedOk), true);
             if (state.activeView === 'files') await renderFiles();
             if (state.activeView === 'storage') await renderStorage();
@@ -3100,6 +3258,13 @@
         var readTarget = '';
         if (readKind === 'docx') {
           readTarget = resolveDocxTarget(deterministicInventory, toolIntentText);
+          if (!readTarget) {
+            var dcReadFallback = activeDocContext();
+            if (dcReadFallback && /\.docx$/i.test(dcReadFallback.path)) {
+              var dcReadExists = deterministicInventory.some(function (e) { return !e.dir && String(e.path) === dcReadFallback.path; });
+              if (dcReadExists) readTarget = dcReadFallback.path;
+            }
+          }
         } else {
           var pdfFilesForRead = deterministicInventory.filter(function (e) { return !e.dir && /\.pdf$/i.test(String(e.path || '')); });
           var pdfMentioned = [], pdfM, pdfRx = /([^\s\/\\:*?"<>|]+\.pdf(?:\.pdf)*)/gi;
@@ -3127,6 +3292,7 @@
             var fullReadText = String(readNative.text || '');
             var shownReadText = fullReadText.slice(0, 14000);
             deterministicReadResults[readToolName] = { tool: readToolName, path: readTarget, text: shownReadText };
+            rememberDocContext({ path: readTarget, kind: readKind, text: shownReadText, lastOp: 'read' });
             turnToolRecords.push({ tool: readToolName, ok: true, error: '', path: readTarget, deterministic: true });
             logDiagnostic('tool-execution-success', { tool: readToolName, deterministic: true, elapsedMs: Date.now() - readStartedAt, ok: true, toolExchange: JSON.stringify({ path: readTarget, chars: fullReadText.length, truncated: fullReadText.length > shownReadText.length }) });
             transcript += '\n[متن واقعی فایل «' + readTarget + '» توسط خود اپ خوانده شد]\n' + shownReadText + '\n[فقط بر اساس همین متن واقعی توضیح بده؛ چیزی بیرون از این متن به فایل نسبت نده و ادعا نکن ابزار دیگری فایل را خوانده است.]';
@@ -3139,11 +3305,28 @@
       }
     }
 
+    // Active document context for this turn (checkpoint 42): when the
+    // request continues the current document (follow-up, complaint, or an
+    // indirect reference like «کالاهاش») and its text was not already read
+    // this turn, put the remembered excerpt back in front of the model.
+    var dcTurn = activeDocContext();
+    if (dcTurn && dcTurn.path && !deterministicReadResults.docx_read && !deterministicReadResults.pdf_read) {
+      if (needsWorkspaceTools(toolIntentText) || isWorkspaceFollowUp(userText)) {
+        transcript += '\n[سند فعال فعلی گفتگو — از حافظهٔ همین مکالمه]\nمسیر سند: ' + dcTurn.path + (dcTurn.lastOutput ? '\nآخرین عملیات (' + (dcTurn.lastOp || '') + '): ' + dcTurn.lastOutput : '') + (dcTurn.text ? '\nمتن استخراج‌شدهٔ سند:\n' + String(dcTurn.text).slice(0, 6000) : '') + '\nاگر درخواست کاربر به «این فایل/مواردش/کالاهاش/همون» اشاره دارد، منظور همین سند است؛ بر اساس همین متن پاسخ بده و وانمود نکن سند دیگری را خوانده‌ای.';
+      }
+    }
+
     if (searchPlan.needed) {
       searchState = 'attempted';
       logDiagnostic('search-decision', { needed: true, required: searchPlan.required, reason: searchPlan.reason });
       onTool('جستجوی وب پیش از پاسخ…', true);
-      var preSearch = await performWebSearch(userText);
+      var searchQueryText = userText;
+      var dcForSearch = activeDocContext();
+      if (dcForSearch && dcForSearch.text && docReferential(userText)) {
+        var docHeadLines = String(dcForSearch.text).split('\n').filter(function (l) { return l.trim(); }).slice(0, 6).join(' ');
+        if (docHeadLines) searchQueryText = userText + ' — ' + docHeadLines.slice(0, 240);
+      }
+      var preSearch = await performWebSearch(searchQueryText);
       logDiagnostic('pre-search', { ok: !!preSearch.ok, source: preSearch.source || '', resultLength: (preSearch.text || '').length, error: preSearch.error || '' });
       if (preSearch.ok && preSearch.text) {
         searchState = 'done';
@@ -3397,7 +3580,7 @@
       logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: true,
         reason: isWorkspaceCall ? 'user-intent-and-operation-policy-passed' : (call.tool === 'bash' ? 'cloud-sandbox-bash-allowlist-passed' : 'non-workspace-tool-allowlist'),
         sideEffectExecuted: false });
-      if (/^(?:docx_create|docx_replace|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
+      if (/^(?:docx_create|docx_replace|docx_set_cell|docx_add_paragraphs|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
         var approvalText = 'مدل می‌خواهد عملیات «' + call.tool + '» را روی فضای کاری انجام دهد و فایل خروجی بسازد/تغییر دهد. مسیر: ' + String(call.args && (call.args.outputPath || call.args.path) || '') + '\nفقط با تأیید تو اجرا می‌شود. اجازه می‌دهی؟';
         if (typeof window.confirm !== 'function' || !window.confirm(approvalText)) {
           logDiagnostic('tool-execution-skipped', { toolEventId: toolEventId, tool: call.tool, reason: 'user-denied-or-confirmation-unavailable', sideEffectExecuted: false });
@@ -3414,12 +3597,18 @@
       var cachedDeterministicRead = (call.tool === 'docx_read' || call.tool === 'pdf_read') ? deterministicReadResults[call.tool] : null;
       if (cachedDeterministicRead) logDiagnostic('tool-execution-skipped', { toolEventId: toolEventId, tool: call.tool, deterministic: true, reason: 'already-read-deterministically-this-turn', path: cachedDeterministicRead.path });
       var result = cachedDeterministicRead ? { tool: call.tool, ok: true, path: cachedDeterministicRead.path, text: cachedDeterministicRead.text } : await execLocalTool(call, state.clone.id);
-      if (result.ok && /^(?:ws_write|ws_append|ws_share|docx_create|docx_replace|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
+      if (result.ok && /^(?:ws_write|ws_append|ws_share|docx_create|docx_replace|docx_set_cell|docx_add_paragraphs|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
         if (state.activeView === 'files') await renderFiles();
         if (state.activeView === 'storage') await renderStorage();
       }
       if (call.tool === 'web_search') searchState = result.ok ? 'done' : 'failed';
       previousToolResults[callSignature] = result;
+      if (result.ok) {
+        if (call.tool === 'docx_read' || call.tool === 'pdf_read') rememberDocContext({ path: result.path || (call.args && call.args.path), kind: call.tool === 'pdf_read' ? 'pdf' : 'docx', text: result.text || '', lastOp: 'read' });
+        else if (call.tool === 'docx_create') rememberDocContext({ path: result.path || (call.args && call.args.path), kind: 'docx', text: result.previewText || '', lastOp: 'create', lastOutput: result.path || (call.args && call.args.path) });
+        else if (call.tool === 'docx_replace' || call.tool === 'docx_set_cell' || call.tool === 'docx_add_paragraphs') rememberDocContext({ path: result.path || (call.args && call.args.outputPath), kind: 'docx', text: result.text || '', lastOp: 'edit', lastOutput: result.path || (call.args && call.args.outputPath) });
+        else if (call.tool === 'docx_to_pdf') rememberDocContext({ path: result.source || (call.args && call.args.path), kind: 'docx', lastOp: 'convert', lastOutput: result.path || '', mode: result.mode || '' });
+      }
       turnToolRecords.push({ tool: call.tool, ok: !!result.ok, error: result.error || '', path: result.path || '', runner: result.runner || '' });
       var toolExchangeText = JSON.stringify({ tool: call.tool, args: call.args || {}, result: result });
       logDiagnostic(result.ok ? 'tool-execution-success' : 'tool-execution-error', { toolEventId: toolEventId, tool: call.tool, ok: !!result.ok,

@@ -514,6 +514,119 @@ public final class NativeBridge {
         respond(requestId, result);
     }
 
+    // ------------------------------------------------- DOCX builder JSON input
+
+    private static DocxBuilder.Para parseDocxPara(JSONObject o) {
+        DocxBuilder.Para para = new DocxBuilder.Para();
+        if (o == null) return para;
+        para.text = o.optString("text", "");
+        if (o.has("bold")) para.bold = o.optBoolean("bold");
+        if (o.has("italic")) para.italic = o.optBoolean("italic");
+        if (o.has("size")) para.sizePt = o.optDouble("size");
+        if (o.has("align")) para.align = o.optString("align");
+        if (o.has("rtl")) para.rtl = o.optBoolean("rtl");
+        if (o.has("color")) para.color = o.optString("color");
+        if (o.has("spaceBefore")) para.spaceBeforePt = o.optDouble("spaceBefore");
+        if (o.has("spaceAfter")) para.spaceAfterPt = o.optDouble("spaceAfter");
+        return para;
+    }
+
+    private static DocxBuilder.Cell parseDocxCell(Object raw) {
+        DocxBuilder.Cell cell = new DocxBuilder.Cell();
+        if (raw instanceof JSONObject) {
+            JSONObject o = (JSONObject) raw;
+            cell.text = o.optString("text", "");
+            if (o.has("bold")) cell.bold = o.optBoolean("bold");
+            if (o.has("align")) cell.align = o.optString("align");
+            if (o.has("shade")) cell.shade = o.optString("shade");
+            if (o.has("rtl")) cell.rtl = o.optBoolean("rtl");
+            if (o.has("size")) cell.sizePt = o.optDouble("size");
+        } else if (raw != null) {
+            cell.text = String.valueOf(raw);
+        }
+        return cell;
+    }
+
+    private static DocxBuilder.Table parseDocxTable(JSONObject o) throws Exception {
+        DocxBuilder.Table table = new DocxBuilder.Table();
+        if (o == null) return table;
+        JSONArray rows = o.optJSONArray("rows");
+        if (rows != null) {
+            for (int i = 0; i < rows.length(); i++) {
+                List<DocxBuilder.Cell> row = new ArrayList<>();
+                JSONArray cells = rows.optJSONArray(i);
+                if (cells != null) {
+                    for (int j = 0; j < cells.length(); j++) row.add(parseDocxCell(cells.opt(j)));
+                }
+                table.rows.add(row);
+            }
+        }
+        JSONArray widths = o.optJSONArray("colWidthsPt");
+        if (widths != null) {
+            table.colWidthsPt = new ArrayList<>();
+            for (int i = 0; i < widths.length(); i++) table.colWidthsPt.add(widths.optDouble(i));
+        }
+        if (o.has("headerRows")) table.headerRows = o.optInt("headerRows");
+        if (o.has("shadeHeader")) table.shadeHeader = o.optString("shadeHeader");
+        if (o.has("borderColor")) table.borderColor = o.optString("borderColor");
+        if (o.has("fontSize")) table.fontSizePt = o.optDouble("fontSize");
+        if (o.has("align")) table.align = o.optString("align");
+        return table;
+    }
+
+    private static java.util.List<DocxBuilder.Block> parseDocxBlocks(JSONArray arr) throws Exception {
+        java.util.List<DocxBuilder.Block> blocks = new ArrayList<>();
+        if (arr == null) return blocks;
+        for (int i = 0; i < arr.length(); i++) {
+            Object raw = arr.opt(i);
+            DocxBuilder.Block block = new DocxBuilder.Block();
+            if (raw instanceof JSONObject) {
+                JSONObject o = (JSONObject) raw;
+                String type = o.optString("type", "paragraph");
+                block.kind = type;
+                if ("table".equalsIgnoreCase(type)) {
+                    block.table = parseDocxTable(o);
+                } else {
+                    block.para = parseDocxPara(o);
+                    block.headingLevel = o.optInt("level", 1);
+                }
+            } else if (raw != null) {
+                block.kind = "paragraph";
+                block.para = new DocxBuilder.Para();
+                block.para.text = String.valueOf(raw);
+            }
+            blocks.add(block);
+        }
+        return blocks;
+    }
+
+    private static DocxBuilder.Page parseDocxPage(JSONObject o) {
+        DocxBuilder.Page page = new DocxBuilder.Page();
+        if (o == null) return page;
+        if (o.has("size")) page.size = o.optString("size", "A4");
+        double uniform = o.has("marginMm") ? o.optDouble("marginMm") : -1;
+        if (uniform >= 0) {
+            page.marginTopMm = page.marginRightMm = page.marginBottomMm = page.marginLeftMm = uniform;
+        }
+        if (o.has("marginTopMm")) page.marginTopMm = o.optDouble("marginTopMm");
+        if (o.has("marginRightMm")) page.marginRightMm = o.optDouble("marginRightMm");
+        if (o.has("marginBottomMm")) page.marginBottomMm = o.optDouble("marginBottomMm");
+        if (o.has("marginLeftMm")) page.marginLeftMm = o.optDouble("marginLeftMm");
+        return page;
+    }
+
+    private static DocxBuilder.Fonts parseDocxFonts(JSONObject p) {
+        DocxBuilder.Fonts fonts = new DocxBuilder.Fonts();
+        if (p == null) return fonts;
+        if (p.has("fontAscii") && p.optString("fontAscii").length() > 0) fonts.ascii = p.optString("fontAscii");
+        if (p.has("fontCs") && p.optString("fontCs").length() > 0) fonts.cs = p.optString("fontCs");
+        if (p.has("font") && p.optString("font").length() > 0) {
+            fonts.ascii = p.optString("font");
+            fonts.cs = p.optString("font");
+        }
+        return fonts;
+    }
+
     private static String documentPath(String raw, String extension) {
         String path = String.valueOf(raw == null ? "" : raw).trim();
         if (path.isEmpty() || !path.toLowerCase(Locale.ROOT).endsWith(extension)) {
@@ -576,8 +689,17 @@ public final class NativeBridge {
             }
             case "docx.create": {
                 String path = documentPath(p.optString("path", ""), ".docx");
+                // Checkpoint 42: structured blocks get the precise builder
+                // (headings, alignment, RTL, framed tables, page setup);
+                // a bare content string keeps the legacy plain-text path.
+                if (p.has("blocks") && p.optJSONArray("blocks") != null) {
+                    java.util.List<DocxBuilder.Block> blocks = parseDocxBlocks(p.optJSONArray("blocks"));
+                    byte[] bytes = DocxBuilder.create(blocks, parseDocxPage(p.optJSONObject("page")), parseDocxFonts(p));
+                    return store.writeBytes(p.getString("id"), path, bytes)
+                            .put("format", "docx").put("rich", true).put("blocks", blocks.size());
+                }
                 byte[] bytes = DocumentEditor.createDocx(p.optString("content", ""));
-                return store.writeBytes(p.getString("id"), path, bytes).put("format", "docx");
+                return store.writeBytes(p.getString("id"), path, bytes).put("format", "docx").put("rich", false);
             }
             case "docx.toPdf": {
                 String source = documentPath(p.optString("path", ""), ".docx");
@@ -585,16 +707,30 @@ public final class NativeBridge {
                 if (source.equals(output)) throw new IllegalArgumentException("مسیر فایل ورودی و خروجی نمی‌توانند یکی باشند.");
                 String cloneId = p.getString("id");
                 byte[] docxBytes = store.readBytes(cloneId, source, 8 * 1024 * 1024);
+                // Checkpoint 42: an explicit mode:"text" (the user complained
+                // the output is a picture / wants selectable text) builds the
+                // honest plain-text PDF directly instead of repeating the
+                // faithful picture route. Default remains faithful-first.
+                if ("text".equals(p.optString("mode", "faithful"))) {
+                    String text = DocumentEditor.readDocx(docxBytes);
+                    byte[] pdf = DocumentEditor.createPdf(text);
+                    return store.writeBytes(cloneId, output, pdf)
+                            .put("source", source)
+                            .put("format", "pdf")
+                            .put("faithful", false)
+                            .put("mode", "text")
+                            .put("conversionNote", "نسخهٔ متنی ساخته شد (متن واقعی و قابل انتخاب/کپی)؛ چیدمان تصویری سند اصلی مثل جدول و قاب‌ها به‌صورت خطوط متن آمده و ظاهر دقیق Word را ندارد.");
+                }
                 // Faithful route first: DOCX -> HTML (DocxHtml) -> on-device WebView
                 // raster pages -> PDF sized from the document's own sectPr.
                 // Any failure falls back to the honest plain-text route, labelled
                 // text-fallback; nothing is ever claimed faithful unless it is.
                 try {
                     DocxHtml.Result meta = DocxHtml.convert(docxBytes);
-                    byte[] pdf = FaithfulPdfPrinter.printHtml(activity, meta.html, meta);
+                    FaithfulPdfPrinter.Result printed = FaithfulPdfPrinter.printHtml(activity, meta.html, meta);
                     String noteText = "تبدیل دقیق با حفظ چیدمان انجام شد (فونت، اندازه، جدول، تصویر، تراز و راست‌به‌چپ)؛ متن صفحات به‌صورت تصویر است و قابل انتخاب نیست.";
                     if (meta.note != null && !meta.note.isEmpty()) noteText += " تقریب‌های اعمال‌شده: " + meta.note;
-                    return store.writeBytes(cloneId, output, pdf, WorkspaceStore.MAX_BINARY_BYTES)
+                    return store.writeBytes(cloneId, output, printed.bytes, WorkspaceStore.MAX_BINARY_BYTES)
                             .put("source", source)
                             .put("format", "pdf")
                             .put("faithful", true)
@@ -603,6 +739,8 @@ public final class NativeBridge {
                             .put("paragraphs", meta.paragraphs)
                             .put("tables", meta.tables)
                             .put("images", meta.images)
+                            .put("pages", printed.pages)
+                            .put("inkRatio", Math.round(printed.inkRatio * 10000.0) / 10000.0)
                             .put("approximations", meta.note == null ? "" : meta.note);
                 } catch (Throwable faithfulError) {
                     String reason = String.valueOf(faithfulError.getMessage());
@@ -623,7 +761,54 @@ public final class NativeBridge {
                 String output = documentPath(p.optString("outputPath", ""), ".docx");
                 if (source.equals(output)) throw new IllegalArgumentException("برای حفظ نسخهٔ اصلی، مسیر خروجی DOCX باید جدا باشد.");
                 DocumentEditor.EditResult result = DocumentEditor.replaceDocx(store.readBytes(p.getString("id"), source), p.optString("find", ""), p.optString("replace", ""));
-                return store.writeBytes(p.getString("id"), output, result.data).put("replacements", result.replacements).put("source", source);
+                JSONObject replaced = store.writeBytes(p.getString("id"), output, result.data).put("replacements", result.replacements).put("source", source);
+                try { replaced.put("text", DocumentEditor.readDocx(result.data)); } catch (Throwable ignored) { }
+                return replaced;
+            }
+            case "docx.setCell": {
+                // Fill one table cell (even an empty form cell) in a copy of
+                // the document; the original is never overwritten.
+                String source = documentPath(p.optString("path", ""), ".docx");
+                String output = documentPath(p.optString("outputPath", ""), ".docx");
+                if (source.equals(output)) throw new IllegalArgumentException("برای حفظ نسخهٔ اصلی، مسیر خروجی DOCX باید جدا باشد.");
+                DocxBuilder.Cell cell = new DocxBuilder.Cell();
+                cell.text = p.optString("text", "");
+                if (p.has("bold")) cell.bold = p.optBoolean("bold");
+                cell.align = p.has("align") ? p.optString("align") : null;
+                cell.shade = p.has("shade") ? p.optString("shade") : null;
+                if (p.has("rtl")) cell.rtl = p.optBoolean("rtl");
+                if (p.has("size")) cell.sizePt = p.optDouble("size");
+                byte[] changed = DocxBuilder.setCellText(store.readBytes(p.getString("id"), source, 8 * 1024 * 1024),
+                        p.optInt("table", 0), p.optInt("row", 0), p.optInt("col", 0), cell);
+                JSONObject setCell = store.writeBytes(p.getString("id"), output, changed)
+                        .put("source", source).put("table", p.optInt("table", 0))
+                        .put("row", p.optInt("row", 0)).put("col", p.optInt("col", 0));
+                try { setCell.put("text", DocumentEditor.readDocx(changed)); } catch (Throwable ignored) { }
+                return setCell;
+            }
+            case "docx.append": {
+                String source = documentPath(p.optString("path", ""), ".docx");
+                String output = documentPath(p.optString("outputPath", ""), ".docx");
+                if (source.equals(output)) throw new IllegalArgumentException("برای حفظ نسخهٔ اصلی، مسیر خروجی DOCX باید جدا باشد.");
+                java.util.List<DocxBuilder.Block> blocks;
+                if (p.has("blocks") && p.optJSONArray("blocks") != null) {
+                    blocks = parseDocxBlocks(p.optJSONArray("blocks"));
+                } else {
+                    // Legacy plain content: one paragraph per line.
+                    blocks = new ArrayList<>();
+                    for (String line : p.optString("content", "").split("\\r?\\n", -1)) {
+                        DocxBuilder.Block b = new DocxBuilder.Block();
+                        b.para = new DocxBuilder.Para();
+                        b.para.text = line;
+                        blocks.add(b);
+                    }
+                }
+                byte[] changed = DocxBuilder.appendBlocks(store.readBytes(p.getString("id"), source, 8 * 1024 * 1024),
+                        blocks, parseDocxFonts(p));
+                JSONObject appended = store.writeBytes(p.getString("id"), output, changed)
+                        .put("source", source).put("appendedBlocks", blocks.size());
+                try { appended.put("text", DocumentEditor.readDocx(changed)); } catch (Throwable ignored) { }
+                return appended;
             }
             case "pdf.read": {
                 String path = documentPath(p.optString("path", ""), ".pdf");

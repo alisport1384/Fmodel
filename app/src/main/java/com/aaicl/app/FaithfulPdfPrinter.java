@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.pdf.PdfDocument;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,18 +34,38 @@ import java.util.concurrent.atomic.AtomicReference;
  * in the SDK stub, so app code cannot supply callbacks to drive onLayout /
  * onWrite manually (verified with javac against android-35), and
  * PrintManager.print would open the system print UI instead of converting
- * silently. Instead this printer lays the HTML out in a dedicated WebView at
- * the document's content width, then draws it slice by slice into
- * PdfDocument pages sized from the DOCX sectPr.
+ * silently. Instead this printer lays the HTML out in a dedicated WebView,
+ * draws it in bitmap strips, and places each strip into the exact content
+ * rectangle of a PdfDocument page sized from the DOCX sectPr.
  *
  * Blank-page history (checkpoint 39): a WebView that is never attached to a
  * window may never produce a compositor frame, so draw() paints white. The
  * printer therefore (1) temporarily attaches the WebView to the activity
  * decor (alpha 0, non-clickable) so Chromium renders it, (2) waits for
  * postVisualStateCallback after layout, and (3) verifies the rendered
- * content is not blank by sampling pixels before building the PDF; a
+ * content is not blank by sampling pixels before returning the PDF; a
  * persistently blank render raises instead of emitting a white "success"
  * (the caller then falls back to a labelled plain-text PDF).
+ *
+ * Tiny-page history (checkpoint 42): on device the previous printer produced
+ * a "very small picture" PDF. The cause was unit soup: wide-viewport layout
+ * (980 CSS px) without a meta viewport, overview-mode page scale locked at
+ * the phone's screen width on first layout, CSS px vs device px vs pt
+ * mixing, and WebView.getContentHeight() whose unit varies by version.
+ * The sizing contract is now fully explicit and self-consistent:
+ *   - the HTML gets a meta viewport with width = document CONTENT width
+ *     in CSS px (96 CSS px per inch == pt * 96/72);
+ *   - overview mode and wide viewport are OFF and text zoom is 100, so
+ *     1 CSS px == 1/density device px exactly;
+ *   - the view is measured/laid out at that width BEFORE the page loads,
+ *     so the first layout already has the final geometry;
+ *   - height comes from the measured height only (device px), never from
+ *     getContentHeight();
+ *   - strips are rasterized to bitmaps and drawn into PDF rectangles with
+ *     an exact pt-per-device-px mapping, so no WebView-internal scale can
+ *     shrink the output.
+ * The result also reports pages and an ink ratio, which land in the tool
+ * record and the diagnostic report for on-device verification.
  *
  * Threading contract: all WebView work runs on the main thread; the caller
  * (a background bridge thread) blocks on a latch with a timeout.
@@ -54,12 +75,42 @@ public final class FaithfulPdfPrinter {
     private static final long VISUAL_WAIT_MS = 15000L;
     private static final int MAX_PAGES = 200;
     private static final int MAX_ATTEMPTS = 3;
+    private static final int MAX_STRIP_PX = 1536;
+    private static final long MAX_STRIP_BYTES = 24L * 1024 * 1024;
 
     private FaithfulPdfPrinter() {}
 
-    public static byte[] printHtml(Context context, String html, DocxHtml.Result meta) throws Exception {
+    /** Conversion output plus the measurements that prove its geometry. */
+    public static final class Result {
+        public final byte[] bytes;
+        public final int pages;
+        public final double inkRatio;
+        public final int contentWidthPx;
+        public final int contentHeightPx;
+
+        Result(byte[] bytes, int pages, double inkRatio, int contentWidthPx, int contentHeightPx) {
+            this.bytes = bytes;
+            this.pages = pages;
+            this.inkRatio = inkRatio;
+            this.contentWidthPx = contentWidthPx;
+            this.contentHeightPx = contentHeightPx;
+        }
+    }
+
+    /** Geometry in CSS px / device px / pt, computed once per conversion. */
+    private static final class Geom {
+        float pageWidthPt, pageHeightPt, marginLeftPt, marginTopPt;
+        float contentWidthPt, contentHeightPt;
+        int contentCssWidth;      // CSS px of the content box (meta viewport width)
+        int widthPx;              // device px the WebView is laid out at (css * density)
+        int pageContentHeightPx;  // device px of one page's content box
+        float ptPerPxX, ptPerPxY;
+        int stripPx;
+    }
+
+    public static Result printHtml(Context context, String html, DocxHtml.Result meta) throws Exception {
         final Context appContext = context.getApplicationContext();
-        final AtomicReference<byte[]> result = new AtomicReference<>();
+        final AtomicReference<Result> result = new AtomicReference<>();
         final AtomicReference<Throwable> error = new AtomicReference<>();
         final AtomicReference<WebView> webHolder = new AtomicReference<>();
         final CountDownLatch done = new CountDownLatch(1);
@@ -69,6 +120,8 @@ public final class FaithfulPdfPrinter {
             @Override public void run() {
                 WebView webView = null;
                 try {
+                    Geom geom = computeGeom(meta, appContext);
+                    String sizedHtml = withViewportWidth(html, geom.contentCssWidth);
                     webView = new WebView(appContext);
                     webHolder.set(webView);
                     webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
@@ -78,8 +131,12 @@ public final class FaithfulPdfPrinter {
                     webView.setFocusable(false);
                     WebSettings settings = webView.getSettings();
                     settings.setJavaScriptEnabled(false);
-                    settings.setLoadWithOverviewMode(true);
-                    settings.setUseWideViewPort(true);
+                    // Checkpoint 42: the explicit meta viewport now governs
+                    // layout width; overview/wide-viewport scaling is off so
+                    // CSS px map to device px by density alone.
+                    settings.setUseWideViewPort(false);
+                    settings.setLoadWithOverviewMode(false);
+                    settings.setTextZoom(100);
                     settings.setSupportZoom(false);
                     settings.setBuiltInZoomControls(false);
                     try { settings.setAllowFileAccess(false); } catch (Throwable ignored) { }
@@ -89,13 +146,16 @@ public final class FaithfulPdfPrinter {
                     settings.setMediaPlaybackRequiresUserGesture(true);
 
                     attachToActivity(context, webView);
+                    // Pre-layout at the final width BEFORE loading so the
+                    // first Chromium layout already uses the real geometry.
+                    layoutAtWidth(webView, geom);
 
                     final WebView viewRef = webView;
                     final AtomicBoolean finished = new AtomicBoolean(false);
                     webView.setWebViewClient(new WebViewClient() {
                         @Override public void onPageFinished(WebView view, String url) {
                             if (finished.get()) return;
-                            attemptRender(view, meta, appContext, main, result, error, finished, done, 1);
+                            attemptRender(view, meta, appContext, main, result, error, finished, done, 1, geom);
                         }
 
                         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -110,7 +170,7 @@ public final class FaithfulPdfPrinter {
                             }
                         }
                     });
-                    webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+                    webView.loadDataWithBaseURL(null, sizedHtml, "text/html", "utf-8", null);
                 } catch (Throwable t) {
                     error.compareAndSet(null, t);
                     destroyQuietly(webView);
@@ -132,38 +192,32 @@ public final class FaithfulPdfPrinter {
             if (err instanceof Exception) throw (Exception) err;
             throw new IllegalStateException(String.valueOf(err));
         }
-        byte[] out = result.get();
-        if (out == null || out.length == 0) throw new IllegalStateException("تبدیل دقیق سند خروجی نداد.");
+        Result out = result.get();
+        if (out == null || out.bytes == null || out.bytes.length == 0) throw new IllegalStateException("تبدیل دقیق سند خروجی نداد.");
         return out;
     }
 
     /** One render attempt: layout, wait for a visual frame, verify non-blank, then build pages. */
     private static void attemptRender(final WebView view, final DocxHtml.Result meta, final Context context,
-                                      final Handler main, final AtomicReference<byte[]> result,
+                                      final Handler main, final AtomicReference<Result> result,
                                       final AtomicReference<Throwable> error, final AtomicBoolean finished,
-                                      final CountDownLatch done, final int attempt) {
-        final int[] dims;
-        try {
-            dims = layoutAndMeasure(view, meta);
-        } catch (Throwable t) {
-            fail(error, finished, done, view, t);
-            return;
-        }
+                                      final CountDownLatch done, final int attempt, final Geom geom) {
         final AtomicBoolean progressed = new AtomicBoolean(false);
         Runnable proceed = new Runnable() {
             @Override public void run() {
                 if (!progressed.compareAndSet(false, true) || finished.get()) return;
                 boolean retryScheduled = false;
                 try {
-                    int[] fresh = layoutAndMeasure(view, meta);
-                    if (meta.paragraphs > 0 && isBlank(view, fresh[0], fresh[1])) {
+                    int contentHeightPx = layoutAtWidth(view, geom);
+                    BuiltPdf built = buildPdf(view, meta, context, geom, contentHeightPx);
+                    if (meta.paragraphs > 0 && built.inkRatio <= 0.0) {
                         if (attempt < MAX_ATTEMPTS) {
                             retryScheduled = true;
                             try { view.invalidate(); } catch (Throwable ignored) { }
                             main.postDelayed(new Runnable() {
                                 @Override public void run() {
                                     if (!finished.get()) {
-                                        attemptRender(view, meta, context, main, result, error, finished, done, attempt + 1);
+                                        attemptRender(view, meta, context, main, result, error, finished, done, attempt + 1, geom);
                                     }
                                 }
                             }, 300L);
@@ -171,7 +225,7 @@ public final class FaithfulPdfPrinter {
                         }
                         throw new IllegalStateException("رندر سند خالی ماند (صفحهٔ سفید)؛ تبدیل دقیق انجام نشد.");
                     }
-                    result.set(renderPages(view, meta, context, fresh[0], fresh[1], fresh[2]));
+                    result.set(built.toResult());
                 } catch (Throwable t) {
                     error.compareAndSet(null, t);
                 } finally {
@@ -218,108 +272,121 @@ public final class FaithfulPdfPrinter {
         }
     }
 
-    /**
-     * Measures/lays out the WebView at the document content width and returns
-     * {contentWidthPx, contentHeightPx, pageContentHeightPx}.
-     */
-    private static int[] layoutAndMeasure(WebView view, DocxHtml.Result meta) {
-        float pageWidthPt = meta.pageWidthMils / 1000.0f * 72.0f;
-        float pageHeightPt = meta.pageHeightMils / 1000.0f * 72.0f;
-        float marginLeftPt = meta.marginLeftMils / 1000.0f * 72.0f;
+    private static Geom computeGeom(DocxHtml.Result meta, Context context) {
+        Geom g = new Geom();
+        g.pageWidthPt = meta.pageWidthMils / 1000.0f * 72.0f;
+        g.pageHeightPt = meta.pageHeightMils / 1000.0f * 72.0f;
+        g.marginLeftPt = meta.marginLeftMils / 1000.0f * 72.0f;
+        g.marginTopPt = meta.marginTopMils / 1000.0f * 72.0f;
         float marginRightPt = meta.marginRightMils / 1000.0f * 72.0f;
-        float marginTopPt = meta.marginTopMils / 1000.0f * 72.0f;
         float marginBottomPt = meta.marginBottomMils / 1000.0f * 72.0f;
-        float contentWidthPt = Math.max(72.0f, pageWidthPt - marginLeftPt - marginRightPt);
-        float contentHeightPt = Math.max(72.0f, pageHeightPt - marginTopPt - marginBottomPt);
+        g.contentWidthPt = Math.max(72.0f, g.pageWidthPt - g.marginLeftPt - marginRightPt);
+        g.contentHeightPt = Math.max(72.0f, g.pageHeightPt - g.marginTopPt - marginBottomPt);
+        float density = Math.max(1.0f, context.getResources().getDisplayMetrics().density);
+        g.contentCssWidth = Math.max(240, Math.round(g.contentWidthPt * 96.0f / 72.0f));
+        g.widthPx = Math.max(320, Math.round(g.contentCssWidth * density));
+        g.pageContentHeightPx = Math.max(240, Math.round(g.contentHeightPt * 96.0f / 72.0f * density));
+        g.ptPerPxX = g.contentWidthPt / g.widthPx;
+        g.ptPerPxY = g.contentHeightPt / g.pageContentHeightPx;
+        int byBytes = (int) Math.max(256, MAX_STRIP_BYTES / (4L * Math.max(1, g.widthPx)));
+        g.stripPx = Math.max(128, Math.min(MAX_STRIP_PX, byBytes));
+        return g;
+    }
 
-        float density = Math.max(1.0f, view.getResources().getDisplayMetrics().density);
-        float pxPerPt = density * 160.0f / 72.0f;
-        int webWidthPx = Math.max(320, Math.round(contentWidthPt * pxPerPt));
-        int pageHeightPx = Math.max(320, Math.round(contentHeightPt * pxPerPt));
+    /** Inserts an explicit viewport meta for the content width (CSS px). */
+    private static String withViewportWidth(String html, int cssWidth) {
+        String metaTag = "<meta name=\"viewport\" content=\"width=" + cssWidth
+                + ", initial-scale=1.0, maximum-scale=1.0, user-scalable=no\">";
+        String lower = html.toLowerCase(java.util.Locale.ROOT);
+        int headIdx = lower.indexOf("<head");
+        if (headIdx < 0) return metaTag + html;
+        int tagEnd = html.indexOf('>', headIdx);
+        if (tagEnd < 0) return metaTag + html;
+        return html.substring(0, tagEnd + 1) + metaTag + html.substring(tagEnd + 1);
+    }
 
-        int widthSpec = View.MeasureSpec.makeMeasureSpec(webWidthPx, View.MeasureSpec.EXACTLY);
+    /**
+     * Measures/lays out the view at exactly the content width and returns
+     * the full content height in device px. Height comes from the measured
+     * height with an UNSPECIFIED spec only; getContentHeight() is avoided
+     * because its unit (CSS px vs device px) varies across WebView versions.
+     */
+    private static int layoutAtWidth(WebView view, Geom g) {
+        int widthSpec = View.MeasureSpec.makeMeasureSpec(g.widthPx, View.MeasureSpec.EXACTLY);
         int heightSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
         view.measure(widthSpec, heightSpec);
         int contentHeightPx = Math.max(1, view.getMeasuredHeight());
-        try {
-            contentHeightPx = Math.max(contentHeightPx, view.getContentHeight());
-        } catch (Throwable ignored) { }
-        if (contentHeightPx != view.getMeasuredHeight()) {
-            view.measure(widthSpec, View.MeasureSpec.makeMeasureSpec(contentHeightPx, View.MeasureSpec.EXACTLY));
-        }
-        view.layout(0, 0, webWidthPx, contentHeightPx);
+        view.layout(0, 0, g.widthPx, contentHeightPx);
         try {
             ViewGroup.LayoutParams lp = view.getLayoutParams();
             if (lp != null && view.getParent() instanceof ViewGroup) {
-                lp.width = webWidthPx;
+                lp.width = g.widthPx;
                 lp.height = contentHeightPx;
                 view.setLayoutParams(lp);
             }
         } catch (Throwable ignored) { }
-        return new int[]{webWidthPx, contentHeightPx, pageHeightPx};
+        return contentHeightPx;
     }
 
-    /** Downscaled whole-content sample; true when every sampled pixel is (near-)white. */
-    private static boolean isBlank(WebView view, int contentWidthPx, int contentHeightPx) {
-        float scale = Math.min(512.0f / Math.max(1, contentWidthPx), 4096.0f / Math.max(1, contentHeightPx));
-        if (scale <= 0) scale = 0.01f;
-        int sampleW = Math.max(1, Math.round(contentWidthPx * scale));
-        int sampleH = Math.max(1, Math.round(contentHeightPx * scale));
-        Bitmap bitmap = Bitmap.createBitmap(sampleW, sampleH, Bitmap.Config.ARGB_8888);
-        try {
-            Canvas canvas = new Canvas(bitmap);
-            canvas.drawColor(Color.WHITE);
-            canvas.scale(scale, scale);
-            view.draw(canvas);
-            int[] pixels = new int[sampleW * sampleH];
-            bitmap.getPixels(pixels, 0, sampleW, 0, 0, sampleW, sampleH);
-            for (int px : pixels) {
-                int a = Color.alpha(px);
-                if (a < 10) continue;
-                int r = Color.red(px);
-                int g = Color.green(px);
-                int b = Color.blue(px);
-                if (r < 245 || g < 245 || b < 245) return false;
-            }
-            return true;
-        } finally {
-            try { bitmap.recycle(); } catch (Throwable ignored) { }
+    private static final class BuiltPdf {
+        byte[] bytes;
+        int pages;
+        double inkRatio;
+        int contentWidthPx;
+        int contentHeightPx;
+
+        Result toResult() {
+            return new Result(bytes, pages, inkRatio, contentWidthPx, contentHeightPx);
         }
     }
 
-    /** Runs on the main thread. Builds the PDF into a temp file and returns its bytes. */
-    private static byte[] renderPages(WebView view, DocxHtml.Result meta, Context context,
-                                      int webWidthPx, int contentHeightPx, int pageHeightPx) throws Exception {
-        float pageWidthPt = meta.pageWidthMils / 1000.0f * 72.0f;
-        float pageHeightPt = meta.pageHeightMils / 1000.0f * 72.0f;
-        float marginLeftPt = meta.marginLeftMils / 1000.0f * 72.0f;
-        float marginTopPt = meta.marginTopMils / 1000.0f * 72.0f;
-
-        int pages = (int) Math.ceil(contentHeightPx / (double) Math.max(1, pageHeightPx));
+    /**
+     * Draws the laid-out view in horizontal strips (bounded memory), ink-
+     * samples each strip, and writes every strip into the exact content
+     * rectangle of its PDF page. Runs on the main thread.
+     */
+    private static BuiltPdf buildPdf(WebView view, DocxHtml.Result meta, Context context,
+                                     Geom g, int contentHeightPx) throws Exception {
+        int pages = (int) Math.ceil(contentHeightPx / (double) Math.max(1, g.pageContentHeightPx));
         if (pages < 1) pages = 1;
         if (pages > MAX_PAGES) throw new IllegalStateException("سند بیش از حد طولانی است (" + pages + " صفحه)؛ سقف تبدیل دقیق " + MAX_PAGES + " صفحه است.");
 
         File tmp = File.createTempFile("fmodel-faithful", ".pdf", context.getCacheDir());
         PdfDocument document = new PdfDocument();
+        long ink = 0;
+        long sampled = 0;
         try {
             Paint white = new Paint();
             white.setColor(Color.WHITE);
             white.setStyle(Paint.Style.FILL);
-            float contentWidthPt = Math.max(72.0f, pageWidthPt - marginLeftPt - meta.marginRightMils / 1000.0f * 72.0f);
-            float scale = contentWidthPt / webWidthPx;
+            Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
             for (int page = 0; page < pages; page++) {
                 PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(
-                        Math.round(pageWidthPt), Math.round(pageHeightPt), page + 1).create();
+                        Math.round(g.pageWidthPt), Math.round(g.pageHeightPt), page + 1).create();
                 PdfDocument.Page pdfPage = document.startPage(info);
                 try {
                     Canvas canvas = pdfPage.getCanvas();
-                    canvas.drawRect(0, 0, pageWidthPt, pageHeightPt, white);
-                    canvas.save();
-                    canvas.translate(marginLeftPt, marginTopPt);
-                    canvas.scale(scale, scale);
-                    canvas.translate(0, -page * pageHeightPx);
-                    view.draw(canvas);
-                    canvas.restore();
+                    canvas.drawRect(0, 0, g.pageWidthPt, g.pageHeightPt, white);
+                    int pageTopPx = page * g.pageContentHeightPx;
+                    int pageBottomPx = Math.min(contentHeightPx, pageTopPx + g.pageContentHeightPx);
+                    for (int stripTop = pageTopPx; stripTop < pageBottomPx; stripTop += g.stripPx) {
+                        int stripH = Math.min(g.stripPx, pageBottomPx - stripTop);
+                        Bitmap strip = renderStrip(view, g.widthPx, stripTop, stripH);
+                        try {
+                            long[] inkStats = countInk(strip);
+                            ink += inkStats[0];
+                            sampled += inkStats[1];
+                            int srcY = 0;
+                            RectF dst = new RectF(
+                                    g.marginLeftPt,
+                                    g.marginTopPt + (stripTop - pageTopPx) * g.ptPerPxY,
+                                    g.marginLeftPt + g.contentWidthPt,
+                                    g.marginTopPt + (stripTop + stripH - pageTopPx) * g.ptPerPxY);
+                            canvas.drawBitmap(strip, new android.graphics.Rect(0, srcY, g.widthPx, stripH), dst, bitmapPaint);
+                        } finally {
+                            try { strip.recycle(); } catch (Throwable ignored) { }
+                        }
+                    }
                 } finally {
                     document.finishPage(pdfPage);
                 }
@@ -330,15 +397,50 @@ public final class FaithfulPdfPrinter {
         } finally {
             try { document.close(); } catch (Throwable ignored) { }
         }
+        BuiltPdf built = new BuiltPdf();
+        built.pages = pages;
+        built.inkRatio = sampled > 0 ? (double) ink / (double) sampled : 0.0;
+        built.contentWidthPx = g.widthPx;
+        built.contentHeightPx = contentHeightPx;
         try {
-            byte[] bytes = readAll(tmp);
-            if (bytes.length == 0 || !startsWithPdf(bytes)) {
+            built.bytes = readAll(tmp);
+            if (built.bytes.length == 0 || !startsWithPdf(built.bytes)) {
                 throw new IllegalStateException("خروجی چاپ PDF معتبر تولید نکرد.");
             }
-            return bytes;
+            return built;
         } finally {
             try { tmp.delete(); } catch (Throwable ignored) { }
         }
+    }
+
+    /** Renders one horizontal strip of the laid-out view into a bitmap. */
+    private static Bitmap renderStrip(WebView view, int widthPx, int stripTopPx, int stripHeightPx) {
+        Bitmap bitmap = Bitmap.createBitmap(widthPx, stripHeightPx, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.drawColor(Color.WHITE);
+        canvas.translate(0, -stripTopPx);
+        view.draw(canvas);
+        return bitmap;
+    }
+
+    /** Counts non-(near-)white pixels, sampled every 3rd pixel. Returns {ink, sampled}. */
+    private static long[] countInk(Bitmap strip) {
+        int w = strip.getWidth();
+        int h = strip.getHeight();
+        long ink = 0;
+        long sampled = 0;
+        int step = 3;
+        int[] row = new int[w];
+        for (int y = 0; y < h; y += step) {
+            strip.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x += step) {
+                int px = row[x];
+                sampled++;
+                if (Color.alpha(px) < 10) continue;
+                if (Color.red(px) < 245 || Color.green(px) < 245 || Color.blue(px) < 245) ink++;
+            }
+        }
+        return new long[]{ink, sampled};
     }
 
     private static void destroyQuietly(WebView view) {

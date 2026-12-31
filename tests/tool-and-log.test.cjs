@@ -66,13 +66,13 @@ async function test(name, fn) {
 function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = ''; }
 
 (async function main() {
-  await test('one canonical tool registry exposes bash and all 19 workspace/service tools', () => {
-    assert.strictEqual(Object.keys(app.TOOL_SCHEMAS).length, 20);
+  await test('one canonical tool registry exposes bash and all 21 workspace/service tools', () => {
+    assert.strictEqual(Object.keys(app.TOOL_SCHEMAS).length, 22);
     assert.ok(app.TOOL_SCHEMAS.bash);
     assert.deepStrictEqual(app.TOOL_SCHEMAS.bash.required, ['code']);
     for (const name of ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append',
       'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace',
-      'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'web_search', 'rag_search']) {
+      'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs', 'web_search', 'rag_search']) {
       assert.ok(app.TOOL_SCHEMAS[name], 'missing tool: ' + name);
     }
   });
@@ -855,6 +855,193 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     const st = app.getState();
     const last = st.clone.messages[st.clone.messages.length - 1];
     assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_read' && r.ok && r.deterministic).length, 1);
+  });
+
+
+  await test('checkpoint 42: follow-up complaints and indirect references resolve via the active document', () => {
+    const savedState = app.getState();
+    const savedClone = savedState && savedState.clone;
+    app.setState({ mode: 'normal', busy: false, activeView: 'chat', clone: { id: 'c42', name: 't', prompt: '', messages: [] } });
+    try {
+      // Without an active document these stay non-workspace work.
+      assert.strictEqual(app.needsWorkspaceTools('فایل ساخته نشد'), false, 'complaint without document context stays local');
+      assert.strictEqual(app.needsWorkspaceTools('قیمت کالاهاش رو پیدا کن'), false, 'indirect reference without context stays local');
+      app.getState().docContext = { cloneId: 'c42', path: 'final.docx', kind: 'docx', text: 'پروفیل IPE\nورق آجدار', lastOp: 'convert', lastOutput: 'final.pdf' };
+      assert.strictEqual(app.needsWorkspaceTools('فایل ساخته نشد'), true, 'complaint keeps workspace intent');
+      assert.strictEqual(app.canUseWorkspaceTool('فایل ساخته نشد', 'docx_to_pdf'), true, 'complaint can retry the conversion');
+      assert.strictEqual(app.canUseWorkspaceTool('فایل ساخته نشد', 'ws_list'), true);
+      assert.strictEqual(app.needsWorkspaceTools('قیمت کالاهاش رو پیدا کن'), true, 'indirect reference keeps intent');
+      assert.strictEqual(app.classifySearchIntent('قیمت کالاهاش رو پیدا کن', 0).needed, true, 'explicit price hunt still searches the web');
+      assert.strictEqual(app.needsDocumentTools('عکس نمیخوام متن قابل انتخاب میخوام'), true, 'text complaint is document work');
+      assert.strictEqual(app.canUseWorkspaceTool('عکس نمیخوام متن قابل انتخاب میخوام', 'pdf_create'), true, 'pdf_create allowed on a text complaint');
+      assert.strictEqual(app.canUseWorkspaceTool('این جدول را به روز کن', 'docx_set_cell'), true, 'edit paraphrase opens set_cell');
+      assert.strictEqual(app.canUseWorkspaceTool('فایل final.docx رو به پی دی اف تبدیل کن', 'docx_set_cell'), false, 'convert request does not open edit tools');
+      assert.strictEqual(app.needsWorkspaceTools('سلام، خوبی؟'), false, 'plain chat unaffected by the anchor');
+      assert.strictEqual(app.canUseWorkspaceTool('سلام، خوبی؟', 'docx_read'), false);
+    } finally {
+      const cur = app.getState();
+      cur.docContext = null;
+      cur.clone = savedClone;
+    }
+  });
+
+  await test('checkpoint 42: structured docx tools are offered with rich schemas', () => {
+    const names = app.allowedToolsFor(null, { userText: 'سلام' });
+    for (const n of ['docx_create', 'docx_set_cell', 'docx_add_paragraphs']) {
+      assert.ok(names.includes(n), 'always offered: ' + n);
+    }
+    assert.ok(app.TOOL_SCHEMAS.docx_create.props.blocks, 'rich blocks prop');
+    assert.ok(app.TOOL_SCHEMAS.docx_create.props.page, 'page setup prop');
+    assert.deepStrictEqual(app.TOOL_SCHEMAS.docx_set_cell.required, ['path', 'outputPath', 'row', 'col', 'text']);
+    assert.strictEqual(app.TOOL_SCHEMAS.docx_set_cell.props.row.type, 'integer');
+    const preamble = app.toolPreamble(true, false, 'not-needed');
+    assert.ok(preamble.includes('docx_set_cell'), 'compact catalog lists docx_set_cell');
+    assert.ok(preamble.includes('docx_add_paragraphs'), 'compact catalog lists docx_add_paragraphs');
+  });
+
+  await test('sendMessage remembers the read document for indirect follow-ups', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c42e', name: 'test', prompt: '', messages: [] } });
+    const modelBodies = [];
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.read') { setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path, text: 'آیتم یک: پروفیل IPE ۱۴\nMARKER42-CONTEXT' }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelBodies.push(JSON.parse(params.body));
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'پاسخ مدل.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    try {
+      await app.sendMessage('final.docx رو بخون و توضیح بده', null, {});
+      const dc = app.getState().docContext;
+      assert.ok(dc && dc.path === 'final.docx', 'active document remembered after deterministic read');
+      assert.ok(String(dc.text).includes('MARKER42-CONTEXT'), 'document excerpt remembered');
+      await app.sendMessage('توضیح بده کالاهاش چیا بودن', null, {});
+      assert.ok(modelBodies.length >= 2, 'second turn reached the model');
+      const lastBody = JSON.stringify(modelBodies[modelBodies.length - 1].messages || []);
+      assert.ok(lastBody.includes('MARKER42-CONTEXT'), 'indirect follow-up still sees the document text');
+    } finally {
+      window.AAICLNative.call = prevNativeCall;
+      app.runtimeSettings.bash.runners = [];
+      app.getState().docContext = null;
+    }
+  });
+
+  await test('sendMessage switches deterministic conversion to text mode on a no-picture complaint', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c42t', name: 'test', prompt: '', messages: [] } });
+    const toPdfCalls = [];
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.read') { setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path, text: 'متن فرم استعلام' }), 0); return; }
+      if (method === 'docx.toPdf') {
+        toPdfCalls.push(params);
+        setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.outputPath, source: params.path, bytes: 1234, faithful: params.mode !== 'text', mode: params.mode === 'text' ? 'text' : 'faithful-layout', conversionNote: '', pages: 2, inkRatio: 0.02 }), 0);
+        return;
+      }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\\n', stderr: '', exitCode: 0 }) };
+        } else {
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'انجام شد.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    try {
+      await app.sendMessage('final.docx رو به پی دی اف تبدیل کن', null, {});
+      assert.strictEqual(toPdfCalls.length, 1, 'first conversion ran deterministically');
+      assert.strictEqual(toPdfCalls[0].mode, 'faithful', 'default mode is faithful');
+      assert.strictEqual(toPdfCalls[0].outputPath, 'final.pdf');
+      await app.sendMessage('باز هم عکسه، متن قابل انتخاب میخوام', null, {});
+      assert.strictEqual(toPdfCalls.length, 2, 'complaint re-ran the deterministic conversion');
+      assert.strictEqual(toPdfCalls[1].mode, 'text', 'no-picture complaint switches to text mode');
+      assert.strictEqual(toPdfCalls[1].outputPath, 'final-text.pdf');
+      assert.strictEqual(app.getState().docContext && app.getState().docContext.lastOutput, 'final-text.pdf', 'active document tracks the text output');
+    } finally {
+      window.AAICLNative.call = prevNativeCall;
+      window.confirm = prevConfirm;
+      app.runtimeSettings.bash.runners = [];
+      app.getState().docContext = null;
+    }
+  });
+
+  await test('sendMessage executes docx_set_cell through the native bridge', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c42x', name: 'test', prompt: '', messages: [] } });
+    const setCellCalls = [];
+    let modelCalls = 0;
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.setCell') {
+        setCellCalls.push(params);
+        setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.outputPath, source: params.path, bytes: 999, text: 'قیمت جدید ثبت شد' }), 0);
+        return;
+      }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelCalls++;
+          if (modelCalls === 1) {
+            respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'call_sc1', type: 'function', function: { name: 'docx_set_cell', arguments: JSON.stringify({ path: 'final.docx', outputPath: 'filled.docx', table: 0, row: 1, col: 2, text: '۴۲۰' }) } }] } }] }) };
+          } else {
+            respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'خانه پر شد.' } }] }) };
+          }
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    try {
+      await app.sendMessage('قیمت ها رو توی فایل final.docx بنویس', null, {});
+      assert.strictEqual(setCellCalls.length, 1, 'docx.setCell reached the native bridge once');
+      assert.strictEqual(setCellCalls[0].path, 'final.docx');
+      assert.strictEqual(setCellCalls[0].outputPath, 'filled.docx');
+      assert.strictEqual(setCellCalls[0].row, 1);
+      assert.strictEqual(setCellCalls[0].col, 2);
+      assert.strictEqual(setCellCalls[0].text, '۴۲۰');
+      const st = app.getState();
+      const last = st.clone.messages[st.clone.messages.length - 1];
+      assert.ok(last.toolRecords.some(r => r.tool === 'docx_set_cell' && r.ok), 'set_cell recorded as successful');
+    } finally {
+      window.AAICLNative.call = prevNativeCall;
+      window.confirm = prevConfirm;
+      app.runtimeSettings.bash.runners = [];
+      app.getState().docContext = null;
+    }
   });
 
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));

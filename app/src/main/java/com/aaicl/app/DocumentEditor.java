@@ -49,16 +49,97 @@ public final class DocumentEditor {
         byte[] xml = zipEntry(data, "word/document.xml");
         if (xml == null) throw new IllegalArgumentException("ساختار فایل DOCX معتبر نیست.");
         Document d = parseXml(xml);
-        NodeList ps = d.getElementsByTagNameNS("*", "p");
+        // Walk the body structurally (checkpoint 42): table rows become one
+        // tab-joined line each so forms/tables stay readable for the model
+        // and for the plain-text PDF route, instead of one cell per line.
         StringBuilder out = new StringBuilder();
-        for (int i = 0; i < ps.getLength(); i++) {
-            NodeList ts = ((Element) ps.item(i)).getElementsByTagNameNS("*", "t");
-            StringBuilder line = new StringBuilder();
-            for (int j = 0; j < ts.getLength(); j++) line.append(ts.item(j).getTextContent());
-            if (line.length() > 0) { if (out.length() > 0) out.append('\n'); out.append(line); }
-            if (out.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن سند برای ابزار مدل بیش از حد مجاز است.");
+        Element body = firstBody(d);
+        if (body != null) {
+            walkReading(body, out);
+        } else {
+            NodeList ps = d.getElementsByTagNameNS("*", "p");
+            for (int i = 0; i < ps.getLength(); i++) {
+                String line = paragraphText((Element) ps.item(i));
+                if (!line.trim().isEmpty()) appendReadLine(out, line);
+            }
         }
         return out.toString();
+    }
+
+    private static void appendReadLine(StringBuilder out, String line) {
+        if (out.length() > 0) out.append('\n');
+        out.append(line);
+        if (out.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن سند برای ابزار مدل بیش از حد مجاز است.");
+    }
+
+    private static String readLocal(Node n) {
+        String ln = n.getLocalName();
+        if (ln != null) return ln;
+        String nn = n.getNodeName();
+        int idx = nn.indexOf(':');
+        return idx >= 0 ? nn.substring(idx + 1) : nn;
+    }
+
+    private static Element firstBody(Document d) {
+        NodeList bodies = d.getElementsByTagNameNS("*", "body");
+        return bodies.getLength() > 0 ? (Element) bodies.item(0) : null;
+    }
+
+    private static String paragraphText(Element p) {
+        NodeList ts = p.getElementsByTagNameNS("*", "t");
+        StringBuilder line = new StringBuilder();
+        for (int i = 0; i < ts.getLength(); i++) line.append(ts.item(i).getTextContent());
+        return line.toString();
+    }
+
+    private static void walkReading(Node node, StringBuilder out) {
+        String ln = readLocal(node);
+        if ("tbl".equals(ln)) {
+            NodeList rows = node.getChildNodes();
+            for (int i = 0; i < rows.getLength(); i++) {
+                Node tr = rows.item(i);
+                if (!"tr".equals(readLocal(tr))) continue;
+                List<String> cells = new ArrayList<>();
+                NodeList tcs = tr.getChildNodes();
+                for (int j = 0; j < tcs.getLength(); j++) {
+                    Node tc = tcs.item(j);
+                    if (!"tc".equals(readLocal(tc))) continue;
+                    cells.add(cellText(tc).trim());
+                }
+                appendReadLine(out, String.join("\t", cells));
+            }
+            return;
+        }
+        if ("sectPr".equals(ln)) return;
+        if ("p".equals(ln)) {
+            String t = paragraphText((Element) node);
+            if (!t.trim().isEmpty()) appendReadLine(out, t);
+            return;
+        }
+        NodeList kids = node.getChildNodes();
+        for (int i = 0; i < kids.getLength(); i++) walkReading(kids.item(i), out);
+    }
+
+    private static String cellText(Node tc) {
+        List<String> parts = new ArrayList<>();
+        collectCellParagraphs(tc, parts);
+        return String.join(" ", parts);
+    }
+
+    private static void collectCellParagraphs(Node node, List<String> parts) {
+        if ("p".equals(readLocal(node))) {
+            String t = paragraphText((Element) node);
+            if (!t.trim().isEmpty()) parts.add(t);
+            return;
+        }
+        if ("tbl".equals(readLocal(node))) {
+            // Nested table inside a cell: flatten its cell texts in order.
+            NodeList kids = node.getChildNodes();
+            for (int i = 0; i < kids.getLength(); i++) collectCellParagraphs(kids.item(i), parts);
+            return;
+        }
+        NodeList kids = node.getChildNodes();
+        for (int i = 0; i < kids.getLength(); i++) collectCellParagraphs(kids.item(i), parts);
     }
 
     /** Literal replacement within the DOCX package, preserving all unrelated package parts and run formatting. */
@@ -148,10 +229,16 @@ public final class DocumentEditor {
         if (text == null) text = "";
         if (text.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن ورودی بیش از حد مجاز است.");
         final int width = 595, height = 842, margin = 42;
-        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG); paint.setColor(0xff111111); paint.setTextSize(12); paint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG); paint.setColor(0xff111111); paint.setTextSize(13); paint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         PdfDocument pdf = new PdfDocument();
-        StaticLayout layout = StaticLayout.Builder.obtain(text.isEmpty() ? " " : text, 0, text.isEmpty() ? 1 : text.length(), paint, width - margin * 2)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build();
+        // Heuristic bidi direction (checkpoint 42) so Persian/Arabic text in
+        // the labelled text fallback is shaped and ordered correctly.
+        StaticLayout.Builder layoutBuilder = StaticLayout.Builder.obtain(text.isEmpty() ? " " : text, 0, text.isEmpty() ? 1 : text.length(), paint, width - margin * 2)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(0, 1.15f);
+        if (DocxBuilder.looksRtl(text)) {
+            try { layoutBuilder.setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_RTL); } catch (Throwable ignored) { }
+        }
+        StaticLayout layout = layoutBuilder.build();
         int firstLine = 0, pageNo = 1, lineCount = layout.getLineCount();
         int availableHeight = height - margin * 2;
         while (firstLine < lineCount) {
