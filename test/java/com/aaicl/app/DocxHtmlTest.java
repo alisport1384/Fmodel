@@ -161,6 +161,83 @@ public class DocxHtmlTest {
         }
         check("empty input rejected", rejectedEmpty);
 
+        // ---- Checkpoint 47: the output must be genuinely right-to-left ----
+        // The user's complaint was «گفتم از راست به چپ بنویس», and the old
+        // converter only set direction when the DOCX carried <w:bidi>.
+        String rtlNoBidi = DocxHtml.convert(miniDocx(
+                "<w:p><w:r><w:t>فهرست کالاها و قیمت‌ها</w:t></w:r></w:p>")).html;
+        check("Persian paragraph without w:bidi gets dir=rtl",
+                rtlNoBidi.contains("dir=\"rtl\""));
+        check("Persian paragraph without w:bidi is right aligned",
+                rtlNoBidi.contains("text-align:right"));
+        check("Persian paragraph without w:bidi declares css direction",
+                rtlNoBidi.contains("direction:rtl"));
+        check("Persian document body is right-to-left",
+                rtlNoBidi.contains("<body dir=\"rtl\">"));
+
+        String latinDoc = DocxHtml.convert(miniDocx(
+                "<w:p><w:r><w:t>Invoice total</w:t></w:r></w:p>")).html;
+        check("Latin paragraph stays left-to-right", !latinDoc.contains("dir=\"rtl\""));
+        check("Latin document body has no forced direction",
+                latinDoc.contains("<body>"));
+
+        String bidiDoc = DocxHtml.convert(miniDocx(
+                "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:t>سلام</w:t></w:r></w:p>")).html;
+        check("explicit w:bidi still honoured", bidiDoc.contains("dir=\"rtl\"")
+                && bidiDoc.contains("direction:rtl"));
+
+        String leftPersian = DocxHtml.convert(miniDocx(
+                "<w:p><w:pPr><w:bidi/><w:jc w:val=\"left\"/></w:pPr><w:r><w:t>سلام دنیا</w:t></w:r></w:p>")).html;
+        check("author's left alignment wins over default right",
+                leftPersian.contains("text-align:left") && !leftPersian.contains("text-align:right"));
+        check("author's left alignment keeps rtl direction",
+                leftPersian.contains("direction:rtl"));
+
+        String mixedDoc = DocxHtml.convert(miniDocx(
+                "<w:p><w:r><w:t>گزارش فروش</w:t></w:r></w:p>"
+                        + "<w:p><w:r><w:t>Total: 1200 EUR</w:t></w:r></w:p>")).html;
+        check("mixed document: Persian paragraph rtl", mixedDoc.contains("dir=\"rtl\""));
+        check("mixed document: only the Persian paragraph is marked rtl",
+                countOccurrences(mixedDoc, "<p dir=\"rtl\"") == 1);
+        String latinPara = mixedDoc.substring(mixedDoc.indexOf("Total: 1200 EUR"));
+        int latinParaTag = latinPara.indexOf("</p>");
+        check("mixed document: the Latin paragraph itself carries no dir",
+                latinParaTag > 0 && !latinPara.substring(0, latinParaTag).contains("dir=\"rtl\""));
+
+        String numberStart = DocxHtml.convert(miniDocx(
+                "<w:p><w:r><w:t>1200 تومان قیمت هر عدد</w:t></w:r></w:p>")).html;
+        check("paragraph starting with digits is still rtl",
+                numberStart.contains("dir=\"rtl\""));
+
+        String latinInPersian = DocxHtml.convert(miniDocx(
+                "<w:p><w:r><w:t>SKU-77 کالای نمونه</w:t></w:r></w:p>")).html;
+        check("paragraph starting with a Latin code is still rtl",
+                latinInPersian.contains("dir=\"rtl\""));
+
+        String tableRtl = DocxHtml.convert(miniDocx(
+                "<w:tbl><w:tblGrid><w:gridCol w:w=\"2880\"/></w:tblGrid><w:tr><w:tc>"
+                        + "<w:p><w:r><w:t>خانهٔ جدول</w:t></w:r></w:p></w:tc></w:tr></w:tbl>")).html;
+        check("table cell paragraph is right-to-left", tableRtl.contains("dir=\"rtl\""));
+
         System.out.println("\n" + passed + " checks passed");
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int n = 0, at = 0;
+        while ((at = haystack.indexOf(needle, at)) >= 0) { n++; at += needle.length(); }
+        return n;
+    }
+
+    /** Smallest valid package, for the direction checks. */
+    private static byte[] miniDocx(String bodyXml) throws Exception {
+        String document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>"
+                + bodyXml
+                + "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr></w:body></w:document>";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ZipOutputStream zip = new ZipOutputStream(out);
+        put(zip, "word/document.xml", document.getBytes(StandardCharsets.UTF_8));
+        zip.close();
+        return out.toByteArray();
     }
 }

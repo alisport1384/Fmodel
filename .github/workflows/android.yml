@@ -59,13 +59,34 @@ jobs:
       - name: Test DOCX HTML converter
         run: |
           mkdir -p "$RUNNER_TEMP/docxhtmltest"
-          javac -encoding UTF-8 -d "$RUNNER_TEMP/docxhtmltest" app/src/main/java/com/aaicl/app/DocxHtml.java test/java/com/aaicl/app/DocxHtmlTest.java
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/docxhtmltest" app/src/main/java/com/aaicl/app/RtlText.java app/src/main/java/com/aaicl/app/DocxHtml.java test/java/com/aaicl/app/DocxHtmlTest.java
           java -cp "$RUNNER_TEMP/docxhtmltest" com.aaicl.app.DocxHtmlTest
       - name: Test structured DOCX builder
         run: |
           mkdir -p "$RUNNER_TEMP/docxbuildertest"
           javac -encoding UTF-8 -d "$RUNNER_TEMP/docxbuildertest" app/src/main/java/com/aaicl/app/DocxBuilder.java test/java/com/aaicl/app/DocxBuilderTest.java
           java -cp "$RUNNER_TEMP/docxbuildertest" com.aaicl.app.DocxBuilderTest
+      - name: Test right-to-left direction decisions
+        run: |
+          mkdir -p "$RUNNER_TEMP/rtltest"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/rtltest" app/src/main/java/com/aaicl/app/RtlText.java test/java/com/aaicl/app/RtlTextTest.java
+          java -cp "$RUNNER_TEMP/rtltest" com.aaicl.app.RtlTextTest
+      - name: Test the PDF blank-page guard (PDFBox)
+        run: |
+          PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
+          if [ -z "$PDFBOX_AAR" ]; then
+            gradle --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath >/dev/null
+            PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
+          fi
+          if [ -z "$PDFBOX_AAR" ]; then echo "pdfbox-android artifact not found"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/pdfbox2" "$RUNNER_TEMP/pdfcheck"
+          unzip -o -q "$PDFBOX_AAR" classes.jar -d "$RUNNER_TEMP/pdfbox2"
+          javac -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$RUNNER_TEMP/pdfbox2/classes.jar" \
+            -d "$RUNNER_TEMP/pdfcheck" \
+            app/src/main/java/com/aaicl/app/PdfContentCheck.java \
+            test/java/com/aaicl/app/PdfContentCheckTest.java
+          java -cp "$RUNNER_TEMP/pdfcheck:$ANDROID_HOME/platforms/android-35/android.jar:$RUNNER_TEMP/pdfbox2/classes.jar" \
+            com.aaicl.app.PdfContentCheckTest
       - name: Build ABI-specific debug APK
         run: gradle --no-daemon assembleDebug -PtargetAbi=${{ matrix.abi }}
       - name: Test DOCX text reader and truncation
@@ -85,6 +106,7 @@ jobs:
             -d "$RUNNER_TEMP/doctest" \
             app/src/main/java/com/aaicl/app/DocumentEditor.java \
             app/src/main/java/com/aaicl/app/DocxBuilder.java \
+            app/src/main/java/com/aaicl/app/RtlText.java \
             test/java/com/aaicl/app/DocumentEditorTest.java
           java -cp "$RUNNER_TEMP/doctest:$ANDROID_HOME/platforms/android-35/android.jar:$RUNNER_TEMP/pdfbox/classes.jar" \
             com.aaicl.app.DocumentEditorTest

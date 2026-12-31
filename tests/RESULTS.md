@@ -90,3 +90,25 @@
 نقص اصلاح‌شده: برچسب چیپ Bash کل stdout خام (۱۲۰۰ نویسه) را حمل می‌کرد و CSS سقف عرض نداشت → خلاصهٔ کوتاه (`Bash روی گوشی · exit=0 · N خط خروجی · T ms`)، `chipLabel()` با سقف در نمایش و تاریخچه، و clamp در `.chip`. خروجی کامل در `result.stdout`، transcript مدل و گزارش عیب‌یابی باقی ماند.
 
 شاهد واقعی از دستگاه (سامسونگ، اندروید): `probe_shell=/system/bin/sh`, `probe_uname=Linux`, `probe_release=3.18.124-19072876`, `probe_nproc=8`, `probe_pwd=/data/user/0/…/files/clones/…`, `demo_sha256=5648261330f9…`, و فهرست `COMMAND:` واقعی.
+
+---
+
+# دور ۴ (چک‌پوینت ۴۷ — PDF راست‌به‌چپ، نقص #۱۱)
+
+| سوئیت | تعداد | نتیجه |
+|---|---|---|
+| `test/java/.../RtlTextTest.java` (تازه — تصمیم جهت) | ۳۹ | PASS |
+| `test/java/.../PdfContentCheckTest.java` (تازه — نگهبان صفحهٔ خالی با PDFBox) | ۲۹ | PASS |
+| `test/java/.../DocxHtmlTest.java` (۲۲ → ۳۷: جهت هر پاراگراف و `body dir`) | ۳۷ | PASS |
+| `test/java/.../DocumentEditorTest.java` (۹ → ۱۶: گزارش جهت) | ۱۶ | PASS |
+| `test/java/.../DocxBuilderTest.java` | ۲۲ | PASS |
+| `test/java/.../PathPolicyTest.java` | ۲۷ | PASS |
+| `test/java/.../HttpTransportTest.java` | ۱۷ | PASS |
+| `test/java/.../ShellRunnerTest.java` | ۵۰ | PASS |
+| `tests/tool-and-log.test.cjs` (۴۰ → ۴۴: شکایت سفیدی، تکرار پس از شکست، بازیابی متنی) | ۴۴ | PASS |
+| `tests/app-logic.test.cjs` | ۶۹ | PASS |
+| `tests/model-tool-e2e.test.cjs` (لایه‌های ۱–۱۹، ۳۷ اسلات) | ۲۰ | PASS |
+| `tests/bash-range.test.cjs` | ۳۰ | PASS |
+| **مجموع دور ۴** | **۴۰۰** | **PASS** |
+
+نقص اصلاح‌شده: جهت متن در PDF متنی و در HTML مسیر چیدمانی به‌صورت heuristicِ کل‌سند/`w:bidi` تعیین می‌شد و خروجی سفید هم «موفق» گزارش می‌شد. اصلاح: `RtlText` (تصمیم جهت برای هر پاراگراف)، `dir/body dir` در DocxHtml، `StaticLayout` جداگانه با جهت صریح برای هر پاراگراف، `PdfContentCheck` روی بایت‌های PDF، بازیابی خودکار به نسخهٔ متنی راست‌به‌چپ و برداشتن قفلِ تکرار ابزار پس از خروجی نامعتبر.

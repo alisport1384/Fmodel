@@ -806,7 +806,14 @@ public final class DocxHtml {
             ctxStyleId.set(effStyleId);
             StringBuilder style = new StringBuilder();
             String jc = merged.containsKey("jc") ? attr(merged.get("jc"), "val") : "";
-            boolean rtl = merged.containsKey("bidi");
+            // Checkpoint 47: direction must never depend on a single DOCX flag.
+            // A paragraph that is Persian in fact but lacks <w:bidi> (documents
+            // written by other tools, and older app output) was rendered
+            // left-aligned — the user's «گفتم از راست به چپ بنویس» complaint.
+            String paragraphText = paragraphPlainText(p);
+            docText.append(paragraphText).append('\n');
+            boolean rtlFromText = !merged.containsKey("bidi") && RtlText.paragraphIsRtl(paragraphText);
+            boolean rtl = merged.containsKey("bidi") || rtlFromText;
             if ("center".equals(jc)) style.append("text-align:center;");
             else if ("right".equals(jc)) style.append("text-align:right;");
             else if ("both".equals(jc) || "distribute".equals(jc)) style.append("text-align:justify;");
@@ -877,6 +884,24 @@ public final class DocxHtml {
                     + ">" + out.inner + "</p>";
             ctxStyleId.set("");
             return out;
+        }
+
+        /** All paragraph text, used to decide the body-level direction. */
+        final StringBuilder docText = new StringBuilder();
+
+        /** Plain text of one w:p (runs, tabs and breaks), for direction detection. */
+        String paragraphPlainText(Element p) {
+            StringBuilder sb = new StringBuilder();
+            NodeList nodes = p.getElementsByTagNameNS("*", "t");
+            for (int i = 0; i < nodes.getLength(); i++) {
+                Node n = nodes.item(i);
+                if (n.getTextContent() != null) sb.append(n.getTextContent());
+            }
+            if (sb.length() == 0) {
+                NodeList breaks = p.getElementsByTagNameNS("*", "br");
+                if (breaks.getLength() > 0) sb.append(' ');
+            }
+            return sb.toString();
         }
 
         final ThreadLocal<String> ctxStyleId = new ThreadLocal<String>() {
@@ -1273,7 +1298,13 @@ public final class DocxHtml {
             h.append(".math{font-style:italic}");
             h.append(".notes{font-size:85%}");
             h.append(".alt{color:#555555;font-style:italic}");
-            h.append("</style></head><body>");
+            // Document-level direction: WebKit justifies and orders neutral runs
+            // (numbers, punctuation, parentheses) by the inherited direction, so
+            // the body itself must state it for a Persian document.
+            String bodyDir = "";
+            String docDir = RtlText.documentDirection(docText.toString());
+            if ("rtl".equals(docDir) || "mixed".equals(docDir)) bodyDir = " dir=\"rtl\"";
+            h.append("</style></head><body").append(bodyDir).append(">");
             h.append(headerHtml == null ? "" : headerHtml);
             h.append(bodyHtml);
             h.append(footerHtml == null ? "" : footerHtml);

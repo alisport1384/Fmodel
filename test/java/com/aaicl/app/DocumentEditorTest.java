@@ -87,6 +87,22 @@ public final class DocumentEditorTest {
         } catch (Exception expected) { refused = true; }
         check("DTD/entity XML is refused", refused);
 
+        // 7. Checkpoint 47: the text route reports the direction it will use, so
+        //    "right-to-left" is a fact attached to the tool result and not a claim.
+        String rtlInfo = DocumentEditor.pdfDirectionInfo("فهرست کالاها\n1200 تومان");
+        check("Persian text reports rtl", rtlInfo.startsWith("rtl|"), rtlInfo);
+        check("direction info counts rtl paragraphs", rtlInfo.contains("|2/2|"), rtlInfo);
+        check("direction info carries the Persian label", rtlInfo.contains("راست‌به‌چپ"), rtlInfo);
+        String ltrInfo = DocumentEditor.pdfDirectionInfo("Total: 1200 EUR");
+        check("Latin text reports ltr", ltrInfo.startsWith("ltr|"), ltrInfo);
+        String mixedInfo = DocumentEditor.pdfDirectionInfo("سلام\nTotal: 1200 EUR");
+        check("mixed text reports mixed", mixedInfo.startsWith("mixed|"), mixedInfo);
+        String blankInfo = DocumentEditor.pdfDirectionInfo("");
+        check("empty text reports neutral", blankInfo.startsWith("neutral|0/0"), blankInfo);
+        check("a paragraph that starts with digits still counts as rtl",
+                DocumentEditor.pdfDirectionInfo("1200 تومان برای هر کالا").startsWith("rtl|"), 
+                DocumentEditor.pdfDirectionInfo("1200 تومان برای هر کالا"));
+
         System.out.println("\n" + passed + " checks passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }

@@ -530,14 +530,21 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
   await test('docx_to_pdf summary and schema describe faithful conversion honestly', () => {
     assert.ok(app.TOOL_SCHEMAS.docx_to_pdf.desc.includes('حفظ چیدمان'), 'tool description promises layout preservation');
     assert.ok(app.TOOL_SCHEMAS.docx_to_pdf.desc.includes('text-fallback'), 'tool description names the fallback mode');
-    const faithfulSummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf', faithful: true, mode: 'faithful-layout', conversionNote: 'تبدیل دقیق انجام شد' });
-    assert.ok(faithfulSummary.includes('با حفظ چیدمان ساخته شد'), 'faithful summary: ' + faithfulSummary);
+    // Checkpoint 47: the chip stays a short single line (checkpoint 46 rule) and
+    // states the direction the conversion actually used.
+    const faithfulSummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf', faithful: true, mode: 'faithful-layout', directionHtml: 'rtl', conversionNote: 'تبدیل دقیق انجام شد و راست‌به‌چپ حفظ شد به‌همراه توضیح طولانی که نباید در نشانه بیاید' });
+    assert.ok(faithfulSummary.includes('حفظ چیدمان'), 'faithful summary: ' + faithfulSummary);
     assert.ok(faithfulSummary.includes('Final.pdf'), 'faithful summary path');
-    const fallbackSummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf', faithful: false, mode: 'text-fallback', conversionNote: 'رندر ممکن نشد' });
-    assert.ok(fallbackSummary.includes('PDF متنی ساخته شد'), 'fallback summary: ' + fallbackSummary);
-    assert.ok(fallbackSummary.includes('تبدیل دقیق ممکن نشد'), 'fallback summary admits infidelity');
+    assert.ok(faithfulSummary.includes('راست‌به‌چپ'), 'faithful summary states rtl: ' + faithfulSummary);
+    assert.ok(!faithfulSummary.includes('توضیح طولانی'), 'long note text never lands in the chip: ' + faithfulSummary);
+    assert.ok(faithfulSummary.length <= 150, 'faithful chip is clamped: ' + faithfulSummary.length);
+    const fallbackSummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf', faithful: false, mode: 'text-fallback', direction: 'rtl', conversionNote: 'رندر ممکن نشد' });
+    assert.ok(fallbackSummary.includes('متنی'), 'fallback summary names the text route: ' + fallbackSummary);
+    assert.ok(fallbackSummary.includes('راست‌به‌چپ'), 'fallback summary states rtl: ' + fallbackSummary);
     const legacySummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'Final.pdf' });
-    assert.ok(legacySummary.includes('PDF متنی ساخته شد'), 'result without mode is never claimed faithful');
+    assert.ok(legacySummary.includes('متنی'), 'result without mode is never claimed faithful: ' + legacySummary);
+    const ltrSummary = app.toolSummary({ tool: 'docx_to_pdf', ok: true, path: 'En.pdf', mode: 'text', direction: 'ltr' });
+    assert.ok(!ltrSummary.includes('راست‌به‌چپ'), 'an ltr result never claims rtl: ' + ltrSummary);
   });
 
 
@@ -634,7 +641,10 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     app.runtimeSettings.bash.runners = [];
     assert.strictEqual(docxCalls.length, 1, 'blank complaint deterministically re-converted');
     assert.strictEqual(docxCalls[0].path, 'final.docx');
-    assert.strictEqual(docxCalls[0].outputPath, 'final-converted-2.pdf', 'existing PDFs are never overwritten');
+    // Checkpoint 47: after a white page the app must stop repeating the raster
+    // route and switch to the selectable, right-to-left text PDF.
+    assert.strictEqual(docxCalls[0].mode, 'text', 'blank complaint switches to the text route');
+    assert.strictEqual(docxCalls[0].outputPath, 'final-text.pdf', 'existing PDFs are never overwritten');
     const st = app.getState();
     const last = st.clone.messages[st.clone.messages.length - 1];
     assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_to_pdf' && r.ok && r.deterministic).length, 1);
@@ -1186,6 +1196,145 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     const report = app.buildDiagnosticReport();
     assert.ok(report.content.includes('Bash موفق='), 'diagnostic model status shows per-model bash behavior');
     assert.ok(report.content.includes(a) && report.content.includes(b), 'diagnostic names the real models');
+  });
+
+  // ------------------------------------------------------------ checkpoint 47
+  await test('checkpoint 47: a blank-page complaint is recognised as a complaint', () => {
+    const blank = [
+      'هیچ چیزی داخلش نیست، صفحه سفیده',
+      'صفحه سفید شد',
+      'فایل پی دی اف هیچ اطلاعاتی داخلش نیست',
+      'PDF خالیه',
+      'باز هم سفید بود',
+      'the pdf is blank',
+      'empty page again'
+    ];
+    for (const text of blank) {
+      const kind = app.docComplaintKind(text);
+      assert.strictEqual(kind.blankPage, true, 'blank recognised in: ' + text);
+      assert.strictEqual(kind.wantsText, true, 'blank output switches to the text route: ' + text);
+      assert.strictEqual(kind.complaint, true, 'blank output is a complaint: ' + text);
+    }
+    const rtlAsk = app.docComplaintKind('همین رو پی دی اف کن ولی از راست به چپ باشه');
+    assert.strictEqual(rtlAsk.wantsRtl, true, 'explicit rtl request recognised');
+    assert.strictEqual(rtlAsk.blankPage, false, 'rtl request is not a blank complaint');
+    const normal = app.docComplaintKind('فایل final.docx رو به پی دی اف تبدیل کن');
+    assert.strictEqual(normal.complaint, false, 'a plain conversion request is not a complaint');
+    assert.strictEqual(normal.wantsRtl, false);
+  });
+
+  await test('checkpoint 47: a failed output is never reused as "already done"', () => {
+    assert.strictEqual(app.toolResultFailed(null), false, 'unknown result is not a failure');
+    assert.strictEqual(app.toolResultFailed({ ok: true, path: 'a.pdf', bytes: 39064 }), false);
+    assert.strictEqual(app.toolResultFailed({ ok: false, error: 'خطا' }), true, 'ok=false is a failure');
+    assert.strictEqual(app.toolResultFailed({ error: 'خروجی PDF چیدمانی خالی است' }), true, 'error text is a failure');
+    assert.strictEqual(app.toolResultFailed({ ok: true, bytes: 0 }), true, 'an empty file is a failure');
+    assert.strictEqual(app.toolResultFailed({ ok: true, denied: true }), true, 'a denial is a failure');
+    assert.strictEqual(app.toolResultFailed({ ok: true, faithful: true, inkRatio: 0 }), true, 'zero ink is a blank page');
+    assert.strictEqual(app.toolResultFailed({ ok: true, faithful: true, inkRatio: 0.42 }), false, 'real ink is a success');
+  });
+
+  await test('checkpoint 47: a blank faithful conversion recovers with the text PDF in the same turn', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const docxCalls = [];
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [
+        { path: 'final.docx', dir: false, bytes: 2048 },
+        { path: 'final.pdf', dir: false, bytes: 1031 }
+      ] }), 0); return; }
+      if (method === 'docx.toPdf') {
+        docxCalls.push(params);
+        if (params.mode === 'text') {
+          setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.outputPath, source: params.path, bytes: 41200,
+            faithful: false, mode: 'text', direction: 'rtl', directionLabel: 'راست‌به‌چپ', rtlParagraphs: 3, paragraphs: 3,
+            extractedDirection: 'rtl|3/3', conversionNote: 'نسخهٔ متنی راست‌به‌چپ ساخته شد' }), 0);
+          return;
+        }
+        // The device behaviour that started checkpoint 47: success reported, white page produced.
+        setTimeout(() => window.__aaiclNativeResolve(id, { ok: false, error: 'خروجی PDF چیدمانی خالی است (صفحه=1، صفحهٔ خالی=1، بیشترین پوشش=0%)' }), 0);
+        return;
+      }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'نسخهٔ متنی راست‌به‌چپ ساخته شد.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('فایل final.docx رو به پی دی اف تبدیل کن که از راست به چپ باشه', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    window.confirm = prevConfirm;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(docxCalls.length, 2, 'faithful then text recovery: ' + JSON.stringify(docxCalls.map(c => c.mode)));
+    assert.strictEqual(docxCalls[0].mode, 'faithful', 'first attempt is the layout route');
+    assert.strictEqual(docxCalls[1].mode, 'text', 'recovery uses the text route');
+    assert.strictEqual(docxCalls[1].outputPath, 'final-text.pdf', 'recovery never overwrites the existing PDF');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    const record = last.toolRecords.filter(r => r.tool === 'docx_to_pdf' && r.ok);
+    assert.strictEqual(record.length, 1, 'the recovery is recorded as one successful conversion');
+    assert.strictEqual(record[0].mode, 'text-fallback');
+    assert.strictEqual(record[0].faithful, false, 'recovery is never labelled faithful');
+    const diag = diagSaveContent;
+    assert.ok(diag.includes('docx-to-pdf-text-recovery'), 'the recovery is written to the diagnostic report');
+    assert.ok(!/faithful-layout/.test(JSON.stringify(record)), 'no faithful claim on the recovered file');
+  });
+
+  await test('checkpoint 47: an identical tool repeat executes again after a failed output', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    let createCalls = 0;
+    let modelRound = 0;
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [] }), 0); return; }
+      if (method === 'docx.create') {
+        createCalls++;
+        if (createCalls === 1) { setTimeout(() => window.__aaiclNativeResolve(id, { ok: false, error: 'نوشتن فایل ناموفق بود' }), 0); return; }
+        setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path || 'note.docx', bytes: 9000 }), 0);
+        return;
+      }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelRound++;
+          const tool = '```aaicl-tool\n{"tool":"docx_create","args":{"path":"note.docx","content":"سلام دنیا"}}\n```';
+          const content = modelRound <= 2 ? tool : 'سند ساخته شد.';
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: content } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    // A named .docx with a create verb: the model keeps the initiative.
+    await app.sendMessage('یک سند note.docx بساز و متن سلام دنیا را داخلش بنویس', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    window.confirm = prevConfirm;
+    app.runtimeSettings.bash.runners = [];
+    assert.ok(createCalls >= 2, 'the identical repeat after a failure was executed again: ' + createCalls);
+    assert.strictEqual(modelRound >= 3, true, 'the model was allowed to continue the turn: ' + modelRound);
   });
 
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));

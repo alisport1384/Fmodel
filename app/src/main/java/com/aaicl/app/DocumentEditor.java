@@ -239,34 +239,132 @@ public final class DocumentEditor {
         }
     }
 
-    /** Build a simple text PDF using Android's bidi/shaping-capable text layout. */
+    /**
+     * Builds a selectable-text PDF with Android's bidi/shaping-capable layout.
+     *
+     * <p>Checkpoint 47: the direction is decided <em>per paragraph</em> and stated
+     * explicitly. The previous version called {@code DocxBuilder.looksRtl(text)}
+     * once for the whole document and only enabled the FIRSTSTRONG_RTL heuristic
+     * as a whole, so a Persian document whose paragraphs began with a number, a
+     * product code or a Latin word came out left-aligned — exactly the
+     * «گفتم از راست به چپ بنویس» complaint. Now every paragraph carrying a
+     * Persian/Arabic letter is laid out RTL and therefore right-aligned, and the
+     * choice is visible through {@link #pdfDirectionInfo(String)} for the tool
+     * result.</p>
+     */
     public static byte[] createPdf(String text) throws Exception {
         if (text == null) text = "";
         if (text.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن ورودی بیش از حد مجاز است.");
         final int width = 595, height = 842, margin = 42;
-        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG); paint.setColor(0xff111111); paint.setTextSize(13); paint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        final int contentWidth = width - margin * 2;
+        final int availableHeight = height - margin * 2;
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(0xff111111);
+        paint.setTextSize(13);
+        paint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+
+        // One layout per paragraph: direction is a paragraph property, never a
+        // document-wide guess.
+        List<String> paragraphs = RtlText.paragraphs(text);
+        List<StaticLayout> layouts = new ArrayList<StaticLayout>();
+        boolean previousRtl = RtlText.hasRtl(text);
+        for (String paragraph : paragraphs) {
+            String content = paragraph.isEmpty() ? " " : paragraph;
+            boolean rtl = paragraph.trim().isEmpty() ? previousRtl : RtlText.paragraphIsRtl(paragraph);
+            if (!paragraph.trim().isEmpty()) previousRtl = rtl;
+            StaticLayout.Builder builder = StaticLayout.Builder
+                    .obtain(content, 0, content.length(), paint, contentWidth)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setIncludePad(false)
+                    .setLineSpacing(0, 1.15f);
+            boolean directionApplied = true;
+            try {
+                builder.setTextDirection(rtl
+                        ? android.text.TextDirectionHeuristics.RTL
+                        : android.text.TextDirectionHeuristics.LTR);
+            } catch (Throwable unavailable) {
+                directionApplied = false;
+            }
+            // Fallback for an old ROM without TextDirectionHeuristics: ALIGN_OPPOSITE
+            // still pushes an RTL paragraph to the right edge.
+            if (!directionApplied && rtl) builder.setAlignment(Layout.Alignment.ALIGN_OPPOSITE);
+            layouts.add(builder.build());
+        }
+
         PdfDocument pdf = new PdfDocument();
-        // Heuristic bidi direction (checkpoint 42) so Persian/Arabic text in
-        // the labelled text fallback is shaped and ordered correctly.
-        StaticLayout.Builder layoutBuilder = StaticLayout.Builder.obtain(text.isEmpty() ? " " : text, 0, text.isEmpty() ? 1 : text.length(), paint, width - margin * 2)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(0, 1.15f);
-        if (DocxBuilder.looksRtl(text)) {
-            try { layoutBuilder.setTextDirection(android.text.TextDirectionHeuristics.FIRSTSTRONG_RTL); } catch (Throwable ignored) { }
+        int pageNo = 1;
+        PdfDocument.Page page = pdf.startPage(new PdfDocument.PageInfo.Builder(width, height, pageNo++).create());
+        Canvas canvas = page.getCanvas();
+        int cursorTop = margin;
+        int pageBottom = margin + availableHeight;
+        boolean pageHasContent = false;
+
+        for (StaticLayout layout : layouts) {
+            int line = 0, lineCount = layout.getLineCount();
+            while (line < lineCount) {
+                int firstLineTop = layout.getLineTop(line);
+                int next = line;
+                while (next < lineCount && cursorTop + (layout.getLineBottom(next) - firstLineTop) <= pageBottom) next++;
+                if (next == line) {
+                    if (pageHasContent) {
+                        pdf.finishPage(page);
+                        page = pdf.startPage(new PdfDocument.PageInfo.Builder(width, height, pageNo++).create());
+                        canvas = page.getCanvas();
+                        cursorTop = margin;
+                        pageBottom = margin + availableHeight;
+                        pageHasContent = false;
+                        continue;
+                    }
+                    next = line + 1; // a single line taller than the page: draw it anyway
+                }
+                canvas.save();
+                canvas.clipRect(margin, margin, width - margin, height - margin);
+                canvas.translate(margin, cursorTop - firstLineTop);
+                layout.draw(canvas);
+                canvas.restore();
+                cursorTop += layout.getLineBottom(next - 1) - firstLineTop;
+                pageHasContent = true;
+                line = next;
+            }
         }
-        StaticLayout layout = layoutBuilder.build();
-        int firstLine = 0, pageNo = 1, lineCount = layout.getLineCount();
-        int availableHeight = height - margin * 2;
-        while (firstLine < lineCount) {
-            int top = layout.getLineTop(firstLine), nextLine = firstLine;
-            while (nextLine < lineCount && layout.getLineBottom(nextLine) - top <= availableHeight) nextLine++;
-            if (nextLine == firstLine) nextLine++;
-            PdfDocument.Page page = pdf.startPage(new PdfDocument.PageInfo.Builder(width, height, pageNo++).create());
-            Canvas canvas = page.getCanvas();
-            canvas.save(); canvas.clipRect(margin, margin, width - margin, height - margin);
-            canvas.translate(margin, margin - top); layout.draw(canvas); canvas.restore();
-            pdf.finishPage(page); firstLine = nextLine;
+        pdf.finishPage(page);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        pdf.writeTo(out);
+        pdf.close();
+        return out.toByteArray();
+    }
+
+    /**
+     * Direction metadata for the tool result: {@code rtl}/{@code ltr}/{@code mixed}
+     * plus how many paragraphs were laid out right-to-left. The app reports this
+     * to the model so a conversion is never described as RTL without evidence.
+     */
+    public static String pdfDirectionInfo(String text) {
+        String value = text == null ? "" : text;
+        return RtlText.documentDirection(value) + "|" + RtlText.rtlParagraphCount(value)
+                + "/" + RtlText.nonEmptyParagraphCount(value) + "|" + RtlText.directionLabel(value);
+    }
+
+    /**
+     * Extracts text back out of a produced PDF and reports its direction.
+     *
+     * <p>This is evidence, not a claim: the app can only say "the output is
+     * right-to-left" after re-reading what it actually wrote. Android's
+     * PdfDocument does not always round-trip extractable text, so callers must
+     * treat an empty answer as "unverified", never as a pass or a failure.</p>
+     */
+    public static String pdfTextDirection(byte[] pdf) throws Exception {
+        if (pdf == null || pdf.length == 0) return "unverified";
+        PDDocument doc = PDDocument.load(new ByteArrayInputStream(pdf));
+        try {
+            String extracted = new PDFTextStripper().getText(doc);
+            if (extracted == null || extracted.trim().isEmpty()) return "unverified";
+            return RtlText.documentDirection(extracted) + "|"
+                    + RtlText.rtlParagraphCount(extracted) + "/"
+                    + RtlText.nonEmptyParagraphCount(extracted);
+        } finally {
+            try { doc.close(); } catch (Throwable ignored) { }
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(); pdf.writeTo(out); pdf.close(); return out.toByteArray();
     }
 
     public static final class EditResult { public final byte[] data; public final int replacements; EditResult(byte[] d, int n) { data=d; replacements=n; } }

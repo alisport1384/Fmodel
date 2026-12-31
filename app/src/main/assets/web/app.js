@@ -1254,7 +1254,7 @@
     pdf_read: { desc: 'استخراج متن از فایل PDF', props: { path: { type: 'string' } }, required: ['path'] },
     pdf_create: { desc: 'ساخت فایل PDF متنی', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     pdf_append_page: { desc: 'افزودن صفحهٔ متنی به نسخهٔ جدا از PDF', props: { path: { type: 'string' }, outputPath: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'outputPath', 'content'] },
-    docx_to_pdf: { desc: 'تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت و اندازهٔ واقعی، بولد/ایتالیک، جدول، تصویر، تراز و فارسی راست‌به‌چپ، اندازه و حاشیهٔ صفحه از خود سند). نتیجه شامل faithful/mode/conversionNote است؛ اگر رندر دقیق ممکن نباشد نسخهٔ متنی با mode=text-fallback ساخته می‌شود و باید همین‌طور به کاربر گفته شود. با mode:"text" نسخهٔ PDF متنیِ واقعی و قابل انتخاب ساخته می‌شود (وقتی کاربر عکس نمی‌خواهد).', props: { path: { type: 'string' }, outputPath: { type: 'string' }, mode: { type: 'string', desc: '"faithful" پیش‌فرض (تصویر دقیق) یا "text" (متن قابل انتخاب)' } }, required: ['path', 'outputPath'] },
+    docx_to_pdf: { desc: 'تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت و اندازهٔ واقعی، بولد/ایتالیک، جدول، تصویر، تراز و فارسی راست‌به‌چپ، اندازه و حاشیهٔ صفحه از خود سند). نتیجه شامل faithful/mode/conversionNote است؛ اگر رندر دقیق ممکن نباشد نسخهٔ متنی با mode=text-fallback ساخته می‌شود و باید همین‌طور به کاربر گفته شود. با mode:"text" نسخهٔ PDF متنیِ واقعی و قابل انتخاب ساخته می‌شود (وقتی کاربر عکس نمی‌خواهد یا خروجی قبلی سفید بود). نتیجه فیلدهای direction/directionLabel/directionHtml را هم دارد (rtl/ltr/mixed)؛ فقط بر اساس همین فیلدها جهت را به کاربر بگو. اگر خروجی چیدمانی سفید/خالی دربیاید، خودِ اپ دوباره با نسخهٔ متنی راست‌به‌چپ تبدیل می‌کند و mode=text-fallback برمی‌گرداند.', props: { path: { type: 'string' }, outputPath: { type: 'string' }, mode: { type: 'string', desc: '"faithful" پیش‌فرض (تصویر دقیق) یا "text" (متن قابل انتخاب)' } }, required: ['path', 'outputPath'] },
     web_search: { desc: 'جستجوی وب و بازگرداندن منابع', props: { query: { type: 'string' } }, required: ['query'] },
     rag_search: { desc: 'جستجو در دانش داخلی (RAG)', props: { query: { type: 'string' } }, required: ['query'] }
   };
@@ -1404,6 +1404,22 @@
   function toolCallSignature(call) {
     return String(call && call.tool || '') + ':' + JSON.stringify(canonicalToolArgs(call && call.args || {}));
   }
+  /**
+   * True when a stored tool result must not be reused as "already done":
+   * an error, ok=false, an empty file, or a faithful PDF whose ink check says
+   * the page is blank. Unknown shapes count as success (never unblock blindly).
+   */
+  function toolResultFailed(result) {
+    if (!result || typeof result !== 'object') return false;
+    if (result.error) return true;
+    if (result.ok === false) return true;
+    if (result.denied) return true;
+    if (typeof result.bytes === 'number' && result.bytes === 0) return true;
+    if (result.faithful === true && typeof result.inkRatio === 'number' && result.inkRatio <= 0.0005) return true;
+    if (typeof result.mode === 'string' && /blank|empty/i.test(String(result.fallbackReason || ''))) return true;
+    return false;
+  }
+
   function recordToolCall(seen, call) {
     var signature = toolCallSignature(call);
     var count = (seen[signature] || 0) + 1;
@@ -1726,10 +1742,15 @@
   }
   function docComplaintKind(text) {
     var t = intentNorm(text);
-    var wantsText = /(?:عکس\s*نمیخوام|عکسش\s*نکن|متن\s*میخوام|به\s*صورت\s*متن|متن\s*باشه|قابل\s*(?:انتخاب|کپی|جستجو)|انتخاب\s*نمیشه|کپی\s*نمی(?:شه|تونم)|selectable|as\s*text|text\s*only)/i.test(t);
+    // Checkpoint 47: «هیچی نیست، صفحه سفیده» — a blank output is the loudest
+    // possible complaint, yet the old pattern list did not recognise it, so the
+    // app repeated the same faithful route and produced another white page.
+    var blankPage = /(?:صفحه\s*(?:سفید|سفیده|خالی)|سفید(?:ه|\s*بود|\s*شده)|هیچ\s*چی(?:زی)?\s*(?:نیست|توش\s*نیست|نداره|نبود|نمی\s*بینم)|هیچی\s*(?:نیست|نداره|نبود)|هیچ\s*(?:اطلاعاتی|محتوایی|متنی|چیزی|چیز)[^.،\n]{0,24}(?:نیست|نداره|نبود|نمی\s*بینم)|خالی(?:ه|\s*هست|\s*بود)?|بی\s*محتوا|blank|empty\s*(?:page|pdf)|nothing\s*(?:in|inside))/i.test(t);
+    var wantsRtl = /(?:راست\s*به\s*چپ|راستبهچپ|راست\s*چین|راستچین|rtl|right\s*to\s*left)/i.test(t);
+    var wantsText = /(?:عکس\s*نمیخوام|عکسش\s*نکن|متن\s*میخوام|به\s*صورت\s*متن|متن\s*باشه|قابل\s*(?:انتخاب|کپی|جستجو)|انتخاب\s*نمیشه|کپی\s*نمی(?:شه|تونم)|selectable|as\s*text|text\s*only)/i.test(t) || blankPage;
     var tiny = /(?:خیلی\s*کوچیک|کوچیک(?:ه|هست|شده)?|ریز(?:ه|هست)?|ناخوانا|دیده\s*نمیشه|خوانا\s*نیست|نمی.?شه\s*خوند)/i.test(t);
     var complaint = wantsText || tiny || /(?:ساخته\s*نشد|درست\s*نشد|انجام\s*نشد|ساخته\s*نمی|باز\s*هم\s*(?:همونه|نشد|عکسه|کوچیکه)|همونه|تغییر(?:ی\s*)?(?:نکرد|نشد)|هیچ\s*تغییر(?:ی\s*)?(?:نکرد|نشد)|یادت\s*نمی(?:مونه|اد|ره)|ادامه\s*بده|تکمیلش\s*کن|کاملش\s*کن|درستش\s*کن|اصلاحش\s*کن|دوباره\s*(?:بساز|درست\s*کن|تبدیل\s*کن))/i.test(t);
-    return { complaint: !!complaint, wantsText: !!wantsText, tiny: !!tiny };
+    return { complaint: !!complaint, wantsText: !!wantsText, tiny: !!tiny, blankPage: !!blankPage, wantsRtl: !!wantsRtl };
   }
   function isDocComplaint(text) { return docComplaintKind(text).complaint; }
   function docReferential(text) {
@@ -2692,9 +2713,12 @@
     switch (result.tool) {
       case 'docx_read': case 'pdf_read': return 'متن سند خوانده شد: ' + result.path;
       case 'docx_create': case 'pdf_create': return 'سند ساخته شد: ' + result.path;
-      case 'docx_to_pdf': return result.faithful === true || result.mode === 'faithful-layout'
-        ? 'نسخهٔ PDF با حفظ چیدمان ساخته شد: ' + result.path + (result.conversionNote ? ' — ' + result.conversionNote : '')
-        : 'نسخهٔ PDF متنی ساخته شد: ' + result.path + ' (تبدیل دقیق ممکن نشد؛ چیدمان پیچیدهٔ DOCX حفظ نشده است)' + (result.conversionNote ? ' — ' + result.conversionNote : '');
+      case 'docx_to_pdf': {
+        var pdfMode = result.faithful === true || result.mode === 'faithful-layout' ? 'حفظ چیدمان' : 'متنی';
+        var pdfDirRaw = result.direction || result.directionHtml || '';
+        var pdfDir = pdfDirRaw === 'rtl' ? ' · راست‌به‌چپ' : (pdfDirRaw === 'ltr' ? ' · چپ‌به‌راست' : '');
+        return chipLabel('PDF ' + pdfMode + pdfDir + ' · ' + result.path, 150);
+      }
       case 'docx_replace': return 'نسخهٔ Word ویرایش‌شده ذخیره شد: ' + result.path + ' (' + fa(result.replacements || 0) + ' جایگزینی)';
       case 'docx_set_cell': return 'خانهٔ جدول پر شد و نسخهٔ ویرایش‌شده ذخیره شد: ' + result.path;
       case 'docx_add_paragraphs': return 'بلوک به سند افزوده شد: ' + result.path;
@@ -4013,18 +4037,43 @@
           logDiagnostic('tool-execution-start', { tool: 'docx_to_pdf', deterministic: true, executionBoundary: 'Fmodel app/native bridge', workspaceScope: 'active clone only', argumentKeys: ['path', 'outputPath'] });
           var docxStartedAt = Date.now();
           var converted = await nativeCall('docx.toPdf', { id: state.clone.id, path: docxTarget, outputPath: pdfOutput, mode: convertMode }, 150000);
-          if (converted.error) {
+          var convertedFailed = !!converted.error;
+          if (convertedFailed && convertMode === 'faithful') {
+            // Checkpoint 47: the raster route can come back blank on a real
+            // device (the PDF itself fails the content check now, so the native
+            // layer reports an error instead of a white success). Recover in the
+            // same turn with the selectable-text route, which is right-to-left by
+            // construction, rather than leaving the user with nothing.
+            var textOut = pdfStem + '-text.pdf';
+            var textOutN = 2;
+            while (existingPaths[textOut.toLowerCase()]) { textOut = pdfStem + '-text-' + textOutN + '.pdf'; textOutN++; }
+            var faithfulErrorText = String(converted.error);
+            logDiagnostic('docx-to-pdf-text-recovery', { tool: 'docx_to_pdf', deterministic: true, reason: faithfulErrorText.slice(0, 200), textOutput: textOut });
+            var recovered = await nativeCall('docx.toPdf', { id: state.clone.id, path: docxTarget, outputPath: textOut, mode: 'text' }, 150000);
+            if (recovered && !recovered.error) {
+              converted = recovered;
+              convertedFailed = false;
+              converted.mode = 'text-fallback';
+              converted.faithful = false;
+              converted.fallbackReason = faithfulErrorText;
+              converted.conversionNote = 'نسخهٔ چیدمانی خالی/نامعتبر بود؛ نسخهٔ متنی '
+                + (converted.directionLabel || '') + ' ساخته شد و چیدمان/تصاویر حفظ نشده‌اند.';
+            } else {
+              logDiagnostic('tool-execution-error', { tool: 'docx_to_pdf', deterministic: true, fallback: 'text', error: String((recovered && recovered.error) || converted.error) });
+            }
+          }
+          if (convertedFailed) {
             logDiagnostic('tool-execution-error', { tool: 'docx_to_pdf', deterministic: true, elapsedMs: Date.now() - docxStartedAt, error: converted.error, failureLayer: 'workspace/native-bridge/tool' });
             turnToolRecords.push({ tool: 'docx_to_pdf', ok: false, error: converted.error, path: pdfOutput, deterministic: true });
-            transcript += '\n[تبدیل DOCX به PDF ناموفق بود] ' + String(converted.error) + '\nوانمود نکن PDF ساخته شده است.';
-            onTool('تبدیل Word به PDF ناموفق بود', false);
+            transcript += '\n[تبدیل DOCX به PDF ناموفق بود] ' + String(converted.error) + '\nوانمود نکن PDF ساخته شده است. علت را به کاربر بگو و پیشنهاد بده دوباره تلاش شود.';
+            onTool(chipLabel('تبدیل Word به PDF ناموفق بود: ' + String(converted.error), 150), false);
           } else {
             var convertedOk = { tool: 'docx_to_pdf', ok: true, path: converted.path || pdfOutput, source: converted.source || docxTarget, bytes: converted.bytes, faithful: converted.faithful === true, mode: converted.mode || (converted.faithful === true ? 'faithful-layout' : 'text-fallback'), conversionNote: converted.conversionNote || '', approximations: converted.approximations || '', pages: converted.pages || 0, inkRatio: converted.inkRatio || 0 };
             deterministicDocxOk = convertedOk;
             rememberDocContext({ path: docxTarget, kind: 'docx', lastOp: 'convert', lastOutput: convertedOk.path, mode: convertedOk.mode });
             logDiagnostic('tool-execution-success', { tool: 'docx_to_pdf', deterministic: true, elapsedMs: Date.now() - docxStartedAt, ok: true, toolExchange: JSON.stringify({ path: docxTarget, outputPath: pdfOutput, result: convertedOk }) });
             turnToolRecords.push({ tool: 'docx_to_pdf', ok: true, error: '', path: convertedOk.path, deterministic: true, mode: convertedOk.mode, faithful: convertedOk.faithful });
-            transcript += '\n[تبدیل DOCX به PDF توسط خود اپ انجام شد]\n' + JSON.stringify(convertedOk) + '\n[تبدیل انجام شده است؛ دوباره docx_to_pdf اجرا نکن و نتیجه را به کاربر اعلام کن. اگر mode=text-fallback یا mode=text است صریح بگو نسخهٔ متنی ساخته شده و تبدیل دقیقِ تصویری انجام نشده؛ اگر faithful است بگو چیدمان حفظ شده است.]';
+            transcript += '\n[تبدیل DOCX به PDF توسط خود اپ انجام شد]\n' + JSON.stringify(convertedOk) + '\n[تبدیل انجام شده است؛ دوباره docx_to_pdf اجرا نکن و نتیجه را به کاربر اعلام کن. اگر mode=text-fallback یا mode=text است صریح بگو نسخهٔ متنی ساخته شده و تبدیل دقیقِ تصویری انجام نشده؛ اگر faithful است بگو چیدمان حفظ شده است. جهت سند را فقط از فیلد direction/directionLabel/directionHtml همان نتیجه بگو؛ اگر direction=rtl نیست ادعا نکن راست‌به‌چپ است.]';
             onTool(toolSummary(convertedOk), true);
             if (state.activeView === 'files') await renderFiles();
             if (state.activeView === 'storage') await renderStorage();
@@ -4384,7 +4433,23 @@
       var toolCallState = recordToolCall(seenToolCalls, call);
       var callSignature = toolCallState.signature;
       var repeatCount = toolCallState.count - 1;
-      if (toolCallState.repeated) {
+      // Checkpoint 47: an identical repeat is only pointless when the previous
+      // run *succeeded*. On the user's device the first conversion produced a
+      // white page, the model retried with the same arguments, and the guard
+      // answered "already done" — the dead end the user hit. A repeat after a
+      // failed/blank output is now allowed and routed to the text PDF.
+      var retryAfterFailure = toolCallState.repeated
+        && toolResultFailed(previousToolResults[callSignature])
+        && /^(?:docx_to_pdf|pdf_create|docx_create)$/.test(call.tool);
+      if (retryAfterFailure) {
+        logDiagnostic('tool-retry-after-failed-output', { tool: call.tool, repeatCount: toolCallState.count,
+          previousError: String((previousToolResults[callSignature] || {}).error || '').slice(0, 200) });
+        var retryArgs = coerceToolArgs(call.args);
+        retryArgs.mode = 'text';
+        call.args = retryArgs;
+        transcript += '\n[تلاش دوباره پس از خروجی نامعتبر] اجرای قبلی همین ابزار خروجی معتبری نداد؛ این بار با mode=text (متن قابل انتخاب و راست‌به‌چپ) اجرا می‌شود.';
+      }
+      if (toolCallState.repeated && !retryAfterFailure) {
         logDiagnostic('tool-repeat-blocked', { tool: call.tool, repeatCount: toolCallState.count });
         if (repeatCount >= 2) {
           logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'same-tool-and-args-repeated' });
@@ -5870,6 +5935,8 @@
       diagnosticModelSpec: diagnosticModelSpec,
       modelAppAccess: modelAppAccess,
       hasUnverifiedToolClaim: hasUnverifiedToolClaim,
+      docComplaintKind: docComplaintKind,
+      toolResultFailed: toolResultFailed,
       claimsUnperformedFileWrite: claimsUnperformedFileWrite,
       diagText: diagText,
       TOOL_SCHEMAS: TOOL_SCHEMAS,

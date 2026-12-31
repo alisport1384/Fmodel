@@ -733,12 +733,24 @@ public final class NativeBridge {
                 if ("text".equals(p.optString("mode", "faithful"))) {
                     String text = DocumentEditor.readDocx(docxBytes);
                     byte[] pdf = DocumentEditor.createPdf(text);
+                    // Checkpoint 47: the direction is reported from the source text
+                    // and re-checked against the text the PDF actually carries, so
+                    // "right-to-left" is evidence and not a promise.
+                    String extracted = "unverified";
+                    try { extracted = DocumentEditor.pdfTextDirection(pdf); } catch (Throwable ignored) { }
                     return store.writeBytes(cloneId, output, pdf)
                             .put("source", source)
                             .put("format", "pdf")
                             .put("faithful", false)
                             .put("mode", "text")
-                            .put("conversionNote", "نسخهٔ متنی ساخته شد (متن واقعی و قابل انتخاب/کپی)؛ چیدمان تصویری سند اصلی مثل جدول و قاب‌ها به‌صورت خطوط متن آمده و ظاهر دقیق Word را ندارد.");
+                            .put("direction", RtlText.documentDirection(text))
+                            .put("directionLabel", RtlText.directionLabel(text))
+                            .put("rtlParagraphs", RtlText.rtlParagraphCount(text))
+                            .put("paragraphs", RtlText.nonEmptyParagraphCount(text))
+                            .put("extractedDirection", extracted)
+                            .put("conversionNote", "نسخهٔ متنی راست‌به‌چپ ساخته شد (متن واقعی و قابل انتخاب/کپی)؛ "
+                                    + "جهت: " + RtlText.directionLabel(text)
+                                    + "؛ چیدمان تصویری سند اصلی مثل جدول و قاب‌ها به‌صورت خطوط متن آمده و ظاهر دقیق Word را ندارد.");
                 }
                 // Faithful route first: DOCX -> HTML (DocxHtml) -> on-device WebView
                 // raster pages -> PDF sized from the document's own sectPr.
@@ -747,6 +759,14 @@ public final class NativeBridge {
                 try {
                     DocxHtml.Result meta = DocxHtml.convert(docxBytes);
                     FaithfulPdfPrinter.Result printed = FaithfulPdfPrinter.printHtml(activity, meta.html, meta);
+                    // Checkpoint 47: the ink check inside the printer samples the
+                    // bitmaps it drew, not the file it wrote. On the user's device
+                    // that gap produced a "successful" white page twice. Verify the
+                    // produced bytes before anything is called faithful.
+                    PdfContentCheck.Report content = PdfContentCheck.inspect(printed.bytes);
+                    if (!content.usable()) {
+                        throw new IllegalStateException("خروجی PDF چیدمانی خالی است (" + content.summary() + ")");
+                    }
                     String noteText = "تبدیل دقیق با حفظ چیدمان انجام شد (فونت، اندازه، جدول، تصویر، تراز و راست‌به‌چپ)؛ متن صفحات به‌صورت تصویر است و قابل انتخاب نیست.";
                     if (meta.note != null && !meta.note.isEmpty()) noteText += " تقریب‌های اعمال‌شده: " + meta.note;
                     return store.writeBytes(cloneId, output, printed.bytes, WorkspaceStore.MAX_BINARY_BYTES)
@@ -760,18 +780,28 @@ public final class NativeBridge {
                             .put("images", meta.images)
                             .put("pages", printed.pages)
                             .put("inkRatio", Math.round(printed.inkRatio * 10000.0) / 10000.0)
+                            .put("contentCheck", content.summary())
+                            .put("directionHtml", meta.html != null && meta.html.contains("dir=\"rtl\"") ? "rtl" : "ltr")
                             .put("approximations", meta.note == null ? "" : meta.note);
                 } catch (Throwable faithfulError) {
                     String reason = String.valueOf(faithfulError.getMessage());
                     if (reason.length() > 240) reason = reason.substring(0, 240);
                     String text = DocumentEditor.readDocx(docxBytes);
                     byte[] pdf = DocumentEditor.createPdf(text);
+                    String extracted = "unverified";
+                    try { extracted = DocumentEditor.pdfTextDirection(pdf); } catch (Throwable ignored) { }
                     return store.writeBytes(cloneId, output, pdf)
                             .put("source", source)
                             .put("format", "pdf")
                             .put("faithful", false)
                             .put("mode", "text-fallback")
-                            .put("conversionNote", "تبدیل دقیق ممکن نشد (" + reason + ")؛ نسخهٔ متنی ساده ساخته شد و چیدمان/تصاویر/جدول‌ها حفظ نشده‌اند.")
+                            .put("direction", RtlText.documentDirection(text))
+                            .put("directionLabel", RtlText.directionLabel(text))
+                            .put("rtlParagraphs", RtlText.rtlParagraphCount(text))
+                            .put("paragraphs", RtlText.nonEmptyParagraphCount(text))
+                            .put("extractedDirection", extracted)
+                            .put("conversionNote", "تبدیل دقیق ممکن نشد (" + reason + ")؛ نسخهٔ متنی "
+                                    + RtlText.directionLabel(text) + " ساخته شد و چیدمان/تصاویر/جدول‌ها حفظ نشده‌اند.")
                             .put("fallbackReason", reason);
                 }
             }

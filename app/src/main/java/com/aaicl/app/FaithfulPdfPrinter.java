@@ -355,6 +355,12 @@ public final class FaithfulPdfPrinter {
         PdfDocument document = new PdfDocument();
         long ink = 0;
         long sampled = 0;
+        // Checkpoint 47: a strip whose destination rectangle misses the page
+        // produces a white page while the ink sample still reports content —
+        // exactly the "successful blank PDF" the user opened. Count them so the
+        // failure is named instead of silently written.
+        int drawnStrips = 0;
+        int offPageStrips = 0;
         try {
             Paint white = new Paint();
             white.setColor(Color.WHITE);
@@ -382,7 +388,15 @@ public final class FaithfulPdfPrinter {
                                     g.marginTopPt + (stripTop - pageTopPx) * g.ptPerPxY,
                                     g.marginLeftPt + g.contentWidthPt,
                                     g.marginTopPt + (stripTop + stripH - pageTopPx) * g.ptPerPxY);
+                            boolean placeable = dst.width() > 0 && dst.height() > 0
+                                    && dst.bottom > 0 && dst.top < g.pageHeightPt
+                                    && dst.right > 0 && dst.left < g.pageWidthPt;
+                            if (!placeable) {
+                                offPageStrips++;
+                                continue;
+                            }
                             canvas.drawBitmap(strip, new android.graphics.Rect(0, srcY, g.widthPx, stripH), dst, bitmapPaint);
+                            drawnStrips++;
                         } finally {
                             try { strip.recycle(); } catch (Throwable ignored) { }
                         }
@@ -396,6 +410,10 @@ public final class FaithfulPdfPrinter {
             }
         } finally {
             try { document.close(); } catch (Throwable ignored) { }
+        }
+        if (drawnStrips == 0) {
+            throw new IllegalStateException("هیچ نوار تصویری روی صفحهٔ PDF قرار نگرفت ("
+                    + offPageStrips + " نوار بیرون از محدودهٔ صفحه بود)؛ خروجی خالی می‌شد و ساخته نشد.");
         }
         BuiltPdf built = new BuiltPdf();
         built.pages = pages;
