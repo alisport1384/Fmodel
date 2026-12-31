@@ -619,4 +619,56 @@ test('parses the raw web_search tool JSON emitted by DeepSeek and GLM', () => {
   assert.strictEqual(calls[0].args.query, 'قیمت ناودانی مشهد امروز');
 });
 
+test('image sources from remote JSON cannot break out of the src attribute', () => {
+  const hostile = 'https://x.example/a.png" onerror="alert(document.title)';
+  const html = '<img src="' + app.esc(hostile) + '" alt="">';
+  assert.ok(!/<img[^>]*"\s+onerror=/.test(html), 'no injected attribute: ' + html);
+  assert.ok(html.includes('&quot;'), 'quote is escaped');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'web', 'app.js'), 'utf8');
+  assert.ok(!/src="' \+ (image|edited\.image|res\.data\.image|payload\.dataUrl|imageDataUrl) \+ '"/.test(source), 'no raw image src concatenation remains');
+});
+
+test('file-write success claim without a successful write tool is flagged (live defect: edit claimed without tool)', () => {
+  const claimOnly = { role: 'assistant', content: 'فایل notes.md را ویرایش کردم: عنوان را تغییر دادم.', toolRecords: [{ tool: 'ws_list', ok: true }] };
+  assert.strictEqual(app.claimsUnperformedFileWrite(claimOnly), true);
+  assert.strictEqual(app.hasUnverifiedToolClaim(claimOnly), true);
+  const backed = { role: 'assistant', content: 'فایل notes.md را ساختم.', toolRecords: [{ tool: 'ws_write', ok: true }] };
+  assert.strictEqual(app.claimsUnperformedFileWrite(backed), false);
+  const failedWrite = { role: 'assistant', content: 'فایل notes.md را ساختم.', toolRecords: [{ tool: 'ws_write', ok: false }] };
+  assert.strictEqual(app.claimsUnperformedFileWrite(failedWrite), true);
+  const control = { role: 'assistant', content: 'تست نرم‌افزار مهم است چون خطاها را زودتر پیدا می‌کند.', toolRecords: [] };
+  assert.strictEqual(app.claimsUnperformedFileWrite(control), false);
+  const readOnly = { role: 'assistant', content: 'فایل notes.md را خواندم و فهرست فایل‌ها ساخته شد.', toolRecords: [{ tool: 'ws_read', ok: true }] };
+  assert.strictEqual(app.claimsUnperformedFileWrite(readOnly), true, 'read-only tool does not back a write claim');
+});
+
+test('echoed internal history markers are stripped from displayed answers (live defect: APIAIFree control)', () => {
+  const echoed = 'تست نرم‌افزار مهم است.\n[سابقهٔ واقعی اجرای ابزارهای تو]\n- bash: ناموفق/ردشده — هیچ sandbox.\n[پایان سابقه]\n';
+  const clean = app.stripToolBlocks(echoed);
+  assert.ok(!clean.includes('سابقهٔ واقعی'), 'history block removed: ' + clean);
+  assert.ok(!clean.includes('پایان سابقه'));
+  assert.ok(clean.includes('تست نرم‌افزار مهم است.'));
+  const transcript = 'پاسخ.\n[اجرای واقعی Bash در sandbox ابری در همین نوبت]\n{"ok":true}\nپایان';
+  const clean2 = app.stripToolBlocks(transcript);
+  assert.ok(!clean2.includes('اجرای واقعی Bash'), clean2);
+  assert.ok(clean2.includes('پاسخ.') && clean2.includes('پایان'));
+});
+
+test('ws_write is allowed for edit intent of a text file (live defect: edits denied as operation-does-not-match-user-intent)', () => {
+  const edit = 'فایل notes.md را ویرایش کن: عنوان را به «خرید هفتگی (ویرایش‌شده)» تغییر بده و قلم «پنیر» را به آخر فهرست اضافه کن';
+  assert.strictEqual(app.canUseWorkspaceTool(edit, 'ws_write'), true);
+  const create = 'در فضای کاری یک فایل تازه به نام notes.md بساز';
+  assert.strictEqual(app.canUseWorkspaceTool(create, 'ws_write'), true);
+  const control = 'بدون ساختن یا تغییر هیچ فایلی: در یک جمله بگو تست نرم‌افزار چرا مهم است.';
+  assert.strictEqual(app.canUseWorkspaceTool(control, 'ws_write'), false, 'no write without a file operation');
+  assert.strictEqual(app.canUseWorkspaceTool('فایل notes.md را بخوان', 'ws_write'), false, 'read request does not open write');
+});
+
+test('app-generated transcript headers and result lines are stripped from answers (live defect: CJ2API leak)', () => {
+  const leaked = 'جواب کوتاه.\n[اجرای واقعی ابزار docx_replace در فضای کاری]\n{"ok":true}\n[نتیجه ابزار] موفق\n[اجرای ابزار]\nدرخواست: {"tool":"ws_list","args":{}}\nنتیجه: {"ok":true,"total":0}\nپایان.';
+  const clean = app.stripToolBlocks(leaked);
+  assert.ok(!/اجرای واقعی ابزار|نتیجه ابزار|\[اجرای ابزار\]|درخواست:\s*\{|نتیجه:\s*\{/.test(clean), clean);
+  assert.ok(clean.includes('جواب کوتاه.') && clean.includes('پایان.'));
+});
+
 console.log('\n' + passed + ' checks passed');

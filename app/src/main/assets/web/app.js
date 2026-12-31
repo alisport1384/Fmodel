@@ -1398,6 +1398,10 @@
   }
   function stripToolBlocks(text) {
     var out = String(text || '');
+    // Internal history/transcript markers are app-generated; a model may echo them back.
+    out = out.replace(/\[سابقهٔ واقعی اجرای ابزارهای تو\][\s\S]*?\[پایان سابقه\]/g, '');
+    out = out.replace(/^[ \t]*\[(?:اجرای واقعی[^\]\n]*|اجرای ابزار[^\]\n]*|نتیجه ابزار[^\]\n]*|سابقهٔ واقعی[^\]\n]*|پایان سابقه)\][^\n]*$/gm, '');
+    out = out.replace(/^[ \t]*(?:درخواست|نتیجه):\s*\{[^\n]*\}[ \t]*$/gm, '');
     out = out.replace(TOOL_LANG, '').replace(TOOL_LANG_LOOSE, '');
     out = out.replace(/```\s*a{2,3}i{1,2}cl[-_ ]?result[\s\S]*?```/gi, '');
     out = out.replace(/```([a-z0-9_-]*)\s*\n?([\s\S]*?)```/gi, function (block, lang, body) {
@@ -1810,7 +1814,8 @@
       if (name === 'docx_read' && /(?:تبدیل|convert|export|ویرایش|ادیت|اصلاح|بازنویسی|edit|modify)/i.test(t)) return true;
       return readIntent;
     }
-    if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i) || !!(activeDocContext() && docComplaintKind(t).wantsText);
+    if (name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره|edit|update|modify|rewrite|revise|ویرایش|ادیت|اصلاح|بازنویس|تغییر\s*بده|تغییر\s*بد|تغییر\s*ده|عوض\s*کن|به\s*روز)/i) || !!(activeDocContext() && docComplaintKind(t).wantsText);
+    if (name === 'docx_create' || name === 'pdf_create') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i) || !!(activeDocContext() && docComplaintKind(t).wantsText);
     if (name === 'docx_replace' || name === 'docx_set_cell' || name === 'docx_add_paragraphs') {
       var editVerbs = has(/(?:edit|revise|rewrite|correct|modify|replace|update|ویرایش|ادیت|اصلاح|بازنویسی|بازنویس|دستکاری|اعمال|قالب(?:بندی)?|تجدیدنظر|بازبینی|جایگزین|تغییر|عوض|درست|پر\s*کن|پرش\s*کن|کامل\s*کن|وارد\s*کن|درج\s*کن|ثبت\s*کن|بنویس|بذار\s*(?:تو|داخل)|اضافه\s*کن)/i);
       if (editVerbs) return true;
@@ -2708,7 +2713,7 @@
     var node = document.createElement('div');
     node.className = 'msg user';
     node.innerHTML = '<div class="bubble">' + (text ? renderMarkdown(text).html : '') + '</div>' +
-      (imageDataUrl ? '<div class="msg-images"><img src="' + imageDataUrl + '" alt=""></div>' : '');
+      (imageDataUrl ? '<div class="msg-images"><img src="' + esc(imageDataUrl) + '" alt=""></div>' : '');
     $('chatScroll').appendChild(node);
     scrollChatToEnd();
   }
@@ -2873,12 +2878,28 @@
     });
     return '\n[سابقهٔ واقعی اجرای ابزارهای تو]\n' + lines.join('\n') + '\n[پایان سابقه]';
   }
+  var WRITE_TOOL_NAMES = ['ws_write', 'ws_append', 'ws_mkdir', 'ws_delete', 'ws_move', 'docx_create', 'docx_replace', 'docx_set_cell', 'docx_add_paragraphs', 'pdf_create', 'pdf_append_page', 'docx_to_pdf'];
+  var FILE_WRITE_CLAIM_RE = /(?:ساختم|ساخته\s+شد|ایجاد\s+کردم|ایجاد\s+شد|ویرایش\s+کردم|ویرایش\s+شد|تغییر\s+دادم|تغییر\s+کرد|افزودم|اضافه\s+کردم|اضافه\s+شد|ذخیره\s+کردم|ذخیره\s+شد|نوشتم|بازنویسی\s+کردم)/;
+  var FILE_NOUN_RE = /(?:فایل|فضای\s+کاری|پوشه|workspace|\.md\b|\.txt\b|\.docx\b|\.pdf\b)/i;
+  function hasSuccessfulWriteRecord(message) {
+    return Array.isArray(message.toolRecords) && message.toolRecords.some(function (r) {
+      return r && r.ok === true && WRITE_TOOL_NAMES.indexOf(String(r.tool || '')) !== -1;
+    });
+  }
+  function claimsUnperformedFileWrite(message) {
+    if (!message || message.role !== 'assistant') return false;
+    var content = String(message.content || '');
+    if (!FILE_WRITE_CLAIM_RE.test(content) || !FILE_NOUN_RE.test(content)) return false;
+    return !hasSuccessfulWriteRecord(message);
+  }
   function hasUnverifiedToolClaim(message) {
     if (!message || message.role !== 'assistant') return false;
     var content = String(message.content || '');
+    if (claimsUnperformedFileWrite(message)) return true;
     if (!/(?:a{2,3}i{1,2}cl[-_ ]?tool|TOOL\s*:|\[اجرای Bash\]|\[اجرای ابزار\]|دستور\s+Bash\s+اجرا\s+شد|abash\s+اجرا\s+شد)/i.test(content)) return false;
     return !(Array.isArray(message.tools) && message.tools.some(function (t) { return t && t.ok === true; }));
   }
+  var UNPERFORMED_WRITE_NOTICE = '\n\n⚠ توجه: این پاسخ تغییر فایل گزارش داد، اما در این نوبت هیچ ابزار نوشتن موفقی اجرا نشد؛ فایل تغییری نکرده است.';
   function historyForApi() {
     var messages = ((state.clone && state.clone.messages) || []).slice();
     // the message being sent right now is passed separately; avoid sending it twice
@@ -2973,6 +2994,10 @@
         throw new Error(outcome.error || 'ارتباط با سرویس برقرار نشد.');
       }
       var answer = stripToolBlocks(outcome.answer || '');
+      if (claimsUnperformedFileWrite({ role: 'assistant', content: answer, toolRecords: outcome.toolRecords || [] })) {
+        logDiagnostic('unverified-file-write-claim', { answerLength: answer.length, toolRecordCount: (outcome.toolRecords || []).length, sideEffectExecuted: false });
+        answer += UNPERFORMED_WRITE_NOTICE;
+      }
       logDiagnostic('turn-success', { answer: answer, answerLength: answer.length, model: config.models[Router.active] ? config.models[Router.active].label : 'unknown', toolRecords: outcome.toolRecords || [] });
       persistDiagnosticsIfAvailable(buildDiagnosticReport().content);
       if (outcome.thinking) thinkingParts.push(outcome.thinking);
@@ -4296,7 +4321,7 @@
         var image = String(generated.image || '');
         if (!image) { q('#toolImageOut').textContent = 'تصویری برنگشت.'; return; }
         lastGeneratedImage = image;
-        q('#toolImagePreview').innerHTML = '<img src="' + image + '" alt="">';
+        q('#toolImagePreview').innerHTML = '<img src="' + esc(image) + '" alt="">';
         if (state.clone) {
           var kept = await saveImageToWorkspace(image, 'images');
           q('#toolImageOut').textContent = kept.ok ? 'در فضای کاری ذخیره شد: ' + kept.path : (kept.error || '');
@@ -4309,7 +4334,7 @@
           if (payload.cancelled) return;
           if (payload.error) { toast(payload.error, 'err'); return; }
           visionImageCache = payload.dataUrl;
-          q('#toolVisionPreview').innerHTML = '<img src="' + payload.dataUrl + '" alt="">';
+          q('#toolVisionPreview').innerHTML = '<img src="' + esc(payload.dataUrl) + '" alt="">';
         });
       };
       q('#toolVisionRun').onclick = async function () {
@@ -4327,7 +4352,7 @@
           setBusy(q('#toolVisionRun'), false, 'تحلیل و ویرایش تصویر');
           if (!edited.ok) { q('#toolVisionOut').textContent = edited.error || 'ویرایش تصویر انجام نشد.'; return; }
           lastEditedImage = edited.image;
-          q('#toolVisionResult').innerHTML = '<img src="' + edited.image + '" alt="">';
+          q('#toolVisionResult').innerHTML = '<img src="' + esc(edited.image) + '" alt="">';
           q('#toolVisionOut').textContent = edited.note || '';
           if (state.clone) {
             var keptEdit = await saveImageToWorkspace(edited.image, 'images');
@@ -4341,7 +4366,7 @@
         q('#toolVisionOut').textContent = String(res.text || '');
         if (res.image) {
           lastEditedImage = String(res.image);
-          q('#toolVisionResult').innerHTML = '<img src="' + res.data.image + '" alt="">';
+          q('#toolVisionResult').innerHTML = '<img src="' + esc(res.data.image) + '" alt="">';
           if (state.clone) {
             var keptGen = await saveImageToWorkspace(lastEditedImage, 'images');
             if (keptGen.ok) q('#toolVisionOut').textContent += ' — ذخیره شد: ' + keptGen.path;
@@ -5281,6 +5306,7 @@
       appendAvailableCrossOriginFallbacks: appendAvailableCrossOriginFallbacks,
       msUntilUtcMidnight: msUntilUtcMidnight,
       renderMarkdown: renderMarkdown,
+      esc: esc,
       normalizeModel: normalizeModel,
       toolSummary: toolSummary,
       fmtBytes: fmtBytes,
@@ -5318,6 +5344,7 @@
       diagnosticModelSpec: diagnosticModelSpec,
       modelAppAccess: modelAppAccess,
       hasUnverifiedToolClaim: hasUnverifiedToolClaim,
+      claimsUnperformedFileWrite: claimsUnperformedFileWrite,
       diagText: diagText,
       TOOL_SCHEMAS: TOOL_SCHEMAS,
       nativeToolSchemas: nativeToolSchemas,

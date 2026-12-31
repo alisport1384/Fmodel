@@ -396,6 +396,8 @@ public final class WorkspaceStore {
             if (!a.exists()) throw new IOException("مسیر مبدأ پیدا نشد.");
             File parent = b.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("ساخت پوشه ممکن نشد.");
+            if (a.equals(b)) throw new IOException("مبدأ و مقصد یکی هستند.");
+            if (b.exists()) throw new IOException("مقصد از قبل وجود دارد؛ برای جلوگیری از بازنویسی، جابه‌جایی انجام نشد.");
             if (!a.renameTo(b)) throw new IOException("جابه‌جایی ممکن نشد.");
             JSONObject result = new JSONObject();
             result.put("ok", true);
@@ -459,8 +461,9 @@ public final class WorkspaceStore {
                 try (InputStream in = new FileInputStream(child)) {
                     text = readText(in, 512 * 1024);
                 }
-                String lower = text.toLowerCase(Locale.ROOT);
-                int at = lower.indexOf(needle);
+                // Offsets must come from the original text: lowercasing can change
+                // the length of a string (e.g. 'İ' -> 'i̇'), which would misplace the snippet.
+                int at = indexOfIgnoreCase(text, needle);
                 String path = relPath(id, child);
                 if (at < 0 && !path.toLowerCase(Locale.ROOT).contains(needle)) continue;
                 JSONObject hit = new JSONObject();
@@ -478,6 +481,14 @@ public final class WorkspaceStore {
                 // unreadable or binary file: not a hit
             }
         }
+    }
+
+    private static int indexOfIgnoreCase(String text, String needle) {
+        int max = text.length() - needle.length();
+        for (int i = 0; i <= max; i++) {
+            if (text.regionMatches(true, i, needle, 0, needle.length())) return i;
+        }
+        return -1;
     }
 
     public Stats stats(String id) {
@@ -536,8 +547,10 @@ public final class WorkspaceStore {
                 String id = row.optString("id");
                 JSONObject meta = readMeta(id);
                 JSONArray files = new JSONArray();
-                collectFilesForBackup(id, workspaceDir(id), files);
+                JSONArray skipped = new JSONArray();
+                collectFilesForBackup(id, workspaceDir(id), files, skipped);
                 meta.put("files", files);
+                meta.put("skippedFiles", skipped);
                 clones.put(meta);
                 if (root.toString().length() > MAX_TRANSFER_BYTES) throw new IOException("حجم پشتیبان بیش از حد مجاز است.");
             }
@@ -550,29 +563,42 @@ public final class WorkspaceStore {
         }
     }
 
-    private void collectFilesForBackup(String id, File dir, JSONArray out) {
+    private void collectFilesForBackup(String id, File dir, JSONArray out, JSONArray skipped) {
         File[] children = dir.listFiles();
         if (children == null) return;
         for (File child : children) {
             if (child.isDirectory()) {
-                collectFilesForBackup(id, child, out);
+                collectFilesForBackup(id, child, out, skipped);
                 continue;
             }
+            String path = relPath(id, child);
             try {
-                if (child.length() > 512 * 1024) continue;
+                if (child.length() > 512 * 1024) { addSkipped(skipped, path, "too-large-for-text-backup"); continue; }
                 String text;
                 try (InputStream in = new FileInputStream(child)) {
                     text = readText(in, 512 * 1024);
                 }
-                if (!isProbablyText(text)) continue;
+                if (!isProbablyText(text)) { addSkipped(skipped, path, "binary-not-in-text-backup"); continue; }
                 JSONObject entry = new JSONObject();
-                entry.put("path", relPath(id, child));
+                entry.put("path", path);
                 entry.put("content", text);
                 out.put(entry);
-            } catch (Exception ignored) {
-                // binary or unreadable files are not included in the text backup
+            } catch (Exception e) {
+                addSkipped(skipped, path, "unreadable");
             }
         }
+    }
+
+    // Files left out of a text backup are listed, never dropped silently.
+    private static void addSkipped(JSONArray skipped, String path, String reason) {
+        JSONObject item = new JSONObject();
+        try {
+            item.put("path", path);
+            item.put("reason", reason);
+        } catch (Exception ignored) {
+            return;
+        }
+        skipped.put(item);
     }
 
     public JSONObject importAll(String json) throws Exception {
@@ -582,6 +608,7 @@ public final class WorkspaceStore {
         JSONArray clones = root.optJSONArray("clones");
         if (clones == null) throw new IOException("پشتیبان شامل فضایی نیست.");
         int imported = 0;
+        int skippedFiles = 0;
         synchronized (lock) {
             for (int i = 0; i < clones.length(); i++) {
                 JSONObject source = clones.optJSONObject(i);
@@ -599,7 +626,8 @@ public final class WorkspaceStore {
                         try {
                             writeFile(id, file.optString("path"), file.optString("content", ""), false);
                         } catch (Exception ignored) {
-                            // one bad file should not abort the whole restore
+                            // one bad file should not abort the whole restore, but it is reported
+                            skippedFiles++;
                         }
                     }
                 }
@@ -609,6 +637,7 @@ public final class WorkspaceStore {
         JSONObject result = new JSONObject();
         result.put("ok", true);
         result.put("imported", imported);
+        result.put("skippedFiles", skippedFiles);
         return result;
     }
 
