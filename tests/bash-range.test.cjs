@@ -393,6 +393,37 @@ async function bash(code, opts, timeoutMs) {
     assert.ok(!script.includes('probe_computed'), 'unsafe arithmetic interpolation: ' + script);
   });
 
+  // ------------------------------------------------------------ UI surface
+  await test('the chat chip summarises Bash instead of dumping the raw output', async () => {
+    const r = await bash(app.bashCommandForTurn('۱۲ * ۳ + ۶ چند است؟'));
+    assert.strictEqual(r.ok, true, r.error);
+    const chip = app.toolSummary(r);
+    assert.ok(chip.length <= 160, 'chip is too long: ' + chip.length);
+    assert.ok(chip.indexOf('گوشی') >= 0, 'chip must say where it ran: ' + chip);
+    assert.ok(/exit=/.test(chip), 'chip must carry the exit code: ' + chip);
+    assert.strictEqual(chip.indexOf('COMMAND:'), -1, 'raw utility list leaked into the chip');
+    assert.strictEqual(chip.indexOf('probe_shell'), -1, 'raw probe leaked into the chip');
+    assert.strictEqual(chip.indexOf('\n'), -1, 'chip must be a single line');
+    // the real output is not lost: it stays on the result for the model/report
+    assert.ok(r.stdout.indexOf('COMMAND:') >= 0, 'raw output missing from the result object');
+  });
+
+  await test('a failure chip is clamped and single-line', async () => {
+    const long = app.toolSummary({ tool: 'bash', ok: false, error: ('خطای بلند '.repeat(80)) });
+    assert.ok(long.length <= 200, 'failure chip too long: ' + long.length);
+    assert.strictEqual(long.indexOf('\n'), -1);
+    const line = app.toolSummary({ tool: 'bash', ok: true, runner: 'device-shell', exitCode: 0, stdout: 'COMMAND:awk\nCOMMAND:sed\n', elapsedMs: 12 });
+    assert.ok(line.indexOf('۲') >= 0 || line.indexOf('2') >= 0, line);
+  });
+
+  await test('chipLabel collapses whitespace and never exceeds the limit', async () => {
+    const label = app.chipLabel('a\n\nb\tc   d', 8);
+    assert.ok(label.length <= 8, label);
+    assert.strictEqual(label.indexOf('\n'), -1, label);
+    assert.strictEqual(app.chipLabel('   ', 10), '');
+    assert.strictEqual(app.chipLabel(null), '');
+  });
+
   // ------------------------------------------------------------ summary
   console.log('\n' + passed + ' checks passed, ' + failed + ' failed');
   if (failures.length) {

@@ -217,6 +217,9 @@ a { color: var(--accent); text-decoration: none; }
   font-size: 11.5px; padding: 4px 10px; border-radius: 999px;
   background: rgba(148, 180, 255, 0.09); border: 1px solid var(--line); color: var(--text-2);
   display: inline-flex; align-items: center; gap: 5px;
+  /* A tool notice is a status pill: clamp it so a long result can never turn the
+     conversation into one green block (Checkpoint 46). */
+  max-width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .chip.ok { color: #b9ffe8; border-color: rgba(94, 234, 212, 0.3); background: rgba(94, 234, 212, 0.1); }
 .chip.err { color: #ffd0d6; border-color: rgba(255, 122, 138, 0.3); background: rgba(255, 122, 138, 0.1); }

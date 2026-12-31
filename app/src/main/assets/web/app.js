@@ -2662,10 +2662,33 @@
         return { tool: call.tool, ok: false, error: 'ابزار محلی ناشناخته است.' };
     }
   }
+  /**
+   * A chip is a status pill, not a log viewer. Anything long enough to wrap is
+   * clamped here so the conversation stays readable (the full result is still in
+   * the diagnostics report and in message.toolRecords).
+   */
+  function chipLabel(text, max) {
+    var clean = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    var limit = Number(max) > 0 ? Number(max) : 120;
+    return clean.length > limit ? (clean.slice(0, limit - 1).trim() + '…') : clean;
+  }
+
   function toolSummary(result) {
     if (!result) return 'ابزار';
-    if (!result.ok) return 'ناموفق: ' + (result.error || 'خطا');
-    if (result.tool === 'bash') return 'Bash sandbox (' + (result.runner || '?') + ') · exit=' + result.exitCode + '\n' + String(result.stdout || '').slice(0, 1200).trim() + (result.stderr ? '\nstderr: ' + String(result.stderr).slice(0, 400).trim() : '');
+    if (!result.ok) return 'ناموفق: ' + chipLabel(result.error || 'خطا', 150);
+    if (result.tool === 'bash') {
+      var where = result.runner === 'device-shell'
+        ? 'Bash روی گوشی'
+        : (result.runner ? 'Bash در sandbox ابری (' + diagText(result.runner, 40) + ')' : 'Bash');
+      var bits = [where, 'exit=' + fa(result.exitCode == null ? 0 : result.exitCode)];
+      var lineCount = String(result.stdout || '').split('\n').filter(function (l) { return l.trim(); }).length;
+      if (lineCount) bits.push(fa(lineCount) + ' خط خروجی');
+      if (result.elapsedMs) bits.push(fa(Math.round(result.elapsedMs)) + 'ms');
+      if (result.timedOut) bits.push('زمان تمام شد');
+      if (result.truncated) bits.push('خروجی بریده شد');
+      if (result.syntaxError) bits.push('خطای نگارشی');
+      return chipLabel(bits.join(' · '), 120);
+    }
     switch (result.tool) {
       case 'docx_read': case 'pdf_read': return 'متن سند خوانده شد: ' + result.path;
       case 'docx_create': case 'pdf_create': return 'سند ساخته شد: ' + result.path;
@@ -3193,7 +3216,8 @@
     chips.style.display = 'flex';
     var chip = document.createElement('span');
     chip.className = 'chip ' + (ok ? 'ok' : 'err');
-    chip.textContent = label;
+    chip.textContent = chipLabel(label, 120);
+    chip.title = chipLabel(label, 400);
     chips.appendChild(chip);
     scrollChatToEnd();
   }
@@ -3437,7 +3461,7 @@
 
     try {
       var outcome = await runChatLoop(text, attachedImage, function (label, ok) {
-        toolsUsed.push({ label: label, ok: !!ok, failed: !ok });
+        toolsUsed.push({ label: chipLabel(label, 160), ok: !!ok, failed: !ok });
         liveAddToolChip(label, ok);
       }, function (partial) {
         liveSetBubble(renderMarkdown(stripToolBlocks(partial)).html);
@@ -5810,6 +5834,7 @@
       esc: esc,
       normalizeModel: normalizeModel,
       toolSummary: toolSummary,
+      chipLabel: chipLabel,
       fmtBytes: fmtBytes,
       wantsImageRequest: wantsImageRequest,
       neutralizeImageTriggers: neutralizeImageTriggers,
