@@ -1619,3 +1619,11 @@ gradle assembleDebug                                 # BUILD SUCCESSFUL → دو
 - **علت:** پیش‌فرض گرفتم که کشف توانایی‌ها همیشه در بافت یک کلون انجام می‌شود.
 - **اصلاح:** `sandboxWritable` با try/catch و شناسهٔ اختیاری محاسبه می‌شود؛ کشف توانایی بدون فضای کاری هم کار می‌کند.
 - **بازآزمایی:** `gradle assembleDebug` → **BUILD SUCCESSFUL in 27s**؛ `bash-range` ۲۷/۰ و `model-tool-e2e` ۲۰/۰ دوباره سبز؛ APK تازه در `/home/user/apk/`.
+
+## ۴۵.۹) پوش (با فرمان صریح کاربر)
+
+- کاربر فرمان صریح «پوش کن» را داد و توکن را خودش ضمیمه کرد؛ طبق قاعدهٔ دائمی، هیچ هشدار/دخالتی دربارهٔ توکن انجام نشد.
+- کامیت: `33678c8` — «Checkpoint 44-45: line-by-line audit fixes + wide real-device Bash with a new challenge test round» (۱۵ فایل، ۳۴۲۷ افزوده / ۹۷ حذف).
+- پوش: `dcbad60..33678c8  HEAD -> main` روی `https://github.com/alisport1384/Fmodel.git` (کد خروج ۰). تأیید با `git ls-remote`: `refs/heads/main = 33678c8b2d0f923d9145975cba89b45f8d0b0cb7`.
+- سلامت اعتبارنامه: توکن فقط در متغیر پوستهٔ همان فرمان بود؛ نه در `.git/config` نوشته شد، نه در هیچ فایلی از مخزن/تاریخ کامیت هست (جستجوی `git grep` روی همهٔ کامیت‌ها خالی است).
+- ترتیب پوش‌های این مخزن: … ← `68c7cb9` (چک‌پوینت ۴۳) ← `dcbad60` ← **`33678c8` (چک‌پوینت ۴۴–۴۵)**.
