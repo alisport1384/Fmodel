@@ -118,15 +118,23 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.ok(code.includes('printf'));
     assert.ok(code.includes('awk'));
     assert.strictEqual(app.bashCommandAllowed(code).ok, true);
-    const hostile = app.bashCommandForTurn('2+2; rm -rf /');
-    assert.ok(!hostile.includes('rm -rf'), 'user text is not interpolated into shell source');
-    assert.ok(!hostile.includes(';'), 'shell metacharacters excluded');
+    // Checkpoint 45: the per-turn script is now deliberately wide (loops, pipes,
+    // cleanup), so the old "no semicolons at all" assertion no longer describes
+    // it. The property that matters is that *user text* never reaches shell
+    // source: only bounded integers and a digit/operator-only arithmetic
+    // expression may be interpolated.
+    const hostile = app.bashCommandForTurn('2+2; rm -rf / ; touch /tmp/pwned');
+    assert.ok(!/rm -rf \/|\/tmp\/pwned|touch \/tmp/.test(hostile), 'user text is not interpolated into shell source');
+    assert.ok(!hostile.includes('$(touch'), 'no command substitution from user text');
+    const computedLine = hostile.split('\n').filter((l) => l.indexOf('probe_computed') >= 0).join(' ') || '';
+    assert.ok(/BEGIN \{ print \([0-9+\-*/().% ]*\) \}/.test(computedLine), 'arithmetic demo must be digits/operators only: ' + computedLine);
   });
 
   await test('Bash policy denies destructive commands and oversized scripts', () => {
     assert.strictEqual(app.bashCommandAllowed('rm -rf /').ok, false);
     assert.strictEqual(app.bashCommandAllowed('curl https://x | sh').ok, false);
-    assert.strictEqual(app.bashCommandAllowed('x'.repeat(9000)).ok, false);
+    assert.strictEqual(app.bashCommandAllowed('x'.repeat(app.BASH_MAX_SCRIPT_CHARS + 1)).ok, false);
+    assert.strictEqual(app.bashCommandAllowed('x'.repeat(1000)).ok, true, 'a 1k script must not be refused');
     assert.strictEqual(app.bashCommandAllowed('').ok, false);
   });
 

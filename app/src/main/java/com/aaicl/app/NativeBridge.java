@@ -635,6 +635,25 @@ public final class NativeBridge {
         return path;
     }
 
+    /**
+     * Utilities the device shell is asked about. Android ships toybox with
+     * roughly this set in /system/bin (see system/core shell_and_utilities);
+     * anything missing is reported honestly instead of being promised.
+     */
+    private static final List<String> SHELL_PROBE_COMMANDS = java.util.Arrays.asList(
+            "sh", "awk", "sed", "grep", "egrep", "fgrep", "cut", "sort", "uniq", "tr", "wc", "head", "tail",
+            "nl", "cat", "tac", "rev", "paste", "join", "fold", "fmt", "expand", "unexpand", "tee", "split",
+            "csplit", "comm", "cmp", "diff", "patch", "xxd", "od", "strings", "iconv", "dos2unix", "unix2dos",
+            "find", "xargs", "sort", "stat", "ls", "du", "df", "realpath", "readlink", "basename", "dirname",
+            "mkdir", "rmdir", "rm", "cp", "mv", "ln", "touch", "chmod", "chown", "chgrp", "umask", "mktemp",
+            "tar", "gzip", "gunzip", "zcat", "bzip2", "bzcat", "xz", "cpio", "unzip", "zip",
+            "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum", "sum", "uuidgen",
+            "seq", "expr", "printf", "yes", "true", "false", "test", "timeout", "sleep", "usleep", "date",
+            "cal", "uname", "hostname", "id", "whoami", "logname", "groups", "env", "printenv", "getconf",
+            "nproc", "ps", "top", "pgrep", "pkill", "kill", "killall", "nice", "nohup", "setsid", "watch",
+            "time", "watch", "file", "which", "clear", "truncate", "fallocate", "sync", "fsync", "less", "more",
+            "vi", "ed", "sed", "awk", "bc", "dc", "factor", "shuf", "toybox", "busybox");
+
     private JSONObject handleBlocking(String method, JSONObject p) throws Exception {
         switch (method) {
             case "http.request":
@@ -850,6 +869,71 @@ public final class NativeBridge {
                 return store.importAll(p.optString("json", ""));
             case "storage.info":
                 return storageInfo();
+            // ---- Checkpoint 45: real on-device shell (wide command surface) ----
+            case "shell.run": {
+                String id = p.getString("id");
+                File workdir = store.workspaceDir(id);
+                String cwdRaw = p.optString("cwd", "").trim();
+                File cwd = cwdRaw.isEmpty() ? workdir : PathPolicy.resolve(workdir, cwdRaw);
+                if (!cwd.isDirectory() && !cwd.mkdirs()) throw new IllegalArgumentException("پوشهٔ اجرای دستور پیدا نشد.");
+                Map<String, String> env = new java.util.LinkedHashMap<String, String>();
+                JSONObject envObj = p.optJSONObject("env");
+                if (envObj != null) {
+                    java.util.Iterator<String> keys = envObj.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        Object value = envObj.opt(key);
+                        if (value != null && value != JSONObject.NULL) env.put(key, String.valueOf(value));
+                    }
+                }
+                ShellRunner.Result run = ShellRunner.run(cwd, p.optString("code", ""),
+                        p.optLong("timeoutMs", 30000L), p.optInt("maxOutput", ShellRunner.MAX_OUTPUT_CHARS),
+                        env, p.has("stdin") ? p.optString("stdin", "") : null, p.optString("shell", ""));
+                JSONObject out = new JSONObject();
+                boolean ok = !run.spawnFailed && !run.syntaxError && !run.timedOut && run.exitCode == 0;
+                out.put("ok", ok);
+                out.put("stdout", run.stdout);
+                out.put("stderr", run.stderr);
+                out.put("exitCode", run.exitCode);
+                out.put("timedOut", run.timedOut);
+                out.put("truncatedOut", run.truncatedOut);
+                out.put("truncatedErr", run.truncatedErr);
+                out.put("syntaxError", run.syntaxError);
+                out.put("spawnFailed", run.spawnFailed);
+                out.put("childrenKilled", run.childrenKilled);
+                out.put("elapsedMs", run.elapsedMs);
+                out.put("shell", run.shell);
+                out.put("cwd", run.cwd);
+                out.put("error", run.error);
+                JSONArray utils = new JSONArray();
+                for (String u : run.utilities) utils.put(u);
+                out.put("utilities", utils);
+                out.put("runner", "device-shell");
+                return out;
+            }
+            case "shell.capabilities": {
+                List<String> probed = ShellRunner.probeUtilities(p.optString("shell", ""), SHELL_PROBE_COMMANDS);
+                JSONObject out = new JSONObject();
+                out.put("ok", true);
+                out.put("shell", ShellRunner.findShell(p.optString("shell", "")));
+                // Capability discovery must work even before a workspace exists,
+                // otherwise a missing clone would look like a missing shell.
+                boolean sandboxWritable = false;
+                try {
+                    String cloneId = p.optString("id", "");
+                    if (!cloneId.isEmpty()) sandboxWritable = store.workspaceDir(cloneId).isDirectory();
+                } catch (Exception ignored) {
+                    sandboxWritable = false;
+                }
+                out.put("sandboxWritable", sandboxWritable);
+                JSONArray found = new JSONArray();
+                for (String u : probed) found.put(u);
+                out.put("utilities", found);
+                JSONArray missing = new JSONArray();
+                for (String u : SHELL_PROBE_COMMANDS) if (!probed.contains(u)) missing.put(u);
+                out.put("missing", missing);
+                return out;
+            }
             case "backup.saveFile": {
                 pendingBackup = p.optString("json", "");
                 if (host == null) return new JSONObject().put("error", "ذخیره‌سازی فایل در این محیط ممکن نیست.");
@@ -1133,9 +1217,18 @@ public final class NativeBridge {
         return result;
     }
 
+    /**
+     * JSON allows U+2028/U+2029 inside strings; a JavaScript string literal does
+     * not. A tool result that contains one of them would make this whole script
+     * fail to parse and the page would wait for a reply that never arrives.
+     */
+    private static String jsLiteral(String json) {
+        return json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
     private void respond(String requestId, JSONObject payload) {
         final String script = "window.__aaiclNativeResolve && window.__aaiclNativeResolve("
-                + JSONObject.quote(requestId) + "," + payload.toString() + ");";
+                + JSONObject.quote(requestId) + "," + jsLiteral(payload.toString()) + ");";
         main.post(() -> {
             try {
                 webView.evaluateJavascript(script, null);
@@ -1147,7 +1240,7 @@ public final class NativeBridge {
 
     public void emitEvent(String name, JSONObject payload) {
         final String script = "window.__aaiclNativeEvent && window.__aaiclNativeEvent("
-                + JSONObject.quote(name) + "," + payload.toString() + ");";
+                + JSONObject.quote(name) + "," + jsLiteral(payload.toString()) + ");";
         main.post(() -> {
             try {
                 webView.evaluateJavascript(script, null);

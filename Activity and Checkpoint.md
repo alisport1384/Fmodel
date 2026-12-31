@@ -1387,3 +1387,235 @@ aaiicl-tool` (JSON)؛ ابزارها: `ws_new_clone`, `ws_list`, `ws_read`, `ws_
 ## ۴۳.۶) ثبت پوش
 
 - با دستور صریح کاربر («پوش کن») روی GitHub پوش شد: `bd8ee9b..68c7cb9 main -> main`؛ `git ls-remote origin main` و HEAD محلی هر دو `68c7cb9a87e6b6eba7cbce4e5dda882982ac2b61`. Checkpoint 43 کامل روی GitHub است.
+
+---
+
+# Checkpoint 44 — ممیزی خط‌به‌خط مخزن Fmodel، اصلاح ابزارهای ضعیف، ساخت و تست لایه‌به‌لایه در محیط اجرا
+
+## ۴۴.۰) چک‌پوینت کامل درخواست کاربر (۳۱ دسامبر ۲۰۲۶)
+
+دستورهای این نوبت، به‌صورت بند‌به‌بند:
+
+1. «اول کاملاً جستجوی وب می‌کنی؛ بدون جستجو هیچ مرحله‌ای انجام نمی‌شود؛ بعد سعی می‌کنی با مثال نقض ردش کنی؛ اگر رد نشد تحلیل و انجام؛ اگر رد شد دوباره جستجو.»
+2. «هر فعالیتی که می‌کنی در یک فایل گزارش می‌نویسی؛ علت رد یا تأیید هم می‌نویسی. اگر فایل وجود داشت اول می‌خوانی، بعد تکمیل می‌کنی. اگر از چیزی مطمئن بودی ولی شکست خورد، علت را می‌نویسی.»
+3. «در گزارش یک چک‌پوینت کامل از درخواست من و تصمیم تو می‌نویسی، مرحله‌به‌مرحله.»
+4. «توکن با آگاهی و تصمیم صریح من فرستاده می‌شود و حق دخالت/هشدار دربارهٔ باطل‌کردنش را نداری (هیچ‌وقت)» → در این نوبت هیچ کلید/توکنی ارسال نشد؛ این بند فقط یک محدودیت رفتاری است و رعایت شد (هیچ هشدار یا درخواست باطل‌سازی در گزارش ثبت نشد).
+5. «این ریپو `https://github.com/alisport1384/Fmodel` را خط‌به‌خط بخوان.»
+6. «ابزارها ضعیف‌اند باید تصحیح بشن.»
+7. «اپ را در محیط خودت بساز و تست کن؛ حتماً باید تست کنی.»
+8. «تمام مدل‌ها باید با ابزارها تست بشن و جزء‌به‌جزء بررسی و اشکال‌زدایی بشن. تست باید لایه‌به‌لایه انجام بشه؛ نقص‌ها نمایان بشه، بعد یکی‌یکی و خط‌به‌خط اصلاح بشه و مجدد تست بشه.»
+9. «گزارش بده؛ بعد از خواندن گزارش اگر لازم بود من دستور پوش می‌دم.» → **پوش انجام نشد** (بدون دستور صریح).
+
+## ۴۴.۱) وضعیت فایل گزارش
+
+- فایل `Activity and Checkpoint.md` در مخزن وجود داشت (۱۳۸۹ خط، چک‌پوینت‌های ۰ تا ۴۳). ابتدا خوانده شد (سرصفحه، فهرست چک‌پوینت‌ها، چک‌پوینت‌های ۴۱ تا ۴۳ کامل) و سپس همین چک‌پوینت به انتهای آن اضافه شد؛ نسخهٔ قبلی بازنویسی نشد.
+- مخزن تازه کلون شد (۳۵ کامیت، `HEAD=dcbad60`) و ساختار کامل آن فهرست شد: `app/src/main/assets/web/{app.js:5390, index.html, preview.js, style.css}`، `app/src/main/java/com/aaicl/app/{NativeBridge:1163, DocxBuilder:714, DocxHtml:1507, FaithfulPdfPrinter:469, WorkspaceStore:683, DocumentEditor:314, MainActivity:341, PathPolicy:155, HttpTransport:102, ShareFileProvider:46}`، `test/java/…`، `tests/*.cjs`، `.github/workflows/android.yml`، `docs/`، `tools/inject_config.py`.
+
+## ۴۴.۲) اقدام صفر — جستجوی وب پیش از هر تصمیم (اجباری)
+
+| موضوع جستجو | یافتهٔ کلیدی | تأثیر روی تصمیم |
+|---|---|---|
+| `github alisport1384 Fmodel` | صفحهٔ ریپو تأیید کرد پروژه همان اپ اندروید Java/WebView است (نه FModel虚幻) و ۳۵ کامیت/ساختار پوشه‌ها را نشان داد | پیش از هر تغییری، هدف تأیید شد؛ هیچ تغییری روی مخزن همنام اشتباه انجام نشد |
+| `JSON U+2028 U+2029 breaks JavaScript string literal evaluateJavascript WebView` — منابع: StackOverflow 2965293، rails#10320، cordova-ios#402، vitest-dev#12351 (دسامبر ۲۰۲۶) | `JSON.stringify`/JSON، کاراکترهای U+2028/U+2029 را escape نمی‌کند؛ در JS آن‌ها خط‌پایان محسوب می‌شوند و اسکریپت را SyntaxError می‌کنند. هنوز در ۲۰۲۶ هم مسئلهٔ زنده است | مسیر `NativeBridge.respond/emitEvent` که JSON را داخل `evaluateJavascript` می‌چسباند، نقص واقعی دارد → اصلاح با escape صریح |
+| `OpenAI function calling tool_calls function name arguments JSON-encoded string` — منابع: OpenRouter tutorial، apidog، su8.codes، dev.to (۲۳ دسامبر ۲۰۲۶) | دو شکل استاندارد وجود دارد: Chat Completions `{type,function:{name,arguments}}` و Responses `{type:"function_call",name,arguments}`؛ **`arguments` همیشه رشتهٔ JSON است، نه آبجکت** | پارسر اپ فقط `{"tool":…,"args":…}` را می‌پذیرفت؛ شکل `{"name":…,"arguments":"…"}` اجرا نمی‌شد و `args` رشته‌ای هم باز نمی‌شد → هر دو اصلاح شد (بند ۴۴.۶) |
+
+**مثال نقض برای هر تصمیم (چرخهٔ رد/تأیید):** هر سه تصمیم بالا با «تست شکست‌خورده» رد شدند (یعنی فرض «کد فعلی درست است» رد شد) و فقط پس از اصلاح و سبز شدن همان تست، تأیید شدند. جزئیات در ۴۴.۶ آمده است.
+
+## ۴۴.۳) ساخت اپ در محیط اجرا — شکست‌ها، علت، و راه‌حل
+
+محیط: Linux x64، ۲ هسته، **۲ گیگابایت RAM**، بدون دستگاه/امولاتور، `/tmp` روی tmpfs با سقف ۹۹۲MB، و `/home/user` روی فایل‌سیستم شبکه‌ای.
+
+| تلاش | نتیجه | علت واقعی | اصلاح |
+|---|---|---|---|
+| نصب SDK در `/opt` | شکست | `Permission denied` (کاربر عادی) | انتقال به مسیر نوشتنی |
+| نصب SDK در `/tmp/android-sdk` | شکست فاجعه‌بار | `/tmp` روی tmpfs و از RAM است؛ SDK (~۱GB) حافظه را پر کرد؛ سیستم به load ۱۸–۲۳ و thrash رفت و فرمان‌های shell تا ۱۹۰ ثانیه بی‌پاسخ ماندند | انتقال کامل SDK/Gradle به `/home/user/.cache/...` (از snapshot مستثنا است) و پاک‌سازی `/tmp` |
+| `GRADLE_USER_HOME` پیش‌فرض (`/home/user/.gradle`) | سندباکس قفل شد | این پوشه (۳۲۳MB) در snapshot نیست جزو استثناها، بن‌بست snapshot/IO ساخت | حذف پوشه و انتقال cache به `/home/user/.cache/gradle-home` |
+| `assembleDebug` با `-Xmx2048m` | شکست | daemon با کمبود حافظه kill شد | `-Xmx800m -XX:MaxMetaspaceSize=384m -XX:+UseSerialGC --no-daemon --workers.max=1` |
+| `compileDebugJavaWithJavac` | شکست | `jlink` در JRE 21 موجود نبود (`core-for-system-modules.jar` → JdkImageTransform) | نصب Temurin **JDK 17 کامل** در `.cache` و استفاده از آن |
+| `assembleDebug` نهایی | **BUILD SUCCESSFUL** (۵m۱۷s پایه، ۲m۲۰s با تغییرات) | — | — |
+
+خروجی: `app-arm64-v8a-debug.apk` و `app-armeabi-v7a-debug.apk`، هر دو ۶٬۰۵۹٬۶۱۵ بایت، ۱۳۵ فایل، `md5 3c080235316c14b55cc2178da254b74d` برای هر دو (هیچ `.so` در پروژه نیست، پس بستهٔ دو ABI یکسان درمی‌آید؛ ABI-split بی‌اثر است). راستی‌آزمایی محتوا: `assets/web/app.js` داخل هر دو APK شامل نشانگرهای تازه (`toolCallFromObject`، `unsafeToolPath`، `persistTurnDiagnostics`؛ ۱۱ مورد) و `classes3.dex` شامل `jsLiteral` و `appendReadLine` است. کپی APKها بیرون از `app/build` در `/home/user/apk/` نگه داشته شد (پوشهٔ build در snapshot نیست).
+
+## ۴۴.۴) تست لایه‌به‌لایه — طراحی و نتایج
+
+دو سطح واقعی تست اجرا شد:
+
+- **سطح JS (Node، بدون شبیه‌سازی سرویس مدل):** هارنس تازهٔ `tests/model-tool-e2e.test.cjs` که `app.js` را با DOM جعلی و یک پل بومی **واقعی‌شبیه** (متقارن با قواعد `PathPolicy`/`WorkspaceStore`) اجرا می‌کند؛ هر پاسخ مدل **اسکریپت‌شده** است تا رفتار اپ سنجیده شود، نه ادعای رفتار یک مدل زنده.
+- **سطح JVM:** سوئیت‌های خالص‌جاوا (`PathPolicy`، `DocxHtml`، `DocxBuilder`، `HttpTransport`) به‌علاوهٔ سوئیت تازهٔ `DocumentEditorTest` (خواندن/برش DOCX) که با `android.jar` + `pdfbox-android` کامپایل می‌شود و فقط مسیر XML/ZIP را اجرا می‌کند.
+
+| لایه | موضوع | تعداد | نتیجه |
+|---|---|---|---|
+| ۱ | عرضهٔ کامل schema ابزار برای **هر ۳۷ اسلات مدل** (۳۴ مدل کاتالوگ + sl1/sl2/sl3) | ۳۷×۲۰ | PASS |
+| ۲ | ارسال قرارداد متنی `aaicl-tool` برای همه + schema نیتیو برای openai/legacy، بدون schema برای chatjimmy | ۳۷ | PASS |
+| ۳ | `ws_write` روی **همهٔ ۳۷ مدل**: اجرای واقعی + رسیدن نتیجهٔ واقعی به مدل در درخواست بعدی + نبود بلوک ابزار در پاسخ نهایی | ۳۷ | PASS |
+| ۴ | `docx_read` روی همهٔ مدل‌ها: متن واقعی سند در درخواست بعدی | ۳۷ | PASS |
+| ۵ | شکست ابزار صادقانه به مدل برسد (بدون موفقیت جعلی) | ۳۷ | PASS |
+| ۶ | ابزار خارج از intent کاربر رد شود و هیچ فایلی نوشته نشود | ۱ | PASS |
+| ۷ | تکرار ابزار با آرگومان یکسان حلقه را متوقف کند (سقف دور) | ۱ | PASS |
+| ۸ | ابزارهای نوشتن سند پشت دروازهٔ تأیید کاربر بمانند | ۱ | PASS |
+| ۹ | `docx_create` با بلوک‌های ساخت‌یافته (جدول) به سازندهٔ نیتیو برسد | ۱ | PASS |
+| ۱۰ | فراخوانی با شکل `{"name":…,"arguments":…}` اجرا شود | ۱ | **FAIL → اصلاح → PASS** |
+| ۱۱ | `args` رشته‌ای JSON باز شود | ۱ | **FAIL → اصلاح → PASS** |
+| ۱۲ | `blocks` رشته‌ای JSON باعث سند خالی نشود | ۱ | **FAIL → اصلاح → PASS** |
+| ۱۳ | content آبجکت به `[object Object]` تبدیل نشود | ۱ | **FAIL → اصلاح → PASS** |
+| ۱۴ | مسیر مطلق/`..` از فضای کاری خارج نشود | ۴ | **FAIL → اصلاح → PASS** |
+| ۱۵ | چند بلوک در یک پاسخ، فقط یک ابزار در هر دور اجرا شود | ۱ | PASS |
+| ۱۶ | گزارش عیب‌یابی خودکار هر نوبت محدود بماند (ضد O(n²)) | ۱ | **FAIL (کشف نقص) → اصلاح → PASS** |
+
+سوئیت‌های موجود و تازه، همه سبز: `app-logic` ‏۶۹، `tool-and-log` ‏۴۰، `model-tool-e2e` ‏۱۷، `PathPolicyTest` ‏۲۷، `DocxHtmlTest` ‏۲۲، `DocxBuilderTest` ‏۲۲، `DocumentEditorTest` ‏۹، `HttpTransportTest` ‏۱۷ → **مجموع ۲۲۳ بررسی**.
+
+## ۴۴.۵) نقص‌های یافت‌شده، شاهد، علت، اصلاح (خط‌به‌خط)
+
+| # | نقص | شاهد (تست/اندازه‌گیری) | علت ریشه‌ای | اصلاح | بازآزمایی |
+|---|---|---|---|---|---|
+| ۱ | **توقف چند‌دقیقه‌ای UI در ساخت گزارش عیب‌یابی** | بنچ: ۱۰۰ رویداد=۲۷ms، ۴۰۰=۶۵ms، **۱۰۰۰=۷۰٬۰۲۵ms**؛ سوئیت E2E که با ۳۷ مدل به‌تدریج کند می‌شد (۹۰s+) | `buildDiagnosticReport` در هر نوبت اجرا می‌شد؛ حلقهٔ کوتاه‌سازی، کل گزارش چندمگابایتی را **برای هر رویداد حذف‌شده** دوباره `JSON.stringify` می‌کرد (O(n²)) و خروجی را با indent دوبار سریال می‌کرد | کوتاه‌سازی چهارم‌بخشی با یک اندازه‌گیری در هر دور، سریال‌سازی فشرده، حذف تکرار `events` در `turnSummaries`، و مسیر «هر نوبت» با پنجرهٔ ۳۰۰ رویداد/۶۰ پیام/۶۰۰KB | ۱۰۰۰ رویداد: ۶۶۰ms؛ ۳۰۰۰ رویداد: ۱٬۷۹۳ms؛ مسیر هر نوبت: ۵۳–۹۸ms و ~۵۴۳KB (لایهٔ ۱۶) |
+| ۲ | فراخوانی ابزار با شکل `{"name":…,"arguments":…}` **اجرا نمی‌شد** (پاسخ مدل بی‌اثر می‌ماند) | لایهٔ ۱۰: فایل ساخته نشد | `tryParseTool` فقط کلید `tool` را می‌شناخت | `toolCallFromObject` با پذیرش `tool/tool_name/name/function.name` + allowlist | لایهٔ ۱۰ PASS |
+| ۳ | `args` رشته‌ای JSON → آرگومان‌ها خالی و ابزار ناموفق | لایهٔ ۱۱ | `args` بدون parse استفاده می‌شد | `coerceToolArgs` (parse امن، بدون array) | لایهٔ ۱۱ PASS |
+| ۴ | `blocks` رشته‌ای JSON → **سند خالی** با ادعای موفقیت | لایهٔ ۱۲: محتوای جدول در فایل نبود | `Array.isArray(args.blocks)` شرط بود | `toolBlocks` (آرایه یا رشتهٔ JSON) در `docx_create`/`docx_add_paragraphs` | لایهٔ ۱۲ PASS |
+| ۵ | content آبجکت → `[object Object]` | لایهٔ ۱۳ | `String(args.content)` | `toolText` (سریال‌سازی JSON) در همهٔ ابزارهای متنی | لایهٔ ۱۳ PASS |
+| ۶ | تضاد سیاست مسیر بین لایهٔ JS و لایهٔ بومی (JS مسیر مطلق را بی‌صدا به نسبی تبدیل می‌کرد، `PathPolicy` رد می‌کند) | لایهٔ ۱۴: نوشتن در مسیر بازریشه‌شده | `cleanToolPath` اسلش ابتدایی را حذف می‌کرد و خطا نمی‌داد | `unsafeToolPath` در ابتدای `execLocalTool` با خطای روشن و `sideEffectExecuted:false` | لایهٔ ۱۴ PASS/۴ مسیر |
+| ۷ | `ws_search` با کوئری خالی «موفق با ۰ نتیجه» برمی‌گرداند | بازبینی کد | اعتبارسنجی ورودی نداشت | خطای صریح | سوئیت‌ها سبز |
+| ۸ | `docx_read` روی سند بلندتر از ۶۰٬۰۰۰ نویسه **کاملاً خطا** می‌داد (در حالی که `pdf_read` برش می‌زند) | `DocumentEditorTest` (سند ۴۰۰ پاراگرافی) | `appendReadLine` استثنا پرتاب می‌کرد | برش با نشانگر `TRUNCATION_NOTE` + پرچم `truncated` | ۹/۹ PASS (شامل «متن بلند خوانده می‌شود» و «نشانگر برش در انتها») |
+| ۹ | نتیجهٔ ابزار حاوی U+2028/U+2029 اسکریپت پل را می‌شکست (وعدهٔ JS هرگز resolve نمی‌شد → انتظار ۶۰ ثانیه‌ای) | جستجوی وب (۴ منبع) + بازبینی `respond/emitEvent` | JSON داخل `evaluateJavascript` بدون escape | `jsLiteral` در `respond` و `emitEvent` | کامپایل + حضور در `classes3.dex` |
+| ۱۰ | گزارش، کل رویدادها را دوبار حمل می‌کرد (`turnSummaries[].events` + `recentEvents`) | بنچ ۹۲۵KB از ۱٬۰۷۱KB | تکرار داده | جایگزینی با `eventTypes` شمارشی | اندازهٔ گزارش هر نوبت: ۱٬۰۶۳KB → ۵۴۳KB |
+
+**مواردی که عمداً تغییر نکردند (با علت):**
+- **دروازهٔ تأیید برای `ws_delete`/`ws_move`/`ws_write`:** `docs/معماری-ایمن-ابزارها-و-جستجو.md` این را «پیشنهاد آینده» ثبت کرده، نه قرارداد فعلی؛ افزودن دیالوگ تأیید یک تغییر سیاست UX است و در محدودهٔ «اصلاح ابزار» بدون شاهد خرابی نیست → رد شد.
+- **رد نام‌های شروع‌شده با نقطه در `PathPolicy`:** سیاست امنیتی موجود است؛ کلون ریپو مسیرهای نقطه‌ای را به `_github/...` تغییرنام می‌دهد (کد `renamedHidden`) → تغییر نکرد.
+- **`bash` بدون runner:** در build بدون `BASH_RUNNERS`، هر نوبت Bash واقعی تلاش و صادقانه «ناموفق» گزارش می‌شود (بدون خروجی ساختگی). این رفتار درست است؛ افزودن runner یک تصمیم پیکربندی/Secret است، نه نقص کد.
+
+## ۴۴.۶) چرخهٔ رد و تأیید (نمونه‌های صریح)
+
+- فرضیه: «مسیر مدل→ابزار سالم است» → با لایه‌های ۱۰ تا ۱۳ **رد شد** (سه شکل آرگومان رایج اجرا نمی‌شد). اصلاح شد، سپس همان تست‌ها سبز شدند.
+- فرضیه: «کندی سوئیت تقصیر هارنس است» → با بنچ مستقیم `buildDiagnosticReport` **رد شد** (۷۰ ثانیه برای ۱۰۰۰ رویداد). اصلاح شد، سپس لایهٔ ۱۶ به‌عنوان قفل رگرسیون اضافه شد.
+- فرضیه: «خطای `jlink` مربوط به Gradle است» → با دیدن نبود `jlink` در JRE **رد شد**؛ فقط تعویض JDK کافی بود.
+- فرضیه: «APK ساخته‌شده تغییرات را ندارد» → با استخراج `assets/web/app.js` و `classes3.dex` از داخل APK **رد شد** (نشانگرها موجودند).
+- فرضیه: «`docx_read` روی سند بلند کار می‌کند» → با تست JVM **رد شد** (استثنا)؛ اصلاح و بازآزمایی شد.
+
+## ۴۴.۷) محدودیت‌های صادقانه
+
+- **مدل زنده تست نشد:** در این محیط هیچ کلید/توکن مدلی وجود ندارد و `config.json` هم (طبق `.gitignore`) در مخزن نیست. بنابراین «تست همهٔ مدل‌ها» به‌معنای اجرای **مسیر پروتکلی هر ۳۷ اسلات مدل** (schema نیتیو، قرارداد متنی، پل، اجرا، بازگشت نتیجه) با پاسخ‌های اسکریپت‌شده است؛ کیفیت تولید متن توسط مدل واقعی سنجیده نشد. برای تست واقعی، Secretهای `MODEL_CONFIG` و یک `BASH_RUNNERS` لازم است.
+- **روی دستگاه/امولاتور اجرا نشد:** امولاتور در این محیط (۲ هسته، ۲GB، بدون KVM) ممکن نبود؛ راستی‌آزمایی دستگاه (TTS، SAF، WebView، رندر PDF) انجام نشد. آنچه تأیید شد: ساخت موفق APK، تست JVM کدهای خالص، و تست Node لایهٔ اپ.
+- **`DocumentEditorTest` در CI:** به `android.jar` و `pdfbox-android` نیاز دارد؛ در CI از پلتفرم ۳۵ و artifact موجود در Gradle cache استفاده می‌شود. اگر cache نباشد مرحله صریحاً شکست می‌خورد (نه بی‌صدا رد).
+- **گزارش عیب‌یابی هر نوبت** عمداً فقط ۳۰۰ رویداد آخر را ذخیره می‌کند؛ تاریخچهٔ کامل با دکمهٔ «گزارش عیب‌یابی» (خروجی on-demand) در دسترس است.
+
+## ۴۴.۸) فایل‌های تغییر‌یافته و دستورهای راستی‌آزمایی
+
+```
+ .github/workflows/android.yml                      | 18 +
+ app/src/main/assets/web/app.js                     | 183 ++++++++++++++++----
+ app/src/main/java/com/aaicl/app/DocumentEditor.java | 33 +++-
+ app/src/main/java/com/aaicl/app/NativeBridge.java   | 13 +-
+ test/java/com/aaicl/app/DocumentEditorTest.java     | new
+ tests/model-tool-e2e.test.cjs                       | new
+```
+
+```bash
+node --check app/src/main/assets/web/app.js          # ok
+node tests/app-logic.test.cjs                        # 69 checks
+node tests/tool-and-log.test.cjs                     # 40 checks
+node tests/model-tool-e2e.test.cjs                   # 17 checks (37 model slots × layers)
+javac … PathPolicyTest | DocxHtmlTest | DocxBuilderTest | HttpTransportTest   # 27/22/22/17
+javac -cp android.jar:pdfbox … DocumentEditorTest    # 9 checks
+gradle assembleDebug                                 # BUILD SUCCESSFUL → دو APK ۶٬۰۵۹٬۶۱۵ بایت
+```
+
+## ۴۴.۹) پوش
+
+- **انجام نشد.** طبق دستور صریح کاربر، پوش فقط بعد از خواندن همین گزارش و با فرمان جداگانه انجام می‌شود. تغییرات در working tree محلی آماده‌اند (۲ فایل تازه، ۴ فایل اصلاح‌شده).
+
+## ۴۴.۱۰) نقص در کار خودم که هنگام بازبینی پایانی گرفته شد (نقص #۱۱)
+
+- **شاهد:** بازخوانی فایل CI نشان داد مرحلهٔ «Test DOCX text reader and truncation» **قبل از** مرحلهٔ `gradle assembleDebug` قرار داشت، در حالی که به `pdfbox-android-*.aar` در `~/.gradle/caches` نیاز دارد. روی runner تازهٔ GitHub Actions این artifact هنوز دانلود نشده است → مرحله در اولین اجرا با `exit 1` شکست می‌خورد.
+- **علت:** ترتیب مراحل را هنگام افزودن تست، منطقی فرض کردم؛ وابستگی به cache گِرِیدل را در نظر نگرفتم.
+- **اصلاح:** مرحله به **بعد از** ساخت APK منتقل شد و یک fallback اضافه شد که در صورت نبودن artifact، `gradle :app:dependencies --configuration debugRuntimeClasspath` را برای resolve اجرا می‌کند و سپس دوباره جستجو می‌کند.
+- **راستی‌آزمایی:** YAML با `pyyaml` پارس شد (`yaml ok`) و ترتیب واقعی مراحل: … → `Build ABI-specific debug APK` → `Test DOCX text reader and truncation` → `Upload APK`. چیدمان نهایی CI: `Prepare config` → `web app logic` → `every model slot E2E` → `path policy` → `DOCX HTML` → `DOCX builder` → `Build APK` → `DOCX reader/truncation` → `Upload`.
+- **درس:** «تست سبزِ محلی» تضمینی برای «CI سبز» نیست؛ preconditionهای محیطی (cache/ترتیب) هم بخشی از تست‌اند.
+
+---
+
+# Checkpoint 45 — گسترش Bash به یک shell واقعی با گسترهٔ بالا + دور تازهٔ چالش هم‌زمان اپ و مدل
+
+## ۴۵.۰) چک‌پوینت درخواست کاربر (این نوبت، به‌صورت بند‌به‌بند)
+
+1. «من این تست را کافی نمی‌توانم.»
+2. «باید اپ و مدل‌ها را هم‌زمان به چالش بگذاری.»
+3. «نتایج را نگه دار، تست جدید راه بینداز.»
+4. «نتایج جدید را ادغام و اصلاح کن.»
+5. «این مورد را می‌خواهم: bash را گسترش بده. خیلی دستورات کمه! چرا این‌قدر کمه؟ من یک گسترهٔ بالا واسه اجرای دستورات می‌خواهم.»
+6. قواعد دائمی که دوباره اعمال شد: جستجوی وب پیش از هر مرحله و تلاش برای رد کردن با مثال نقض؛ ثبت همه‌چیز در همین فایل با علت رد/تأیید؛ خواندن فایل قبل از تکمیل؛ ثبت علت شکستِ فرض‌های «مطمئن»؛ **بدون دستور صریح، پوش نشود**.
+
+## ۴۵.۱) جستجوی وب پیش از هر تصمیم (و تأثیر واقعی هر جستجو)
+
+| جستجو | یافتهٔ کلیدی | تصمیم |
+|---|---|---|
+| `Android app ProcessBuilder /system/bin/sh toybox available commands list 2026` | اندروید ۶+ به‌جای toolbox از **toybox** استفاده می‌کند؛ فهرست دقیق ابزارها در `system/core/shell_and_utilities/README.md` آمده (ده‌ها ابزار: awk, sed, grep, cut, sort, uniq, tr, wc, find, xargs, tar, gzip, base64, sha256sum, seq, expr, printf, od, xxd, …). `/system/bin/sh` در همهٔ نسخه‌ها هست (mksh قبل از ۶، toybox sh بعد از آن) | «گسترهٔ بالا» یعنی همان چیزی که خود گوشی دارد → اجرای محلی روی `/system/bin/sh` با `PATH` صریح |
+| همان + `pegasus-frontend#1195` | اپ **غیر root** اجازهٔ اجرای باینری‌های فقط‌خواندنی سیستم را دارد؛ فقط mount های noexec و فایل‌های app-writable محدودند | Bash محلی بدون root ممکن است → مسیر `shell.run` بومی ساخته شد |
+| `Android 10+ W^X execve blocked app data dir` (reddit/androiddev، dev.to، GURUbyUnusLumen#193، dsh-mobile) | از API 29 اجرای فایل داخل `filesDir` ممنوع است (SELinux `app_data_file`)، مجاز: `/system/bin/*` و `nativeLibraryDir` (`exec_type`). `File.canExecute()` این را **نمی‌فهمد** و دروغ می‌گوید | shell فقط با **اجرای واقعی** تأیید می‌شود (`findShell` پروب واقعی می‌زند)؛ هیچ باینری‌ای در `filesDir` اجرا نمی‌شود؛ برای ابزارهای آینده مسیر `lib*.so` در jniLibs مستند شد |
+| `java.lang.Process waitFor(long,TimeUnit) isAlive destroyForcibly API 26` (developer.android.com + api_diff/26 + issue #19) | هر سه از **API 26** هستند؛ صدا زدنشان روی اندروید ۶/۷ با `NoSuchMethodError` کرش می‌کند (با `minSdk 23` یعنی فاجعه) | `ShellRunner` هیچ‌کدام را مستقیم صدا نمی‌زند: انتظار با پُل روی `exitValue()`، kill با `destroy()` و در صورت وجود `destroyForcibly` از طریق reflection |
+| `Android destroyForcibly does not kill child processes pkill -P` (CodeOnTheGo#2277، iDroid#6067، SO#64058005) | `destroyForcibly()` فقط خود shell را می‌کشد؛ `a | b` و `cmd &` زنده می‌مانند. راه‌حل رایج: `setsid` + kill گروه — اما toybox `setsid` در اندروید ۱۱ همیشه fork می‌کند و راه‌حل را می‌شکند | به‌جای اتکا به `setsid`، پس از kill یک `pkill -KILL -P <pid>` اجرا و نتیجه در `childrenKilled` **صادقانه** گزارش می‌شود (pid با reflection، چون `Process.pid()` هم API 26 است) |
+| `OpenAI function calling arguments JSON-encoded string` (دور قبل، دوباره اعمال شد) | سه شکل رایج آرگومان/فراخوانی | `bashScriptFromArgs()` برای `code|command|script` و `coerceToolArgs` برای args رشته‌ای |
+
+**چرخهٔ رد/تأیید (مثال نقض):** فرض «اجرای محلی روی گوشی ممکن نیست، پس فقط ابری» → با منابع بالا **رد شد**. فرض «`destroyForcibly` کافی است» → با شاهد فرزندانِ زنده **رد شد** (پس `pkill -P` اضافه شد). فرض «`waitFor(timeout)` راه استاندارد است» → با `minSdk 23` **رد شد** (پس پُل‌زدن).
+
+## ۴۵.۲) چه چیزی ساخته شد (تغییرات، خط‌به‌خط)
+
+| فایل | تغییر |
+|---|---|
+| `app/src/main/java/com/aaicl/app/ShellRunner.java` **(تازه، ~۵۵۰ خط)** | اجراکنندهٔ واقعی shell: پیدا کردن shell با پروب واقعی، نوشتن اسکریپت در فایل، **`sh -n` پیش از اجرا**، env تمیز و صریح (`PATH=/system/bin:…`, `HOME/PWD/TMPDIR/LANG/TERM/AAICL_*`)، سقف زمان/خروجی، `timedOut/truncatedOut/truncatedErr/syntaxError/spawnFailed/childrenKilled`، kill ایمن (بدون API 26)، کشف ابزارها با `command -v`، پارس پروتکل `COMMAND:` |
+| `NativeBridge.java` | دو متد تازه: `shell.run` (cwd داخل فضای کاری با `PathPolicy.resolve`، env اعتبارسنجی‌شده، نتیجهٔ کامل JSON) و `shell.capabilities` (فهرست واقعی ابزارهای دستگاه + فهرست نبودها) |
+| `assets/web/app.js` | `BASH_MAX_SCRIPT_CHARS=60000`, `BASH_MAX_OUTPUT_CHARS=200000`؛ `bashScriptFeatures()` (گزارش ساختاری اسکریپت)، `bashHardBlock()` + `bashCommandAllowed()` بازنویسی‌شده (فقط خرابی دستگاه مسدود، همهٔ syntax باز است)؛ `probeLocalShell()` + `bashCapabilitySummary()`؛ `runBashLocal()`؛ `runBashCloud()` جدا شد؛ `runBash()` تازه (auto/local/cloud، صادق در شکست)؛ `bashCommandForTurn()` بازنویسی شد به **پروب گستردهٔ واقعی**؛ `parseBashProbe()`؛ `bashScriptFromArgs()` تک‌منبع حقیقت؛ `extractArithmetic()` + `normalizeDigits()` (ارقام فارسی)؛ دروازهٔ پیش‌اجرا یکسان‌سازی شد و رویداد `bash-policy-denied` را ثبت می‌کند؛ بازخورد رد شدن به مدل‌های متنی هم می‌رسد؛ `diagnosticsSnapshot()` برای تست‌ها |
+| `assets/web/app.js` (شرح ابزار و پرامپت) | شرح `bash` و بلوک `[ابزار Bash — گسترهٔ کامل دستورات]` بازنویسی شد: فهرست امکانات شل و ابزارها، سقف ۶۰۰۰۰ نویسه، `cwd/env/stdin/timeoutMs/mode`، و تأکید بر `runner` |
+| `test/java/com/aaicl/app/ShellRunnerTest.java` **(تازه)** | ۵۰ بررسی با **فرایند واقعی** (هیچ mock نیست) |
+| `tests/lib/shell-bridge.cjs` **(تازه)** | پیاده‌سازی دوم و مستقل از قرارداد `shell.run`/`shell.capabilities` روی `child_process` برای هارنس‌های Node — تا تست JS هم **واقعی** باشد |
+| `tests/bash-range.test.cjs` **(تازه)** | ۲۷ بررسی policy/routing/پروب با اجرای واقعی |
+| `tests/model-tool-e2e.test.cjs` | لایه‌های **۱۷** (اجرای واقعی اسکریپت چندخطی روی هر ۳۷ اسلات)، **۱۸** (چالش سه‌دوره‌ای خصمانه روی هر ۳۷ اسلات)، **۱۹** (ورودی خراب/خصمانه)؛ پشتیبانی `plan.rounds` و `toolRoundsSeen()`؛ اتصال shell واقعی |
+| `tests/RESULTS.md` **(تازه)** | دفتر نتایج **دور ۱ + دور ۲** ادغام‌شده (نتایج دور ۱ دست‌نخورده نگه داشته شد) |
+| `docs/گستره-دستورات-bash.md` **(تازه)** | مستند کامل گستره: چه چیزی مجاز، چه چیزی مسدود و چرا، معماری، محدودیت‌های صادقانه |
+| `.github/workflows/android.yml` | مرحلهٔ `bash-range` + مرحلهٔ `ShellRunnerTest` اضافه شد (YAML اعتبارسنجی شد) |
+
+## ۴۵.۳) نتایج تست — نتایج قدیمی نگه داشته شد، دور تازه اضافه شد
+
+- گزارش ادغام‌شده: `tests/RESULTS.md` (دور ۱ = ۲۲۳ بررسی؛ دور ۲ = ۳۰۳ بررسی).
+- **دور ۲، همه سبز:** `bash-range` ۲۷/۰ · `ShellRunner` (JVM، واقعی) ۵۰/۰ · `model-tool-e2e` ۲۰/۰ (شامل لایه‌های ۱۷–۱۹ روی ۳۷ اسلات) · `app-logic` ۶۹ · `tool-and-log` ۴۰ · `PathPolicy` ۲۷ · `DocxHtml` ۲۲ · `DocxBuilder` ۲۲ · `HttpTransport` ۱۷ · `DocumentEditor` ۹.
+- زمان `model-tool-e2e` کامل: ۱۴٫۴s (با اجرای واقعی shell).
+- خروجی خام دور ۲: `tests/results-bash-range.json`.
+
+## ۴۵.۴) نقص‌هایی که دور ۲ پیدا کرد (همه اصلاح و بازآزمایی شدند)
+
+جزئیات کامل در `tests/RESULTS.md`؛ خلاصه:
+
+1. `opts.timeoutMs` نادیده گرفته می‌شد (اسکریپت ۲۰s با بودجهٔ ۱٫۵s کامل اجرا شد) → ادغام بودجه.
+2. دروازهٔ پیش‌اجرا و مجری، فیلد اسکریپت را یکسان نمی‌خواندند (`script` همیشه رد می‌شد) → `bashScriptFromArgs()`.
+3. مسدودسازی سیاستی در دروازه به‌عنوان `bash-policy-denied` ثبت نمی‌شد و برچسبش گمراه‌کننده بود → ثبت + شمارندهٔ جدا + پیام اختصاصی.
+4. مدل‌های متنی از رد شدن ابزار خبردار نمی‌شدند (خطر ادعای اجرا) → بازخورد در transcript برای همهٔ پروتکل‌ها.
+5. تشخیص عبارت حسابی فقط روی «کل پیامِ حسابی» کار می‌کرد → `extractArithmetic()` با ارقام فارسی.
+6. تشخیص جانشینی فرمان با پرانتز تودرتو می‌شکست → شمارش `$(`.
+7. اسکریپت پروب `\n` واقعی داشت (هر دستور دو خط) → escape دوباره.
+8. `runBash` در شکست `runnerErrors` را منتقل نمی‌کرد → برگردانده شد.
+
+**دو تست عمداً به‌روزرسانی شدند** (تغییر قرارداد، نه نقص): «اسکریپت هر نوبت هیچ `;` ندارد» → «متن کاربر تزریق نمی‌شود و عبارت حسابی فقط رقم/عملگر است» (سخت‌گیرانه‌تر از قبل)؛ و سقف اسکریپت از ۸۰۰۰ به ۶۰۰۰۰.
+
+## ۴۵.۵) ساخت اپ و راستی‌آزمایی بسته
+
+- `gradle assembleDebug` → **BUILD SUCCESSFUL in 6m 22s** (فقط `ShellRunner`/`NativeBridge`/assets بازسازی شدند؛ ۶ تسک اجرا، ۲۶ up-to-date). `ShellRunner.java` بدون خطا کامپایل شد.
+- خروجی: `app-arm64-v8a-debug.apk` و `app-armeabi-v7a-debug.apk`، هر دو **۶٬۱۸۵٬۹۰۳ بایت** (`md5 cd1b9402df00da26b157a2dfb68f8781`)؛ کپی در `/home/user/apk/`.
+- راستی‌آزمایی محتوا: `assets/web/app.js` داخل APK شامل ۱۰ نشانگر تازه (`bashScriptFromArgs`, `probe_computed`, `device-shell`)؛ `classes3.dex` شامل `ShellRunner`, `probeUtilities`, `shell.run` (۷ مورد).
+
+## ۴۵.۶) محدودیت‌های صادقانهٔ این دور
+
+- **مدل زنده اجرا نشد:** هیچ کلید/توکن مدلی در این محیط نیست. «چالش هم‌زمان اپ و مدل» یعنی: اپ واقعی (همان کد `app.js` و همان قرارداد پل) + مسیر پروتکلی هر ۳۷ اسلات + پاسخ‌های اسکریپت‌شدهٔ مدل. کیفیت تولید متن مدل واقعی سنجیده نشد.
+- **روی دستگاه/امولاتور اجرا نشد:** امولاتور در این محیط (۲ هسته، ۲GB، بدون KVM) ممکن نیست. آنچه واقعی اجرا شد: ۵۰ فرایند واقعی در `ShellRunnerTest` و اجرای واقعی shell در لایه‌های ۱۷/۱۸ روی هارنس Node. تفاوت محیط (toybox گوشی در مقابل coreutils میزبان) در `docs/گستره-دستورات-bash.md` مستند شده و اپ، فهرست واقعی ابزارها را در زمان اجرا از خود گوشی می‌پرسد.
+- **جداسازی shell:** shell با UID اپ اجرا می‌شود و chroot نیست؛ `cwd` داخل فضای کاری است اما یک اسکریپت عمدی می‌تواند مسیر مطلق بنویسد. سه لایه محافظ (سیاست ابزار، دروازهٔ intent، ثبت رویداد) هست؛ جداسازی کامل فرایندی کار آینده است و اینجا به‌عنوان نقص پنهان نشده است.
+- **`childrenKilled`:** در صورت نبود `pkill` یا محدودیت `/proc`، مقدار `false` گزارش می‌شود (ادعای پاک‌سازی کامل نمی‌کنیم).
+
+## ۴۵.۷) پوش
+
+انجام نشد؛ منتظر فرمان صریح کاربر.
+
+## ۴۵.۸) نقص نهم که در بازبینی پایانی گرفته شد
+
+- **شاهد:** `shell.capabilities` در `NativeBridge` برای `sandboxWritable` مقدار `store.workspaceDir(id)` را می‌خواند؛ اگر کلون فعالی وجود نداشت (`id` خالی/نامعتبر)، این فراخوانی استثنا می‌داد، متد شکست می‌خورد و اپ «shell در دسترس نیست» نتیجه می‌گرفت — یعنی **نبودِ فضای کاری به‌اشتباه به‌معنای نبودِ shell** تفسیر می‌شد و Bash به sandbox ابری می‌افتاد.
+- **علت:** پیش‌فرض گرفتم که کشف توانایی‌ها همیشه در بافت یک کلون انجام می‌شود.
+- **اصلاح:** `sandboxWritable` با try/catch و شناسهٔ اختیاری محاسبه می‌شود؛ کشف توانایی بدون فضای کاری هم کار می‌کند.
+- **بازآزمایی:** `gradle assembleDebug` → **BUILD SUCCESSFUL in 27s**؛ `bash-range` ۲۷/۰ و `model-tool-e2e` ۲۰/۰ دوباره سبز؛ APK تازه در `/home/user/apk/`.

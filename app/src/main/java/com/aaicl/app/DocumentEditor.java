@@ -45,6 +45,9 @@ public final class DocumentEditor {
     private static final int MAX_PDF_PAGES = 200;
     private DocumentEditor() {}
 
+    /** Marked end of a document that is longer than the tool cap. */
+    public static final String TRUNCATION_NOTE = "\n[متن سند در سقف " + MAX_TEXT_CHARS + " نویسه کوتاه شد؛ ادامهٔ سند خوانده نشد]";
+
     public static String readDocx(byte[] data) throws Exception {
         byte[] xml = zipEntry(data, "word/document.xml");
         if (xml == null) throw new IllegalArgumentException("ساختار فایل DOCX معتبر نیست.");
@@ -53,23 +56,34 @@ public final class DocumentEditor {
         // tab-joined line each so forms/tables stay readable for the model
         // and for the plain-text PDF route, instead of one cell per line.
         StringBuilder out = new StringBuilder();
+        boolean[] truncated = new boolean[] { false };
         Element body = firstBody(d);
         if (body != null) {
-            walkReading(body, out);
+            walkReading(body, out, truncated);
         } else {
             NodeList ps = d.getElementsByTagNameNS("*", "p");
-            for (int i = 0; i < ps.getLength(); i++) {
+            for (int i = 0; i < ps.getLength() && !truncated[0]; i++) {
                 String line = paragraphText((Element) ps.item(i));
-                if (!line.trim().isEmpty()) appendReadLine(out, line);
+                if (!line.trim().isEmpty()) appendReadLine(out, line, truncated);
             }
         }
+        // A long document must stay readable: pdf_read already truncates with a
+        // marker, so docx_read truncates as well instead of failing outright and
+        // leaving the model with no document text at all.
+        if (truncated[0]) out.append(TRUNCATION_NOTE);
         return out.toString();
     }
 
-    private static void appendReadLine(StringBuilder out, String line) {
+    private static void appendReadLine(StringBuilder out, String line, boolean[] truncated) {
+        if (truncated != null && truncated[0]) return;
         if (out.length() > 0) out.append('\n');
+        int room = MAX_TEXT_CHARS - out.length();
+        if (line.length() > room) {
+            if (room > 0) out.append(line, 0, room);
+            if (truncated != null) truncated[0] = true;
+            return;
+        }
         out.append(line);
-        if (out.length() > MAX_TEXT_CHARS) throw new IllegalArgumentException("متن سند برای ابزار مدل بیش از حد مجاز است.");
     }
 
     private static String readLocal(Node n) {
@@ -92,7 +106,8 @@ public final class DocumentEditor {
         return line.toString();
     }
 
-    private static void walkReading(Node node, StringBuilder out) {
+    private static void walkReading(Node node, StringBuilder out, boolean[] truncated) {
+        if (truncated != null && truncated[0]) return;
         String ln = readLocal(node);
         if ("tbl".equals(ln)) {
             NodeList rows = node.getChildNodes();
@@ -106,18 +121,18 @@ public final class DocumentEditor {
                     if (!"tc".equals(readLocal(tc))) continue;
                     cells.add(cellText(tc).trim());
                 }
-                appendReadLine(out, String.join("\t", cells));
+                appendReadLine(out, String.join("\t", cells), truncated);
             }
             return;
         }
         if ("sectPr".equals(ln)) return;
         if ("p".equals(ln)) {
             String t = paragraphText((Element) node);
-            if (!t.trim().isEmpty()) appendReadLine(out, t);
+            if (!t.trim().isEmpty()) appendReadLine(out, t, truncated);
             return;
         }
         NodeList kids = node.getChildNodes();
-        for (int i = 0; i < kids.getLength(); i++) walkReading(kids.item(i), out);
+        for (int i = 0; i < kids.getLength(); i++) walkReading(kids.item(i), out, truncated);
     }
 
     private static String cellText(Node tc) {

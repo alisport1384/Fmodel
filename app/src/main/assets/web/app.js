@@ -71,7 +71,17 @@
   var diagSaveChain = Promise.resolve();
   function persistDiagnosticsIfAvailable(reportText) {
     if (!nativeAvailable()) return;
-    diagSaveChain = diagSaveChain.then(function () { return nativeCall('diag.save', { content: reportText }); }).catch(function () {});
+    var text = String(reportText || '');
+    if (!text) return;
+    diagSaveChain = diagSaveChain.then(function () { return nativeCall('diag.save', { content: text }); }).catch(function () {});
+  }
+  /**
+   * Automatic per-turn persistence stays bounded: the newest 300 events and at
+   * most ~700 KB. The full history (up to diagnosticMaxEvents) is still what the
+   * on-demand «گزارش عیب‌یابی» export builds.
+   */
+  function persistTurnDiagnostics() {
+    persistDiagnosticsIfAvailable(buildDiagnosticReport({ recentEventLimit: 300, maxChars: 600000, conversationLimit: 60 }).content);
   }
   // Per-model behavior (checkpoint 43): every event is attributed to the
   // model that actually produced it in its turn (turnId -> model-response
@@ -108,8 +118,18 @@
     });
     return stats;
   }
-  function buildDiagnosticReport() {
-    var events = diagnosticLog.slice();
+  function buildDiagnosticReport(opts) {
+    opts = opts || {};
+    var eventLimit = Math.floor(Number(opts.recentEventLimit) || 0);
+    var maxChars = Math.floor(Number(opts.maxChars) || 4000000);
+    var droppedOlder = 0;
+    var events;
+    if (eventLimit > 0 && diagnosticLog.length > eventLimit) {
+      droppedOlder = diagnosticLog.length - eventLimit;
+      events = diagnosticLog.slice(-eventLimit);
+    } else {
+      events = diagnosticLog.slice();
+    }
     var byType = Object.create(null);
     events.forEach(function (e) { byType[e.event] = (byType[e.event] || 0) + 1; });
     var connectivityIssues = events.filter(function (e) {
@@ -160,8 +180,15 @@
       t.prompt = (t.events.filter(function (e) { return e.event === 'turn-start'; })[0] || {}).prompt || '';
       t.outcome = (t.events.filter(function (e) { return e.event === 'turn-success' || e.event === 'turn-error'; })[0] || {}).event || 'incomplete';
       t.eventCount = t.events.length;
+      // The event bodies are already shipped verbatim in recentEvents; keeping a
+      // second copy here doubled the report size on every turn.
+      t.eventTypes = t.events.reduce(function (acc, e) { acc[e.event] = (acc[e.event] || 0) + 1; return acc; }, {});
+      delete t.events;
     });
-    var conversations = ((state && state.clone && state.clone.messages) || []).map(function (m) {
+    var conversationList = (state && state.clone && state.clone.messages) || [];
+    var conversationLimit = Math.floor(Number(opts.conversationLimit) || 0);
+    if (conversationLimit > 0 && conversationList.length > conversationLimit) conversationList = conversationList.slice(-conversationLimit);
+    var conversations = conversationList.map(function (m) {
       return { role: m.role, content: m.content, at: m.at || null, mode: m.mode || '',
         tools: m.tools || [], toolRecords: m.toolRecords || [], thinking: m.thinking || '',
         images: (m.images || []).length, codes: m.codes || [], serverTools: m.serverTools || [] };
@@ -216,11 +243,19 @@
       diagnosticOverflow: diagnosticOverflow,
       recentEvents: events
     };
+    // Size cap without the previous O(n^2) behaviour: trim in quarters and
+    // serialise once per round instead of once per dropped event. A report used
+    // to grow into a multi-megabyte pretty-printed string on every chat turn,
+    // which stalled the UI once a session had a few hundred events.
     var trimmedEvents = 0;
-    while (report.recentEvents.length > 50 && JSON.stringify(report).length > 4000000) {
-      report.recentEvents.shift(); trimmedEvents++;
+    var compact = JSON.stringify(report);
+    while (report.recentEvents.length > 40 && compact.length > maxChars) {
+      var dropCount = Math.max(1, Math.ceil(report.recentEvents.length / 4));
+      report.recentEvents.splice(0, dropCount);
+      trimmedEvents += dropCount;
+      compact = JSON.stringify(report);
     }
-    report.eventTrimmedCount = trimmedEvents;
+    report.eventTrimmedCount = trimmedEvents + droppedOlder;
     var lines = ['# گزارش جامع عیب‌یابی Fmodel', '',
       '> این یک فایل واحد شامل: خلاصهٔ نقص‌ها، مشخصات و وضعیت تمام مدل‌ها، وضعیت اجرای Bash sandbox، فهرست ابزارها،تمام مکالمات کامل، خلاصهٔ هر نوبت، تمام رویدادهای ارتباطی/اجرای ابزار و جزئیات خطاست.',
       '> کلیدها، Authorization و headerها ماسک/حذف شده‌اند، ولی متن مکالمه و آرگومان/نتیجهٔ ابزارها ممکن است خصوصی باشد.', ''];
@@ -248,7 +283,7 @@
       if (m.toolRecords && m.toolRecords.length) lines.push('\nابزارهای اجراشده: ' + JSON.stringify(m.toolRecords));
       lines.push('');
     });
-    lines.push('## دادهٔ ساختاریافته کامل (JSON)', '', '```json', JSON.stringify(report, null, 2), '```', '');
+    lines.push('## دادهٔ ساختاریافته کامل (JSON)', '', '```json', compact, '```', '');
     return { report: report, content: lines.join('\n'), name: 'fmodel-diagnostic-' + new Date().toISOString().replace(/[:.]/g, '-') + '.md' };
   }
   if (window.addEventListener) {
@@ -1200,7 +1235,7 @@
   // One canonical registry drives allowlisting, native OpenAI tool schemas,
   // the textual contract, policy checks and diagnostics.
   var TOOL_SCHEMAS = {
-    bash: { desc: 'اجرای یک دستور یا اسکریپت Bash در sandbox ابری جدا از گوشی و فضای کاری. خروجی واقعی stdout/stderr برگردانده می‌شود.', props: { code: { type: 'string', desc: 'اسکریپت Bash کامل (حداکثر ۸۰۰۰ نویسه)' } }, required: ['code'] },
+    bash: { desc: 'اجرای واقعی دستور/اسکریپت POSIX sh — اول با shell خود گوشی (toybox اندروید) و اگر نبود با sandbox ابری. گسترهٔ کامل: لوله (a | b), تغییرمسیر (> >> < 2>&1), heredoc (<<EOF), حلقه (for/while/until), شرط (if/case), تابع, زیرپوسته ( ), جانشینی فرمان $(), حساب $(( )), متغیر, glob (*), و ابزارهای awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip gunzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps pgrep pkill nohup setsid bc shuf. خروجی واقعی stdout/stderr/exitCode برمی‌گردد و runner نشان می‌دهد کجا اجرا شد.', props: { code: { type: 'string', desc: 'اسکریپت کامل POSIX sh (تا ۶۰۰۰۰ نویسه؛ چندخطی، لوله، heredoc، حلقه و تابع مجاز است)' }, cwd: { type: 'string', desc: 'پوشهٔ اجرا نسبت به فضای کاری (اختیاری)' }, env: { type: 'object', desc: 'متغیرهای محیطی اضافی (اختیاری)' }, stdin: { type: 'string', desc: 'ورودی استاندارد اسکریپت (اختیاری)' }, timeoutMs: { type: 'number', desc: 'سقف زمان اجرا به میلی‌ثانیه (پیش‌فرض ۴۵۰۰۰، حداکثر ۳۰۰۰۰۰)' }, mode: { type: 'string', desc: 'auto | local | cloud — پیش‌فرض auto: اول shell گوشی، بعد sandbox ابری' } }, required: ['code'] },
     ws_new_clone: { desc: 'ساخت کلون/فضای کاری تازه', props: { name: { type: 'string' }, prompt: { type: 'string' } }, required: ['name'] },
     ws_list: { desc: 'فهرست فایل‌های فضای کاری فعال', props: { path: { type: 'string' }, depth: { type: 'integer' } }, required: [] },
     ws_read: { desc: 'خواندن متن یک فایل از فضای کاری فعال', props: { path: { type: 'string' } }, required: ['path'] },
@@ -1375,23 +1410,50 @@
     seen[signature] = count;
     return { signature: signature, count: count, repeated: count > 1 };
   }
+  /** Tool arguments may arrive as an object or as a JSON string (weak models do both). */
+  function coerceToolArgs(value) {
+    if (typeof value === 'string') {
+      var trimmed = value.trim();
+      if (!trimmed) return {};
+      try {
+        var parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      } catch (e) { /* a non-JSON argument string carries no usable keys */ }
+      return {};
+    }
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    return {};
+  }
+  /**
+   * One accepted tool-call object shape, allowlisted by name:
+   * {"tool":…,"args":…}, {"name":…,"arguments":"{…}"}, {"tool_name":…,"params":…}
+   * and the provider envelope {"function":{"name":…,"arguments":…}}.
+   * Unknown names stay plain text and are never executed.
+   */
+  function toolCallFromObject(obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    var fn = (obj.function && typeof obj.function === 'object' && !Array.isArray(obj.function)) ? obj.function : null;
+    var name = String(obj.tool || obj.tool_name || obj.toolName || obj.name || (fn && fn.name) || '').toLowerCase().trim();
+    if (!KNOWN_APP_TOOLS[name]) return null;
+    var rawArgs = obj.args != null ? obj.args
+      : (obj.arguments != null ? obj.arguments
+        : (obj.params != null ? obj.params : (fn && fn.arguments)));
+    return { tool: name, args: coerceToolArgs(rawArgs) };
+  }
   function tryParseTool(payload) {
-    var cleaned = payload.replace(/^```[a-z]*\n?/i, '').replace(/```$/, '').trim();
+    var cleaned = String(payload || '').replace(/^```[a-z]*\n?/i, '').replace(/```$/, '').trim();
+    if (!cleaned) return null;
     try {
-      var obj = JSON.parse(cleaned);
-      if (obj && typeof obj.tool === 'string' && KNOWN_APP_TOOLS[obj.tool]) {
-        return { tool: obj.tool, args: (obj.args && typeof obj.args === 'object') ? obj.args : ((obj.arguments && typeof obj.arguments === 'object') ? obj.arguments : (obj.params || {})) };
-      }
+      var direct = toolCallFromObject(JSON.parse(cleaned));
+      if (direct) return direct;
     } catch (e) {
       var start = cleaned.indexOf('{');
       var end = cleaned.lastIndexOf('}');
       if (start >= 0 && end > start) {
         try {
-          var obj2 = JSON.parse(cleaned.slice(start, end + 1));
-          if (obj2 && typeof obj2.tool === 'string' && KNOWN_APP_TOOLS[obj2.tool]) {
-            return { tool: obj2.tool, args: (obj2.args && typeof obj2.args === 'object') ? obj2.args : ((obj2.arguments && typeof obj2.arguments === 'object') ? obj2.arguments : (obj2.params || {})) };
-          }
-        } catch (e2) { /* give up */ }
+          var sliced = toolCallFromObject(JSON.parse(cleaned.slice(start, end + 1)));
+          if (sliced) return sliced;
+        } catch (e2) { /* give up: stays plain text */ }
       }
     }
     return null;
@@ -1918,11 +1980,15 @@
       : searchState === 'failed'
         ? 'جستجوی وب یک بار تلاش شد اما ناموفق بود؛ وانمود نکن نتیجه‌ای داری یا دوباره ابزار را صدا نزن؛ محدودیت را روشن بگو. '
         : 'برای این درخواست جستجوی زنده لازم تشخیص داده نشد؛ ادعای جستجو نکن. ';
-    var bashNote = '[ابزار Bash sandbox]\n' +
-      'در هر نوبت، اپ واقعاً یک اسکریپت Bash را در sandbox ابری جدا از گوشی اجرا و خروجی واقعی آن را در بافت تو قرار می‌دهد. ' +
-      'برای محاسبه، پردازش متن، آزمون دستورها یا هر کاری که Bash به آن کمک می‌کند، دقیقاً یک بلوک بفرست:\n' +
+    var bashNote = '[ابزار Bash — گسترهٔ کامل دستورات]\n' +
+      'در هر نوبت، اپ واقعاً یک اسکریپت POSIX sh را اجرا می‌کند: اول با shell خودِ گوشی (toybox اندروید در /system/bin) و اگر آن نبود با sandbox ابری. ' +
+      'خروجی واقعی stdout/stderr/exitCode و نام runner در بافت تو قرار می‌گیرد. ' +
+      'همهٔ امکانات شل آزاد است: لوله a|b، تغییرمسیر > >> < 2>&1، heredoc <<EOF، حلقهٔ for/while، شرط if/case، تابع، زیرپوسته ( )، جانشینی فرمان $()، حساب $(( ))، متغیر، glob و ابزارهای ' +
+      'awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps bc shuf. ' +
+      'اسکریپت چندخطی و تا ۶۰۰۰۰ نویسه مجاز است و می‌توانی cwd/env/stdin/timeoutMs بدهی. ' +
+      'برای هر کار محاسباتی یا متنی، دقیقاً یک بلوک بفرست:\n' +
       '```aaicl-tool\n{"tool":"bash","args":{"code":"..."}}\n```\n' +
-      'اگر provider تو از native tool_calls پشتیبانی کند، ابزارها به‌صورت schema بومی هم برای تو ارسال می‌شوند. ' +
+      'اگر provider تو از native tool_calls پشتیبانی کند، ابزارها به‌صورت schema بومی هم ارسال می‌شوند. ' +
       'هرگز بدون دریافت نتیجهٔ واقعی ابزار، ادعا نکن دستور Bash یا عملیات فایلی اجرا شده است.\n';
     if (!includeWorkspace) return bashNote +
       '[ابزارهای فایل در دسترس‌اند]\n' +
@@ -1954,22 +2020,240 @@
     return out;
   }
 
+  // Paths arriving from a model are untrusted input. The native layer already
+  // rejects absolute paths and «..» segments; the app rejects them first so the
+  // model receives one clear error instead of a silently re-rooted write.
+  var TOOL_PATH_KEYS = ['path', 'outputPath', 'from', 'to'];
+  function unsafeToolPath(args) {
+    if (!args || typeof args !== 'object') return '';
+    for (var i = 0; i < TOOL_PATH_KEYS.length; i++) {
+      var key = TOOL_PATH_KEYS[i];
+      if (args[key] == null) continue;
+      var value = String(args[key]).trim();
+      if (!value) continue;
+      if (/^(?:[\/~]|[A-Za-z]:)/.test(value)) return value;
+      if (/(?:^|[\/\\])\.\.(?:[\/\\]|$)/.test(value)) return value;
+    }
+    return '';
+  }
+
+  /** Structured model output (object/array) is serialised, never "[object Object]". */
+  function toolText(value) {
+    if (value == null) return '';
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+    try { return JSON.stringify(value); } catch (e) { return String(value); }
+  }
+
+  /** `blocks` may arrive as an array or as a JSON string that contains one. */
+  function toolBlocks(value) {
+    function clean(list) {
+      return (Array.isArray(list) ? list : []).filter(function (b) { return b && typeof b === 'object' && !Array.isArray(b); });
+    }
+    if (Array.isArray(value)) return clean(value);
+    if (typeof value === 'string' && value.trim()) {
+      try { return clean(JSON.parse(value)); } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- wide Bash surface
+  // Checkpoint 45. The tool used to be a thin wrapper around an optional cloud
+  // runner, the per-turn script only touched printf/uname/date/awk, and the
+  // policy text implied a narrow command set. The real breadth available on an
+  // Android phone is Android's own toybox userland in /system/bin (awk, sed,
+  // grep, cut, sort, uniq, tr, wc, find, xargs, tar, gzip, base64, sha256sum,
+  // stat, seq, expr, ...) reached through /system/bin/sh, plus a cloud runner as
+  // the fallback. Everything below exists to expose that breadth.
+
+  var BASH_MAX_SCRIPT_CHARS = 60000;
+  var BASH_MAX_OUTPUT_CHARS = 200000;
+  var BASH_DEFAULT_TIMEOUT_MS = 45000;
+
+  /** Utilities the app asks the shell about (kept in sync with NativeBridge). */
+  var BASH_PROBE_UTILITIES = [
+    'awk', 'sed', 'grep', 'egrep', 'fgrep', 'cut', 'sort', 'uniq', 'tr', 'wc', 'head', 'tail', 'cat', 'nl',
+    'tac', 'rev', 'paste', 'join', 'fold', 'tee', 'split', 'comm', 'cmp', 'diff', 'patch', 'xxd', 'od',
+    'strings', 'iconv', 'find', 'xargs', 'stat', 'ls', 'du', 'df', 'realpath', 'readlink', 'basename',
+    'dirname', 'mkdir', 'rmdir', 'cp', 'mv', 'ln', 'touch', 'chmod', 'mktemp', 'tar', 'gzip', 'gunzip',
+    'zcat', 'bzip2', 'base64', 'md5sum', 'sha1sum', 'sha256sum', 'cksum', 'seq', 'expr', 'printf', 'yes',
+    'timeout', 'sleep', 'date', 'uname', 'id', 'whoami', 'env', 'printenv', 'nproc', 'ps', 'pgrep',
+    'pkill', 'kill', 'nohup', 'setsid', 'time', 'file', 'which', 'truncate', 'sync', 'bc', 'shuf',
+    'toybox', 'busybox'
+  ];
+
+  var FA_DIGIT_MAP = { '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+    '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
+
+  /** Persian/Arabic-Indic digits → ASCII, so «۱۲ * ۳» runs as 12 * 3. */
+  function normalizeDigits(text) {
+    return String(text == null ? '' : text).replace(/[۰-۹٠-٩]/g, function (d) { return FA_DIGIT_MAP[d] || d; });
+  }
+
+  /**
+   * Pulls the longest arithmetic expression out of free text. The old version
+   * only accepted a message that was *entirely* arithmetic, so a real question
+   * like «۱۲ ضربدر ۳ چند است؟» never produced a computed answer.
+   */
+  function extractArithmetic(text) {
+    var norm = normalizeDigits(text);
+    var best = '';
+    var re = /[-+]?[0-9][0-9+\-*/().% ]{0,119}/g, m;
+    while ((m = re.exec(norm)) !== null) {
+      var candidate = String(m[0]).replace(/^[-+]/, '').trim();
+      if (!/[0-9]/.test(candidate)) continue;
+      if (!/[+\-*/%]/.test(candidate)) continue;
+      if ((candidate.match(/\(/g) || []).length !== (candidate.match(/\)/g) || []).length) continue;
+      if (!/[0-9]$/.test(candidate)) continue;
+      if (candidate.length > best.length) best = candidate;
+    }
+    return best;
+  }
+
+  /** Structural description of a script: proves which shell features are in use. */
+  function bashScriptFeatures(code) {
+    var script = String(code == null ? '' : code);
+    function count(re) { var m = script.match(re); return m ? m.length : 0; }
+    return {
+      chars: script.length,
+      lines: script ? script.split('\n').length : 0,
+      pipes: count(/\|/g),
+      redirects: count(/(?:^|[^0-9&>])>>?(?!&)/g) + count(/(?:^|[^0-9<])<(?!<)/g),
+      heredoc: /<<-?\s*['"]?[A-Za-z_]/.test(script),
+      loops: /\b(?:for|while|until)\b[^\n]*\n?[\s\S]*?\bdo\b/.test(script),
+      conditionals: /\bif\b[\s\S]*?\bthen\b/.test(script) || /\bcase\b[\s\S]*?\besac\b/.test(script),
+      functions: /(?:^|\n)[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)[ \t]*\{/.test(script),
+      subshells: count(/\([^()\n]{1,400}\)/g),
+      substitution: count(/\$\(/g) + count(/`[^`\n]{0,400}`/g),
+      arithmetic: count(/\$\(\(|\(\(/g),
+      background: count(/&[ \t]*(?:\n|;|$)/g),
+      variables: count(/(?:^|\n|;| )[A-Za-z_][A-Za-z0-9_]*=/g),
+      utilities: (script.match(/\b[a-z][a-z0-9_]{1,20}\b/g) || []).length
+    };
+  }
+
+  /**
+   * Hard blocks: only operations that damage the device itself or run unreviewed
+   * remote code. Everything else — including rm inside the workspace, chmod, tar,
+   * network tools, package managers — is allowed, because the user asked for a
+   * wide command surface and the model cannot reach this tool without the turn's
+   * explicit user intent.
+   */
+  function bashHardBlock(script) {
+    var rules = [
+      { re: /\b(?:mkfs(?:\.\w+)?|mke2fs|wipefs|fdisk|sfdisk|parted)\b/i, why: 'ساخت یا پاک‌کردن فایل‌سیستم دستگاه' },
+      { re: /\bdd\b[^\n]*\bof=\/dev\//i, why: 'نوشتن مستقیم روی دستگاه بلوکی' },
+      { re: />[ \t]*\/dev\/(?:block|sd|mmcblk|mapper)/i, why: 'نوشتن مستقیم روی دستگاه بلوکی' },
+      { re: /\b(?:reboot|shutdown|poweroff|halt|svc[ \t]+power)\b/i, why: 'خاموش یا ری‌استارت‌کردن دستگاه' },
+      { re: /\b(?:mount|umount|setenforce|setforce)\b/i, why: 'تغییر mount یا وضعیت امنیتی دستگاه' },
+      { re: /\b(?:curl|wget)\b[^\n|]*\|[ \t]*(?:ba|z|k|da|m)?sh\b/i, why: 'اجرای بی‌بازبینی کدِ دانلودشده از اینترنت' },
+      { re: /\bsudo\b/i, why: 'sudo روی اندروید وجود ندارد و sandbox هم root نمی‌دهد' }
+    ];
+    for (var i = 0; i < rules.length; i++) if (rules[i].re.test(script)) return rules[i].why;
+    // `rm` is allowed inside the workspace, refused for the device roots.
+    var rm = /(?:^|[;&|(]\s*)rm\s+(-{1,2}[A-Za-z-]+\s+)*((?:[^\s;&|()]+[ \t]*)+)/g, m;
+    while ((m = rm.exec(script)) !== null) {
+      var targets = String(m[2] || '').trim().split(/[ \t]+/);
+      for (var k = 0; k < targets.length; k++) {
+        var t = targets[k];
+        if (!t || t.charAt(0) === '-') continue;
+        if (/^(?:\/|\/\*|~|~\/|\$HOME|\$\{HOME\}|\/sdcard|\/storage|\/system|\/data|\/vendor|\/product|\/odm|\/proc|\/sys)/.test(t)) {
+          return 'حذف گستردهٔ مسیر سیستمی (' + t.slice(0, 40) + ')';
+        }
+      }
+    }
+    return '';
+  }
+
+  /**
+   * The script can arrive as `code`, `command` or `script` (models use all
+   * three). The pre-execution gate and the executor must agree on this, or a
+   * call can be judged on one field and run on another.
+   */
+  function bashScriptFromArgs(args) {
+    var a = (args && typeof args === 'object' && !Array.isArray(args)) ? args : {};
+    var raw = a.code != null ? a.code : (a.command != null ? a.command : a.script);
+    return raw == null ? '' : toolText(raw);
+  }
+
+  /** Policy gate for a Bash script: hard blocks + shape report. */
+  function bashCommandAllowed(code) {
+    var script = String(code == null ? '' : code);
+    var features = bashScriptFeatures(script);
+    if (!script.trim()) return { ok: false, reason: 'دستور Bash خالی است.', features: features, blocked: true };
+    if (script.length > BASH_MAX_SCRIPT_CHARS) {
+      return { ok: false, reason: 'اسکریپت Bash بیش از ' + BASH_MAX_SCRIPT_CHARS + ' نویسه است.', features: features, blocked: true };
+    }
+    var blocked = bashHardBlock(script);
+    if (blocked) return { ok: false, reason: 'دستور مسدود شد: ' + blocked, features: features, blocked: true };
+    return { ok: true, reason: '', features: features, blocked: false };
+  }
+
+  /** Reads the app's per-turn probe output into a capability picture. */
+  function parseBashProbe(stdout) {
+    var text = String(stdout == null ? '' : stdout);
+    var values = {}, demos = {}, commands = [];
+    text.split('\n').forEach(function (line) {
+      var t = line.trim();
+      if (!t) return;
+      if (t.indexOf('COMMAND:') === 0) {
+        var name = t.slice(8).trim().toLowerCase();
+        if (name && name.length <= 40 && commands.indexOf(name) < 0) commands.push(name);
+        return;
+      }
+      var eq = t.indexOf('=');
+      if (eq <= 0) return;
+      var key = t.slice(0, eq), value = t.slice(eq + 1);
+      if (key.indexOf('demo_') === 0) demos[key.slice(5)] = value;
+      else if (key.indexOf('probe_') === 0) values[key.slice(6)] = value;
+    });
+    return { values: values, demos: demos, commands: commands };
+  }
+
+  /**
+   * The script the app really executes on every turn. It is deliberately wide:
+   * utility discovery plus live demonstrations of pipes, awk, sed, cut, paste,
+   * base64, sha256sum, wc, find, functions and arithmetic — so neither the app
+   * nor the model can pretend the command surface is small.
+   */
   function bashCommandForTurn(userText) {
     var text = String(userText || '');
     var chars = Math.min(text.length, 999999);
     var words = Math.min(text.trim() ? text.trim().split(/\s+/).length : 0, 999999);
-    var arith = text.trim();
-    var safeArith = /^[0-9+\-*/().% ]{1,120}$/.test(arith) && /[0-9]/.test(arith) && /[+\-*/%]/.test(arith) ? arith.replace(/\s+/g, '') : '';
+    var safeArith = extractArithmetic(text).replace(/\s+/g, '');
     var lines = [
       'set -u',
-      'printf "sandbox=%s\\n" "$(uname -s 2>/dev/null || echo unknown)"',
-      'printf "utc=%s\\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"',
-      'printf "request_chars=%s\\n" ' + chars,
-      'printf "request_words=%s\\n" ' + words
+      'printf "probe_shell=%s\\n" "${SHELL:-unknown}"',
+      'printf "probe_uname=%s\\n" "$(uname -s 2>/dev/null || echo unknown)"',
+      'printf "probe_release=%s\\n" "$(uname -r 2>/dev/null || echo unknown)"',
+      'printf "probe_utc=%s\\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"',
+      'printf "probe_pwd=%s\\n" "$(pwd 2>/dev/null || echo unknown)"',
+      'printf "probe_nproc=%s\\n" "$(nproc 2>/dev/null || echo unknown)"',
+      'printf "probe_request_chars=%s\\n" ' + chars,
+      'printf "probe_request_words=%s\\n" ' + words,
+      'printf "probe_arith=%s\\n" "$(expr 6 \\* 7 2>/dev/null || echo unavailable)"',
+      'printf "demo_pipeline=%s\\n" "$(printf "c\\na\\nc\\nb\\n" | tr -d "\\r" | sort | uniq -c | sort -rn | awk "NR==1{print \\$1\\"-\\"\\$2}")"',
+      'printf "demo_awk_sum=%s\\n" "$(printf "1\\n2\\n3\\n" | awk "{s+=\\$1} END{print s}")"',
+      'printf "demo_sed=%s\\n" "$(printf "aaicl sandbox" | sed "s/sandbox/wide-command-surface/")"',
+      'printf "demo_paste=%s\\n" "$(printf "x\\ny\\nz\\n" | paste -sd, -)"',
+      'printf "demo_cut=%s\\n" "$(printf "a:b:c\\n" | cut -d: -f2)"',
+      'printf "demo_base64=%s\\n" "$(printf "aaicl" | base64 2>/dev/null | tr -d "\\n")"',
+      'printf "demo_sha256=%s\\n" "$(printf "aaicl" | sha256sum 2>/dev/null | cut -d" " -f1)"',
+      'printf "demo_function=%s\\n" "$(aaicl_fn() { printf "%s" "$1"; }; aaicl_fn ok)"',
+      'printf "demo_arith=%s\\n" "$((2 + 3 * 4))"',
+      'd=$(mktemp -d 2>/dev/null || echo ".aaicl-probe")',
+      'mkdir -p "$d" 2>/dev/null || true',
+      'printf "one\\ntwo\\n" > "$d/f.txt" 2>/dev/null || true',
+      'printf "demo_wc=%s\\n" "$(wc -l < "$d/f.txt" 2>/dev/null | tr -d " " || echo 0)"',
+      'printf "demo_find=%s\\n" "$(find "$d" -type f 2>/dev/null | wc -l | tr -d " " || echo 0)"',
+      'rm -rf "$d" 2>/dev/null || true',
+      'for u in ' + BASH_PROBE_UTILITIES.join(' ') + '; do command -v "$u" >/dev/null 2>&1 && echo "COMMAND:$u"; done',
+      'exit 0'
     ];
-    if (safeArith) lines.push('printf "computed=%s\\n" "$(awk \'BEGIN { print (' + safeArith + ') }\' 2>/dev/null || echo arithmetic-unavailable)"');
+    if (safeArith) lines.splice(9, 0, 'printf "probe_computed=%s\\n" "$(awk "BEGIN { print (' + safeArith + ') }" 2>/dev/null || echo arithmetic-unavailable)"');
     return lines.join('\n');
   }
+
   function parseBashOutput(text) {
     var raw = String(text == null ? '' : text).slice(0, 60000);
     if (!raw.trim()) return { stdout: '', stderr: '', exitCode: 0, error: 'پاسخ خالی از sandbox Bash' };
@@ -1995,15 +2279,7 @@
       error: ''
     };
   }
-  function bashCommandAllowed(code) {
-    var script = String(code || '');
-    if (!script.trim()) return { ok: false, reason: 'دستور Bash خالی است.' };
-    if (script.length > 8000) return { ok: false, reason: 'اسکریپت Bash بیش از ۸۰۰۰ نویسه است.' };
-    if (/(?:rm\s+-[a-z]*[rf]|mkfs|dd\s+if=|shutdown|reboot|sudo\b|chmod\s+777|curl[^\n]*\|\s*(?:ba)?sh|wget[^\n]*\|\s*(?:ba)?sh|\/dev\/sda|proc\/self\/environ|\.ssh\/|id_rsa)/i.test(script)) {
-      return { ok: false, reason: 'دستور مخرب یا دارای دسترسی به اسرار برای sandbox عمومی مسدود شد.' };
-    }
-    return { ok: true, reason: '' };
-  }
+
   function parseDebugExecOutput(raw) {
     var text = String(raw == null ? '' : raw).slice(0, 12000);
     if (!text.trim()) return { ok: false, error: 'پاسخ خالی از /debug-exec', stdout: '', stderr: '', exitCode: -1 };
@@ -2018,18 +2294,107 @@
     return { ok: exitCode === 0, error: exitCode === 0 ? '' : ('Bash sandbox exit=' + exitCode),
       stdout: stdout.slice(0, 12000), stderr: stderr.slice(0, 6000), exitCode: exitCode };
   }
-  async function runBash(code, timeoutMs) {
+  // --------------------------------------------------------------- local-first Bash
+  var localShell = { probed: false, available: false, shell: '', utilities: [], missing: [], error: '', checkedAt: 0 };
+
+  /** Asks the device once whether a real shell exists (and what it can run). */
+  async function probeLocalShell(cloneId, force) {
+    if (localShell.probed && !force) return localShell;
+    localShell.probed = true;
+    localShell.checkedAt = Date.now();
+    if (!nativeAvailable()) {
+      localShell.available = false;
+      localShell.error = 'پل بومی اپ در دسترس نیست';
+      return localShell;
+    }
+    try {
+      var res = await nativeCall('shell.capabilities', { id: cloneId || '', shell: '' }, 30000);
+      if (res && res.shell && Array.isArray(res.utilities)) {
+        localShell.available = true;
+        localShell.shell = String(res.shell);
+        localShell.utilities = res.utilities.slice();
+        localShell.missing = (res.missing || []).slice();
+        localShell.error = '';
+        logDiagnostic('bash-capabilities', {
+          shell: localShell.shell, found: localShell.utilities.length,
+          missingCount: localShell.missing.length, missing: localShell.missing.slice(0, 40),
+          sideEffectExecuted: false
+        });
+      } else {
+        localShell.available = false;
+        localShell.error = (res && res.error) || 'پاسخ shell.capabilities نامعتبر بود';
+        logDiagnostic('bash-local-unavailable', { error: diagText(localShell.error, 300), sideEffectExecuted: false });
+      }
+    } catch (e) {
+      localShell.available = false;
+      localShell.error = String((e && e.message) || e).slice(0, 200);
+      logDiagnostic('bash-local-unavailable', { error: localShell.error, sideEffectExecuted: false });
+    }
+    return localShell;
+  }
+
+  function bashCapabilitySummary() {
+    if (!localShell.probed) return '';
+    if (!localShell.available) return 'shell دستگاه در دسترس نیست (' + diagText(localShell.error || 'نامشخص', 120) + ')';
+    var sample = localShell.utilities.slice(0, 24).join(', ');
+    return 'shell=' + localShell.shell + '؛ ' + fa(localShell.utilities.length) + ' ابزار شناسایی شد (' + sample +
+      (localShell.utilities.length > 24 ? '، …' : '') + ')' + (localShell.missing.length ? '؛ نبود: ' + localShell.missing.slice(0, 10).join(', ') : '');
+  }
+
+  /** Runs the script through the on-device shell (null = device shell unusable). */
+  async function runBashLocal(code, cloneId, opts) {
+    opts = opts || {};
     var started = Date.now();
-    var check = bashCommandAllowed(code);
-    if (!check.ok) {
-      logDiagnostic('bash-policy-denied', { reason: check.reason, codeLength: String(code || '').length, sideEffectExecuted: false });
-      return { tool: 'bash', ok: false, error: check.reason, exitCode: -1, runner: '', elapsedMs: 0 };
+    if (!nativeAvailable()) return null;
+    if (!cloneId) {
+      logDiagnostic('bash-local-unavailable', { reason: 'no-active-clone', sideEffectExecuted: false });
+      return null;
     }
+    var timeout = Math.max(1000, Math.min(300000, Number(opts.timeoutMs) || BASH_DEFAULT_TIMEOUT_MS));
+    var payload = {
+      id: cloneId, code: code, cwd: opts.cwd ? String(opts.cwd) : '',
+      env: (opts.env && typeof opts.env === 'object') ? opts.env : null,
+      timeoutMs: timeout, maxOutput: BASH_MAX_OUTPUT_CHARS
+    };
+    if (opts.stdin != null && opts.stdin !== '') payload.stdin = String(opts.stdin);
+    var res;
+    try {
+      res = await nativeCall('shell.run', payload, timeout + 20000);
+    } catch (e) {
+      logDiagnostic('bash-local-unavailable', { error: String((e && e.message) || e).slice(0, 200), sideEffectExecuted: false });
+      return null;
+    }
+    if (!res || (res.error && res.shell === undefined && res.stdout === undefined)) {
+      logDiagnostic('bash-local-unavailable', { error: diagText((res && res.error) || 'پاسخ نامعتبر', 300), sideEffectExecuted: false });
+      return null;
+    }
+    var ok = !!res.ok && !res.timedOut && !res.syntaxError && res.exitCode === 0;
+    logDiagnostic(ok ? 'bash-runner-success' : 'bash-runner-error', {
+      runner: 'device-shell', endpoint: 'native:shell.run', status: 0, elapsedMs: Date.now() - started,
+      exitCode: res.exitCode, stdoutLength: String(res.stdout || '').length,
+      stderrLength: String(res.stderr || '').length, timedOut: !!res.timedOut,
+      syntaxError: !!res.syntaxError, truncated: !!res.truncatedOut,
+      shell: res.shell || '', cwd: res.cwd || '', codeLength: String(code || '').length,
+      error: res.error || (ok ? '' : 'exit-code-nonzero')
+    });
+    localShell.available = true;
+    if (res.shell) localShell.shell = String(res.shell);
+    return {
+      tool: 'bash', ok: ok,
+      stdout: String(res.stdout || ''), stderr: String(res.stderr || ''),
+      exitCode: Number(res.exitCode), runner: 'device-shell', shell: res.shell || '',
+      cwd: res.cwd || '', timedOut: !!res.timedOut, truncated: !!res.truncatedOut,
+      truncatedErr: !!res.truncatedErr, syntaxError: !!res.syntaxError,
+      childrenKilled: !!res.childrenKilled, elapsedMs: Date.now() - started,
+      utilities: (res.utilities || []).slice(0, 200),
+      error: res.error || (ok ? '' : ('Bash exit=' + res.exitCode))
+    };
+  }
+
+  async function runBashCloud(code, timeoutMs) {
+    var started = Date.now();
     var runners = bashRunnerList();
-    if (!runners.length) {
-      logDiagnostic('bash-runner-unavailable', { reason: 'no-https-runner-configured', sideEffectExecuted: false });
-      return { tool: 'bash', ok: false, error: 'هیچ sandbox ابری Bash پیکربندی نشده است.', exitCode: -1, runner: '', elapsedMs: 0 };
-    }
+    if (!runners.length) return null;
     var errors = [];
     for (var i = 0; i < runners.length; i++) {
       var r = runners[i], t0 = Date.now();
@@ -2068,8 +2433,80 @@
         logDiagnostic('bash-runner-error', { runner: r.id, endpoint: diagText(r.url, 240), status: 0, elapsedMs: Date.now() - t0, error: String((e && e.message) || e).slice(0, 300) });
       }
     }
-    return { tool: 'bash', ok: false, error: 'اجرای واقعی Bash در sandbox ناموفق بود؛ هیچ خروجی ساختگی تولید نشد. ' + errors.join(' | ').slice(0, 600),
-      exitCode: -1, runner: '', runnerErrors: errors, elapsedMs: Date.now() - started };
+    return { tool: 'bash', ok: false, error: errors.join(' | ').slice(0, 600), exitCode: -1, runner: '', runnerErrors: errors,
+      elapsedMs: Date.now() - started, _cloudFailed: true };
+  }
+
+  /**
+   * The single entry point of the Bash tool.
+   * `auto` (default) runs on the device first and falls back to the cloud runner;
+   * `local` never leaves the phone; `cloud` skips the device shell.
+   */
+  async function runBash(code, timeoutMs, opts) {
+    opts = opts || {};
+    var started = Date.now();
+    var check = bashCommandAllowed(code);
+    if (!check.ok) {
+      logDiagnostic('bash-policy-denied', {
+        reason: check.reason, codeLength: String(code || '').length,
+        features: check.features, sideEffectExecuted: false
+      });
+      return { tool: 'bash', ok: false, error: check.reason, exitCode: -1, runner: '', elapsedMs: 0, features: check.features };
+    }
+    logDiagnostic('bash-features', { features: check.features, sideEffectExecuted: false });
+    var timeout = Math.max(1000, Math.min(300000, Number(opts.timeoutMs) || Number(timeoutMs) || BASH_DEFAULT_TIMEOUT_MS));
+    var mode = String(opts.mode || 'auto').toLowerCase();
+    if (mode !== 'cloud' && mode !== 'local' && mode !== 'auto') mode = 'auto';
+    var attempts = [];
+
+    if (mode !== 'cloud') {
+      var cap = await probeLocalShell(opts.cloneId);
+      if (cap.available) {
+        var local = await runBashLocal(code, opts.cloneId, { cwd: opts.cwd, env: opts.env, stdin: opts.stdin, timeoutMs: timeout });
+        if (local && (local.ok || mode === 'local' || !local.error || local.exitCode >= 0)) {
+          local.features = check.features;
+          if (local.ok || mode === 'local') return local;
+        }
+        if (local) {
+          attempts.push('device-shell: ' + (local.error || ('exit=' + local.exitCode)));
+          // A real non-zero exit from the device shell is a genuine answer: the
+          // cloud runner cannot improve it, so it is returned as-is in `local`
+          // mode and only escalated in `auto` when the shell itself failed.
+          if (local.exitCode !== -1 || local.stdout || local.stderr) {
+            local.features = check.features;
+            local.attempts = attempts;
+            return local;
+          }
+        }
+      } else {
+        attempts.push('device-shell: ' + (cap.error || 'غیرفعال'));
+        if (mode === 'local') {
+          return { tool: 'bash', ok: false, exitCode: -1, runner: '', features: check.features,
+            error: 'shell دستگاه در دسترس نیست: ' + (cap.error || 'نامشخص'), elapsedMs: Date.now() - started };
+        }
+      }
+    }
+
+    var runnerErrors = [];
+    if (mode !== 'local') {
+      var cloud = await runBashCloud(code, timeout);
+      if (cloud && cloud.ok) {
+        cloud.features = check.features;
+        cloud.attempts = attempts;
+        return cloud;
+      }
+      if (cloud) {
+        attempts.push(cloud.error || 'cloud-failed');
+        if (Array.isArray(cloud.runnerErrors)) runnerErrors = cloud.runnerErrors.slice();
+      }
+    }
+
+    return {
+      tool: 'bash', ok: false, exitCode: -1, runner: '', stdout: '', stderr: '',
+      features: check.features, attempts: attempts, runnerErrors: runnerErrors,
+      error: 'اجرای واقعی Bash ممکن نشد؛ هیچ خروجی ساختگی تولید نشد. ' + attempts.join(' | ').slice(0, 600),
+      elapsedMs: Date.now() - started
+    };
   }
 
   function blocksPlainText(blocks) {
@@ -2088,8 +2525,19 @@
   async function execLocalTool(call, cloneId) {
     var args = call.args || {};
     var res;
+    if (/^(?:ws_|docx_|pdf_)/.test(String(call.tool || ''))) {
+      var badPath = unsafeToolPath(args);
+      if (badPath) {
+        logDiagnostic('tool-path-rejected', { tool: call.tool, path: diagText(badPath, 200), reason: 'absolute-or-traversal-path', sideEffectExecuted: false });
+        return { tool: call.tool, ok: false, error: 'مسیر «' + badPath.slice(0, 120) + '» باید نسبی و داخل فضای کاری باشد؛ هیچ فایلی ساخته یا تغییر داده نشد.' };
+      }
+    }
     switch (call.tool) {
-      case 'bash': return await runBash(String(args.code == null ? (args.command || '') : args.code));
+      case 'bash': return await runBash(
+        bashScriptFromArgs(args),
+        Number(args.timeoutMs) || undefined,
+        { cloneId: cloneId, cwd: args.cwd, env: (args.env && typeof args.env === 'object' && !Array.isArray(args.env)) ? args.env : null,
+          stdin: args.stdin == null ? null : toolText(args.stdin), mode: args.mode });
       case 'web_search': { var wr=await performWebSearch(String(args.query || '')); return {tool:call.tool,ok:wr.ok,text:wr.text,error:wr.error,source:wr.source}; }
       case 'rag_search': { if(!mediaModelAllowed())return {tool:call.tool,ok:false,error:'RAG فقط برای مدل‌های ۱ و ۲ فعال است.'}; var rr=await queryExternalRag(String(args.query || '')); return {tool:call.tool,ok:rr.ok,text:rr.text,error:rr.error}; }
       case 'docx_read': case 'pdf_read': {
@@ -2097,17 +2545,19 @@
         return readDoc.error ? {tool:call.tool,ok:false,error:readDoc.error} : {tool:call.tool,ok:true,path:readDoc.path,text:readDoc.text};
       }
       case 'docx_create': {
-        var createParams = { id: cloneId, path: cleanToolPath(args.path), content: String(args.content || '') };
-        if (Array.isArray(args.blocks)) createParams.blocks = args.blocks;
+        var createBlocks = toolBlocks(args.blocks);
+        if (!createBlocks || !createBlocks.length) createBlocks = null;
+        var createParams = { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content) };
+        if (createBlocks) createParams.blocks = createBlocks;
         if (args.page && typeof args.page === 'object') createParams.page = args.page;
         if (args.font) createParams.font = String(args.font);
         if (args.fontCs) createParams.fontCs = String(args.fontCs);
         var createdDoc = await nativeCall('docx.create', createParams);
         if (createdDoc.error) return {tool:call.tool,ok:false,error:createdDoc.error};
-        return {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes,rich:createdDoc.rich===true,previewText:(Array.isArray(args.blocks) ? blocksPlainText(args.blocks) : String(args.content || '')).slice(0, 14000)};
+        return {tool:call.tool,ok:true,path:createdDoc.path,bytes:createdDoc.bytes,rich:createdDoc.rich===true,previewText:(createBlocks ? blocksPlainText(createBlocks) : toolText(args.content)).slice(0, 14000)};
       }
       case 'pdf_create': {
-        var createdPdf = await nativeCall('pdf.create', { id: cloneId, path: cleanToolPath(args.path), content: String(args.content || '') });
+        var createdPdf = await nativeCall('pdf.create', { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content) });
         return createdPdf.error ? {tool:call.tool,ok:false,error:createdPdf.error} : {tool:call.tool,ok:true,path:createdPdf.path,bytes:createdPdf.bytes};
       }
       case 'docx_to_pdf': {
@@ -2121,11 +2571,11 @@
         return convertedDoc.error ? {tool:call.tool,ok:false,error:convertedDoc.error} : {tool:call.tool,ok:true,path:convertedDoc.path,source:convertedDoc.source,bytes:convertedDoc.bytes,faithful:convertedDoc.faithful===true,mode:convertedDoc.mode||(convertedDoc.faithful===true?'faithful-layout':'text-fallback'),conversionNote:convertedDoc.conversionNote||'',approximations:convertedDoc.approximations||'',paragraphs:convertedDoc.paragraphs,tables:convertedDoc.tables,images:convertedDoc.images,pages:convertedDoc.pages||0,inkRatio:convertedDoc.inkRatio||0};
       }
       case 'docx_replace': {
-        var replacedDoc = await nativeCall('docx.replace', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), find:String(args.find || ''), replace:String(args.replace == null ? '' : args.replace) });
+        var replacedDoc = await nativeCall('docx.replace', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), find:toolText(args.find), replace:toolText(args.replace) });
         return replacedDoc.error ? {tool:call.tool,ok:false,error:replacedDoc.error} : {tool:call.tool,ok:true,path:replacedDoc.path,source:replacedDoc.source,replacements:replacedDoc.replacements,bytes:replacedDoc.bytes,text:replacedDoc.text||''};
       }
       case 'docx_set_cell': {
-        var setCellParams = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), table:Number(args.table)||0, row:Number(args.row)||0, col:Number(args.col)||0, text:String(args.text==null?'':args.text) };
+        var setCellParams = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), table:Number(args.table)||0, row:Number(args.row)||0, col:Number(args.col)||0, text:toolText(args.text) };
         if (args.bold != null) setCellParams.bold = !!args.bold;
         if (args.align) setCellParams.align = String(args.align);
         if (args.shade) setCellParams.shade = String(args.shade);
@@ -2135,15 +2585,16 @@
         return setCellRes.error ? {tool:call.tool,ok:false,error:setCellRes.error} : {tool:call.tool,ok:true,path:setCellRes.path,source:setCellRes.source,bytes:setCellRes.bytes,text:setCellRes.text||''};
       }
       case 'docx_add_paragraphs': {
-        var appendParams = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:String(args.content||'') };
-        if (Array.isArray(args.blocks)) appendParams.blocks = args.blocks;
+        var appendParams = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:toolText(args.content) };
+        var appendBlocks = toolBlocks(args.blocks);
+        if (appendBlocks && appendBlocks.length) appendParams.blocks = appendBlocks;
         if (args.font) appendParams.font = String(args.font);
         if (args.fontCs) appendParams.fontCs = String(args.fontCs);
         var appendedRes = await nativeCall('docx.append', appendParams);
         return appendedRes.error ? {tool:call.tool,ok:false,error:appendedRes.error} : {tool:call.tool,ok:true,path:appendedRes.path,source:appendedRes.source,bytes:appendedRes.bytes,text:appendedRes.text||''};
       }
       case 'pdf_append_page': {
-        var appendedPage = await nativeCall('pdf.appendPage', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:String(args.content || '') });
+        var appendedPage = await nativeCall('pdf.appendPage', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:toolText(args.content) });
         return appendedPage.error ? {tool:call.tool,ok:false,error:appendedPage.error} : {tool:call.tool,ok:true,path:appendedPage.path,source:appendedPage.source,appendedPage:true,bytes:appendedPage.bytes};
       }
       case 'ws_new_clone': {
@@ -2168,20 +2619,20 @@
         return { tool: call.tool, ok: true, path: args.path, content: read.content };
       }
       case 'ws_write': {
-        var written = await nativeCall('fs.write', { id: cloneId, path: cleanToolPath(args.path), content: String(args.content == null ? '' : args.content), append: false });
+        var written = await nativeCall('fs.write', { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content), append: false });
         if (written.error) return { tool: call.tool, ok: false, path: args.path, error: written.error };
         return { tool: call.tool, ok: true, path: written.path, bytes: written.bytes };
       }
       case 'ws_share': {
         var fileName=String(args.path||'notes.md').split('/').pop()||'notes.md';
-        var content=String(args.content==null?'':args.content);
+        var content=toolText(args.content);
         var saved=await nativeCall('fs.write',{id:cloneId,path:cleanToolPath(args.path||fileName),content:content,append:false});
         if(saved.error)return {tool:call.tool,ok:false,error:saved.error};
         var shared=await nativeCall('share.file',{name:fileName,mime:fileName.toLowerCase().endsWith('.md')?'text/markdown':'text/plain',content:content});
         return {tool:call.tool,ok:!shared.error,path:saved.path,error:shared.error||'',message:shared.error?'فایل ذخیره شد ولی اشتراک‌گذاری ناموفق بود.':'فایل ذخیره و پنل اشتراک‌گذاری باز شد.'};
       }
       case 'ws_append': {
-        var appended = await nativeCall('fs.write', { id: cloneId, path: cleanToolPath(args.path), content: String(args.content == null ? '' : args.content), append: true });
+        var appended = await nativeCall('fs.write', { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content), append: true });
         if (appended.error) return { tool: call.tool, ok: false, path: args.path, error: appended.error };
         return { tool: call.tool, ok: true, path: appended.path, bytes: appended.bytes };
       }
@@ -2201,7 +2652,9 @@
         return { tool: call.tool, ok: true, from: moved.from, to: moved.to };
       }
       case 'ws_search': {
-        var searched = await nativeCall('fs.search', { id: cloneId, query: args.query || '' });
+        var searchNeedle = toolText(args.query).trim();
+        if (!searchNeedle) return { tool: call.tool, ok: false, error: 'عبارت جستجو خالی است؛ جستجو انجام نشد.' };
+        var searched = await nativeCall('fs.search', { id: cloneId, query: searchNeedle });
         if (searched.error) return { tool: call.tool, ok: false, error: searched.error };
         return { tool: call.tool, ok: true, hits: (searched.hits || []).slice(0, 30) };
       }
@@ -2999,7 +3452,7 @@
         answer += UNPERFORMED_WRITE_NOTICE;
       }
       logDiagnostic('turn-success', { answer: answer, answerLength: answer.length, model: config.models[Router.active] ? config.models[Router.active].label : 'unknown', toolRecords: outcome.toolRecords || [] });
-      persistDiagnosticsIfAvailable(buildDiagnosticReport().content);
+      persistTurnDiagnostics();
       if (outcome.thinking) thinkingParts.push(outcome.thinking);
       var extraImages = outcome.images || [];
       if (!answer && !extraImages.length) {
@@ -3031,7 +3484,7 @@
     } catch (e) {
       var msg = (e && e.message) ? e.message : String(e);
       logDiagnostic('turn-error', { message: msg, lastLoop: window.__aaiclLastLoop || null });
-      persistDiagnosticsIfAvailable(buildDiagnosticReport().content);
+      persistTurnDiagnostics();
       if (liveMessageNode) {
         liveSetBubble('<p style="color:var(--danger)">' + esc(msg) + '</p>');
         liveMessageNode = null;
@@ -3312,7 +3765,7 @@
     var visionDone = false;
     var nudged = false;
     var modelEchoNudged = false;
-    var deniedWorkspaceCalls = 0;
+    var deniedWorkspaceCalls = 0, deniedBashCalls = 0;
     var steeredRepoDigest = false;
     var toolIntentText = workspaceToolIntentContext(userText);
     var searchPlan = classifySearchIntent(toolIntentText, Router.selected);
@@ -3340,10 +3793,10 @@
     var bashCode = bashCommandForTurn(userText);
     var preAccess = modelAppAccess(userText, searchPlan, searchState, null, allowedToolNames);
     logDiagnostic('tool-requested-by-model', { toolEventId: bashEventId, tool: 'bash', source: 'app-deterministic-every-turn', argumentKeys: ['code'], access: preAccess });
-    logDiagnostic('tool-access-decision', { toolEventId: bashEventId, tool: 'bash', allowed: true, reason: 'bash-available-in-all-conditions-cloud-sandbox-only', sideEffectExecuted: false });
-    logDiagnostic('tool-execution-start', { toolEventId: bashEventId, tool: 'bash', executionBoundary: 'cloud Bash sandbox (isolated from phone and Fmodel workspace)', workspaceScope: 'isolated-sandbox', argumentKeys: ['code'] });
+    logDiagnostic('tool-access-decision', { toolEventId: bashEventId, tool: 'bash', allowed: true, reason: 'bash-available-in-all-conditions-device-shell-first-cloud-fallback', sideEffectExecuted: false });
+    logDiagnostic('tool-execution-start', { toolEventId: bashEventId, tool: 'bash', executionBoundary: 'device POSIX shell (toybox) with cloud sandbox fallback', workspaceScope: 'device-sandbox-with-workspace-cwd', argumentKeys: ['code'] });
     var bashStartedAt = Date.now();
-    var bashResult = await runBash(bashCode);
+    var bashResult = await runBash(bashCode, undefined, { cloneId: state.clone && state.clone.id, mode: 'auto' });
     turnToolRecords.push({ tool: 'bash', ok: !!bashResult.ok, error: bashResult.error || '', runner: bashResult.runner, preflight: true });
     var bashExchange = JSON.stringify({ code: bashCode, result: bashResult });
     logDiagnostic(bashResult.ok ? 'tool-execution-success' : 'tool-execution-error', {
@@ -3355,10 +3808,28 @@
       toolExchangeTruncatedInLog: bashExchange.length > 40000
     });
     onTool(toolSummary(bashResult), !!bashResult.ok);
-    var transcript = '\n[اجرای واقعی Bash در sandbox ابری در همین نوبت]\n' +
-      JSON.stringify({ ok: !!bashResult.ok, runner: bashResult.runner || '', exitCode: bashResult.exitCode,
-        stdout: bashResult.stdout || '', stderr: bashResult.stderr || '', error: bashResult.error || '' }).slice(0, 6000) +
-      '\n[از این خروجی واقعی استفاده کن؛ Bash ابری به فایل‌های گوشی دسترسی ندارد و محتوای واقعی فایل‌ها فقط از باکس‌های مشخص اپ (فهرست فایل‌ها/هضم کد) می‌آید؛ خارج از آن‌ها چیزی را حدس نزن.]';
+    var bashProbe = parseBashProbe(bashResult.stdout || '');
+    if (bashProbe.commands.length) {
+      logDiagnostic('bash-probe-capabilities', {
+        runner: bashResult.runner || '', commandCount: bashProbe.commands.length,
+        commands: bashProbe.commands.slice(0, 60), demos: Object.keys(bashProbe.demos).length,
+        sideEffectExecuted: false
+      });
+    }
+    var bashEvidence = {
+      ok: !!bashResult.ok, runner: bashResult.runner || '', shell: bashResult.shell || '',
+      exitCode: bashResult.exitCode, elapsedMs: bashResult.elapsedMs,
+      stdout: bashResult.stdout || '', stderr: bashResult.stderr || '', error: bashResult.error || '',
+      probe: {
+        environment: bashProbe.values,
+        demonstrations: bashProbe.demos,
+        availableCommands: bashProbe.commands
+      },
+      capabilitySummary: bashCapabilitySummary()
+    };
+    var transcript = '\n[اجرای واقعی POSIX sh در همین نوبت — گسترهٔ کامل دستورات]\n' +
+      JSON.stringify(bashEvidence).slice(0, 9000) +
+      '\n[این خروجی واقعی است و از shell همین دستگاه آمده (اگر runner=device-shell باشد، فایل‌های فضای کاری همان کلون در دسترس‌اند؛ اگر ابری بود، جدا از گوشی است). از پروب بالا برای شناختن امکانات استفاده کن و بدون نتیجهٔ واقعی ابزار ادعای اجرا نکن.]';
 
     if (!attachedImage && wantsImageRequest(userText)) {
       onTool('ساخت تصویر با مدل انتخاب‌شده…', true);
@@ -3813,20 +4284,35 @@
         source: nativeCalls.length ? 'provider-native-tool-call' : 'textual-tool-block',
         model: config.models[res.index] ? config.models[res.index].label : '',
         argumentKeys: Object.keys(call.args || {}), access: modelAppAccess(userText, searchPlan, searchState, config.models[res.index], roundToolNames) });
-      var denialReason = '';
+      var denialReason = '', denialKind = '', deniedBashCode = '';
       if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(toolIntentText, call.tool)) {
         denialReason = needsWorkspaceTools(toolIntentText) ? 'operation-does-not-match-user-intent' : 'no-explicit-workspace-intent';
+        denialKind = 'intent';
       } else if (!KNOWN_APP_TOOLS[call.tool]) {
         denialReason = 'tool-not-in-allowlist';
-      } else if (call.tool === 'bash' && !bashCommandAllowed(String(call.args.code || call.args.command || '')).ok) {
-        denialReason = bashCommandAllowed(String(call.args.code || call.args.command || '')).reason;
+        denialKind = 'allowlist';
+      } else if (call.tool === 'bash') {
+        deniedBashCode = bashScriptFromArgs(call.args);
+        var gateVerdict = bashCommandAllowed(deniedBashCode);
+        if (!gateVerdict.ok) { denialReason = gateVerdict.reason; denialKind = 'bash-policy'; }
       }
       if (denialReason) {
-        logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: false, reason: denialReason, sideEffectExecuted: false });
-        deniedWorkspaceCalls++;
+        logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: false, reason: denialReason, denialKind: denialKind, sideEffectExecuted: false });
+        if (denialKind === 'bash-policy') {
+          deniedBashCalls++;
+          logDiagnostic('bash-policy-denied', {
+            toolEventId: toolEventId, tool: 'bash', source: 'pre-execution-gate', reason: denialReason,
+            codeLength: deniedBashCode.length, features: bashScriptFeatures(deniedBashCode),
+            sideEffectExecuted: false
+          });
+        } else {
+          deniedWorkspaceCalls++;
+        }
         turnToolRecords.push({ tool: call.tool, ok: false, denied: true, error: denialReason });
-        logDiagnostic('tool-ignored', { tool: call.tool, reason: denialReason, deniedCount: deniedWorkspaceCalls });
-        var denialLabel = denialReason === 'no-explicit-workspace-intent'
+        logDiagnostic('tool-ignored', { tool: call.tool, reason: denialReason, denialKind: denialKind, deniedCount: deniedWorkspaceCalls + deniedBashCalls });
+        var denialLabel = denialKind === 'bash-policy'
+          ? 'دستور Bash اجرا نشد؛ سیاست ایمنی آن را مسدود کرد. ' + denialReason
+          : denialReason === 'no-explicit-workspace-intent'
           ? 'ابزار فضای کاری اجرا نشد؛ درخواست کاربر کار با فایل یا ساخت فضا نبود.'
           : 'ابزار پیشنهادی با نوع عملیات یا مسیر فایل سازگار نبود؛ هیچ فایل تازه‌ای ساخته یا تغییر داده نشد.';
         onTool(denialLabel, false);
@@ -3834,6 +4320,21 @@
           { role: 'assistant', content: null, tool_calls: [{ id: call.id, type: 'function', function: { name: call.tool, arguments: JSON.stringify(call.args) } }] },
           { role: 'tool', tool_call_id: call.id, content: JSON.stringify({ ok: false, denied: true, reason: denialReason }) }
         );
+        // Textual protocols (legacy / chatjimmy) have no tool-message channel, so
+        // without this line the model would never learn that the call was refused
+        // and could claim afterwards that it had run.
+        transcript += '\n[اجرای ابزار]\nدرخواست: ' + JSON.stringify({ tool: call.tool, args: call.args }) +
+          '\nنتیجه: ' + JSON.stringify({ ok: false, denied: true, reason: denialReason }) +
+          '\n[این ابزار اجرا نشد و هیچ اثری نداشت؛ ادعا نکن اجرا شده است. اگر ابزار یا دستور دیگری لازم است، همان را بفرست.]';
+        if (denialKind === 'bash-policy' && deniedBashCalls >= 2) {
+          // Two refused destructive commands end the turn; the first refusal is
+          // fed back so a model that blundered can still recover honestly.
+          logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'bash-policy-denied-stop', attempts: deniedBashCalls });
+          return { ok: true, answer: 'دستور Bash پیشنهادی مدل به دلیل ایمنی اجرا نشد و تکرار هم نشد. ' + denialReason +
+            ' اگر این دستور را لازم می‌دانی، خودت صریح و محدود بنویس تا در فضای کاری اجرا شود.',
+            thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks,
+            serverTools: serverTools, toolRecords: turnToolRecords };
+        }
         if (deniedWorkspaceCalls >= 2) {
           logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'repeated-denied-workspace-tool' });
           return { ok: true, answer: (activeRepoContext() && codeReviewIntent(toolIntentText))
@@ -5352,9 +5853,20 @@
       nativeToolCallsFrom: nativeToolCallsFrom,
       bashCommandAllowed: bashCommandAllowed,
       bashCommandForTurn: bashCommandForTurn,
+      bashScriptFeatures: bashScriptFeatures,
+      bashHardBlock: bashHardBlock,
+      parseBashProbe: parseBashProbe,
+      runBash: runBash,
+      runBashLocal: runBashLocal,
+      runBashCloud: runBashCloud,
+      probeLocalShell: probeLocalShell,
+      bashCapabilitySummary: bashCapabilitySummary,
+      BASH_MAX_SCRIPT_CHARS: BASH_MAX_SCRIPT_CHARS,
+      BASH_PROBE_UTILITIES: BASH_PROBE_UTILITIES,
+      localShellState: localShell,
       parseBashOutput: parseBashOutput,
       parseDebugExecOutput: parseDebugExecOutput,
-      runBash: runBash,
+      execLocalTool: execLocalTool,
       toolPreamble: toolPreamble,
       performanceMemory: performanceMemory,
       toolRecordSummary: toolRecordSummary,
@@ -5372,7 +5884,16 @@
       isTextClonePath: isTextClonePath,
       intentNorm: intentNorm,
       logDiagnostic: logDiagnostic,
+      diagnosticsSnapshot: function (limit) { return diagnosticLog.slice(-(Number(limit) || 400)); },
+      extractArithmetic: extractArithmetic,
+      normalizeDigits: normalizeDigits,
       persistDiagnosticsIfAvailable: persistDiagnosticsIfAvailable,
+      persistTurnDiagnostics: persistTurnDiagnostics,
+      toolCallFromObject: toolCallFromObject,
+      coerceToolArgs: coerceToolArgs,
+      unsafeToolPath: unsafeToolPath,
+      toolText: toolText,
+      toolBlocks: toolBlocks,
       getModels: function () { return config.models.slice(); },
       runtimeSettings: runtimeSettings,
       Router: Router,

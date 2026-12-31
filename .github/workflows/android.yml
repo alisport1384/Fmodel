@@ -42,6 +42,15 @@ jobs:
           node --check app/src/main/assets/web/app.js
           node tests/app-logic.test.cjs
           node tests/tool-and-log.test.cjs
+      - name: Test every model slot against the tool layer (end to end)
+        run: node tests/model-tool-e2e.test.cjs
+      - name: Test the wide Bash command surface (real execution)
+        run: node tests/bash-range.test.cjs
+      - name: Test the device shell runner (real processes)
+        run: |
+          mkdir -p "$RUNNER_TEMP/shelltest"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/shelltest" app/src/main/java/com/aaicl/app/ShellRunner.java test/java/com/aaicl/app/ShellRunnerTest.java
+          java -cp "$RUNNER_TEMP/shelltest" com.aaicl.app.ShellRunnerTest
       - name: Test workspace path policy
         run: |
           mkdir -p "$RUNNER_TEMP/javatest"
@@ -59,6 +68,26 @@ jobs:
           java -cp "$RUNNER_TEMP/docxbuildertest" com.aaicl.app.DocxBuilderTest
       - name: Build ABI-specific debug APK
         run: gradle --no-daemon assembleDebug -PtargetAbi=${{ matrix.abi }}
+      - name: Test DOCX text reader and truncation
+        run: |
+          # readDocx is pure XML/ZIP work, but the class also contains the PDF
+          # helpers, so compilation needs the Android platform jar plus the
+          # already-resolved PDFBox artifact from the Gradle cache.
+          PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
+          if [ -z "$PDFBOX_AAR" ]; then
+            gradle --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath >/dev/null
+            PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
+          fi
+          if [ -z "$PDFBOX_AAR" ]; then echo "pdfbox-android artifact not found"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/pdfbox" "$RUNNER_TEMP/doctest"
+          unzip -o -q "$PDFBOX_AAR" classes.jar -d "$RUNNER_TEMP/pdfbox"
+          javac -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$RUNNER_TEMP/pdfbox/classes.jar" \
+            -d "$RUNNER_TEMP/doctest" \
+            app/src/main/java/com/aaicl/app/DocumentEditor.java \
+            app/src/main/java/com/aaicl/app/DocxBuilder.java \
+            test/java/com/aaicl/app/DocumentEditorTest.java
+          java -cp "$RUNNER_TEMP/doctest:$ANDROID_HOME/platforms/android-35/android.jar:$RUNNER_TEMP/pdfbox/classes.jar" \
+            com.aaicl.app.DocumentEditorTest
       - name: Upload ${{ matrix.abi }} APK
         uses: actions/upload-artifact@v4
         with:
