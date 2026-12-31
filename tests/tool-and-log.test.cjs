@@ -1044,5 +1044,141 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     }
   });
 
+
+  await test('checkpoint 43: bug-hunt follow-up is workspace intent once a repo is cloned, without explicit workspace words', () => {
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c43a', name: 'test', prompt: '', messages: [] } });
+    assert.strictEqual(app.canUseWorkspaceTool('باگ واسم پیدا کن. خط به خط کدها رو بخون', 'ws_list'), false, 'no repo context yet: denied as before');
+    app.rememberRepoContext({ folder: 'Fmodel', repo: 'o/Fmodel', branch: 'main', files: 37 });
+    assert.strictEqual(app.canUseWorkspaceTool('باگ واسم پیدا کن. خط به خط کدها رو بخون', 'ws_list'), true, 'ws_list granted by app-held repo context');
+    assert.strictEqual(app.canUseWorkspaceTool('باگ واسم پیدا کن. خط به خط کدها رو بخون', 'ws_read'), true, 'ws_read granted');
+    assert.strictEqual(app.canUseWorkspaceTool('باگ واسم پیدا کن. خط به خط کدها رو بخون', 'ws_search'), true, 'ws_search granted');
+    assert.strictEqual(app.canUseWorkspaceTool('امروز هوا چطوره؟', 'ws_list'), false, 'unrelated chat stays non-workspace');
+    assert.strictEqual(app.codeReviewIntent('باگ واسم پیدا کن'), true);
+    assert.strictEqual(app.codeReviewIntent('سلام خوبی؟'), false);
+    app.getState().repoContext = null;
+  });
+
+  await test('checkpoint 43: local-file bash shapes are detected; generic sandbox commands are not', () => {
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c43b', name: 'test', prompt: '', messages: [] } });
+    app.rememberRepoContext({ folder: 'Fmodel', repo: 'o/Fmodel', files: 3 });
+    const find = app.detectLocalFileBash('cd Fmodel && find . -name "*.java" -type f');
+    assert.ok(find && find.kind === 'find' && find.folder === 'Fmodel' && find.namePattern === '*.java' && find.typeF, JSON.stringify(find));
+    const cat = app.detectLocalFileBash('cat app/src/main/java/com/aaicl/app/MainActivity.java');
+    assert.ok(cat && cat.kind === 'cat' && cat.path === 'Fmodel/app/src/main/java/com/aaicl/app/MainActivity.java', JSON.stringify(cat));
+    const ls = app.detectLocalFileBash('ls -la');
+    assert.ok(ls && ls.kind === 'ls' && ls.folder === 'Fmodel', JSON.stringify(ls));
+    assert.strictEqual(app.detectLocalFileBash('python3 -c "print(2+2)"'), null);
+    assert.strictEqual(app.detectLocalFileBash('cat /etc/hostname'), null);
+    app.getState().repoContext = null;
+  });
+
+  await test('checkpoint 43: buildCodeDigest reads real repo files and never excerpts binaries', async () => {
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c43c', name: 'test', prompt: '', messages: [] } });
+    const contents = {
+      'Fmodel/README.md': '# Fmodel\nاپلیکیشن اندروید Java با WebView و bridge نیتیو.',
+      'Fmodel/settings.gradle': "include ':app'",
+      'Fmodel/app/src/main/java/com/aaicl/app/MainActivity.java': 'package com.aaicl.app;\npublic class MainActivity { /* BUG-MARKER-42 */ }',
+      'Fmodel/app/build.gradle': "implementation 'org.pdfbox:pdfbox-android:2.0.27.0'"
+    };
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') {
+        const entries = Object.keys(contents).map(p => ({ path: p, dir: false, bytes: contents[p].length }));
+        entries.push({ path: 'Fmodel/app/src/main/res/logo.png', dir: false, bytes: 99999 });
+        setTimeout(() => window.__aaiclNativeResolve(id, { entries }), 0); return;
+      }
+      if (method === 'fs.read') {
+        const c = contents[params.path];
+        setTimeout(() => window.__aaiclNativeResolve(id, c == null ? { error: 'یافت نشد' } : { content: c }), 0); return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    try {
+      const digest = await app.buildCodeDigest('Fmodel', 'c43c');
+      assert.ok(digest.includes('Fmodel/app/src/main/java/com/aaicl/app/MainActivity.java'), 'real java path in digest');
+      assert.ok(digest.includes('BUG-MARKER-42'), 'real code excerpt in digest');
+      assert.ok(digest.includes('pdfbox-android'), 'build-file excerpt in digest');
+      assert.ok(!digest.includes('--- فایل: Fmodel/app/src/main/res/logo.png'), 'binary file is not excerped');
+      assert.ok(digest.length <= 14500, 'digest stays bounded: ' + digest.length);
+    } finally { window.AAICLNative.call = prevNativeCall; }
+  });
+
+  await test('checkpoint 43: bug-hunt turn gets deterministic code digest and workspace-redirected bash (no access denial)', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c43d', name: 'test', prompt: '', messages: [] } });
+    app.rememberRepoContext({ folder: 'Fmodel', repo: 'o/Fmodel', branch: 'main', files: 4 });
+    const contents = {
+      'Fmodel/README.md': '# Fmodel\nAndroid Java WebView app.',
+      'Fmodel/app/src/main/java/com/aaicl/app/MainActivity.java': 'package com.aaicl.app;\npublic class MainActivity { /* BUG-MARKER-42 */ }'
+    };
+    const entries = Object.keys(contents).map(p => ({ path: p, dir: false, bytes: contents[p].length }));
+    const modelBodies = [];
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries }), 0); return; }
+      if (method === 'fs.read') {
+        const c = contents[params.path];
+        setTimeout(() => window.__aaiclNativeResolve(id, c == null ? { error: 'یافت نشد' } : { content: c }), 0); return;
+      }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelBodies.push(String(params.body || ''));
+          if (modelBodies.length === 1) {
+            respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'call_43b', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ code: 'cd Fmodel && find . -name "*.java" -type f' }) } }] } }] }) };
+          } else {
+            respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'باگ در MainActivity.java پیدا شد.' } }] }) };
+          }
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0); return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    try {
+      await app.sendMessage('باگ واسم پیدا کن. خط به خط کدها رو بخون', null, {});
+      const st = app.getState();
+      const last = st.clone.messages[st.clone.messages.length - 1];
+      assert.ok(last && last.role === 'assistant', 'assistant answered');
+      assert.ok(String(last.content).includes('MainActivity.java'), 'final answer produced: ' + String(last.content).slice(0, 120));
+      assert.ok(!(last.toolRecords || []).some(r => r.denied && /no-explicit-workspace-intent/.test(r.error || '')), 'no workspace access denial: ' + JSON.stringify(last.toolRecords));
+      assert.ok((last.toolRecords || []).some(r => r.tool === 'code_digest' && r.ok), 'deterministic code digest injected');
+      assert.ok((last.toolRecords || []).some(r => r.tool === 'bash' && r.ok), 'bash call completed via workspace redirect');
+      const joinedBodies = modelBodies.join('\n');
+      assert.ok(joinedBodies.includes('BUG-MARKER-42'), 'real code reached the model');
+      assert.ok(joinedBodies.includes('app-workspace-redirect') || joinedBodies.includes('MainActivity.java'), 'redirected listing reached the model');
+    } finally {
+      window.AAICLNative.call = prevNativeCall;
+      app.runtimeSettings.bash.runners = [];
+      app.getState().repoContext = null;
+    }
+  });
+
+  await test('checkpoint 43: model behavior stats credit the producing model (never the currently active one)', () => {
+    const models = app.getModels();
+    assert.ok(models.length >= 2, 'at least two configured models');
+    const a = models[0].label, b = models[1].label;
+    app.logDiagnostic('model-response', { model: a, turnId: 't43a' });
+    app.logDiagnostic('tool-requested-by-model', { model: a, turnId: 't43a', source: 'provider-native-tool-call', tool: 'bash' });
+    app.logDiagnostic('tool-requested-by-model', { model: b, turnId: 't43b', source: 'textual-tool-block', tool: 'ws_list' });
+    app.logDiagnostic('tool-execution-success', { model: b, turnId: 't43b', tool: 'bash' });
+    app.logDiagnostic('tool-access-decision', { model: a, turnId: 't43a', tool: 'ws_list', allowed: false });
+    const stats = app.modelBehaviorStats();
+    assert.ok(stats[a].nativeToolCalls >= 1, a + ' native credited: ' + JSON.stringify(stats[a]));
+    assert.ok(stats[b].textualToolCalls >= 1, b + ' textual credited');
+    assert.ok(stats[b].bashOk >= 1, b + ' bash success credited');
+    assert.ok(stats[a].workspaceDenied >= 1, a + ' denial credited');
+    const report = app.buildDiagnosticReport();
+    assert.ok(report.content.includes('Bash موفق='), 'diagnostic model status shows per-model bash behavior');
+    assert.ok(report.content.includes(a) && report.content.includes(b), 'diagnostic names the real models');
+  });
+
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));
 })();

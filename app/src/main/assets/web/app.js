@@ -73,6 +73,41 @@
     if (!nativeAvailable()) return;
     diagSaveChain = diagSaveChain.then(function () { return nativeCall('diag.save', { content: reportText }); }).catch(function () {});
   }
+  // Per-model behavior (checkpoint 43): every event is attributed to the
+  // model that actually produced it in its turn (turnId -> model-response
+  // label, plus the explicit model field on fresh tool-request events) —
+  // never to whichever model is active when the report/picker renders.
+  function modelBehaviorStats() {
+    var stats = Object.create(null);
+    (config.models || []).forEach(function (m, i) {
+      stats[m.label || ('مدل ' + (i + 1))] = { responses: 0, nativeToolCalls: 0, textualToolCalls: 0, failures: 0, fallbacksFrom: 0, fallbacksTo: 0, bashOk: 0, bashFail: 0, workspaceOk: 0, workspaceDenied: 0, toolErrors: 0 };
+    });
+    var turnModel = Object.create(null);
+    diagnosticLog.forEach(function (e) {
+      var key = e.model || (e.modelSpec && e.modelSpec.label) || '';
+      var t = e.turnId || '';
+      if (!key || !t) return;
+      if (e.event === 'model-response') turnModel[t] = key;
+      else if (!turnModel[t]) turnModel[t] = key;
+    });
+    diagnosticLog.forEach(function (e) {
+      var key = e.model || (e.modelSpec && e.modelSpec.label) || turnModel[e.turnId || ''] || '';
+      if (!key || !stats[key]) return;
+      var d = stats[key];
+      if (e.event === 'model-response') d.responses++;
+      else if (e.event === 'model-failed' || e.event === 'model-error' || e.event === 'model-transport-error') d.failures++;
+      else if (e.event === 'tool-requested-by-model') {
+        if (e.source === 'provider-native-tool-call') d.nativeToolCalls++;
+        else if (e.source === 'textual-tool-block') d.textualToolCalls++;
+      } else if (e.event === 'tool-execution-success') {
+        if (e.tool === 'bash') d.bashOk++;
+        else if (/^(?:ws_|docx_|pdf_)/.test(e.tool || '')) d.workspaceOk++;
+      } else if (e.event === 'tool-execution-error') {
+        if (e.tool === 'bash') d.bashFail++; else d.toolErrors++;
+      } else if (e.event === 'tool-access-decision' && e.allowed === false) d.workspaceDenied++;
+    });
+    return stats;
+  }
   function buildDiagnosticReport() {
     var events = diagnosticLog.slice();
     var byType = Object.create(null);
@@ -112,23 +147,7 @@
     });
     addDefect('گزارش «پیدا نشد» برای فایل در حالی که فهرست فضای کاری فایل دارد', falseNotFoundCount);
 
-    var modelDefects = Object.create(null);
-    (config.models || []).forEach(function (m, i) { modelDefects[m.label || ('مدل ' + (i + 1))] = { responses: 0, nativeToolCalls: 0, textualToolCalls: 0, failures: 0, fallbacksFrom: 0, fallbacksTo: 0 }; });
-    events.forEach(function (e) {
-      var key = e.model || (e.modelSpec && e.modelSpec.label) || '';
-      if (!key || !modelDefects[key]) return;
-      var d = modelDefects[key];
-      if (e.event === 'model-response') d.responses++;
-      if (e.event === 'model-failed' || e.event === 'model-error') d.failures++;
-    });
-    events.forEach(function (e) {
-      if (e.event !== 'tool-requested-by-model') return;
-      var m = config.models[Router.active];
-      if (m && modelDefects[m.label]) {
-        if (e.source === 'provider-native-tool-call') modelDefects[m.label].nativeToolCalls++;
-        else if (e.source === 'textual-tool-block') modelDefects[m.label].textualToolCalls++;
-      }
-    });
+    var modelDefects = modelBehaviorStats();
     var turnSummaries = [];
     var turns = Object.create(null);
     events.forEach(function (e) {
@@ -209,9 +228,18 @@
     if (!defects.length) lines.push('- نقص ثبت‌شده‌ای در رویدادهای این نشست یافت نشد.');
     else defects.forEach(function (d) { lines.push('- **' + d.defect + '**: ' + d.count + (d.detail ? ' — ' + d.detail : '')); });
     lines.push('', '## وضعیت مدل‌ها');
+    lines.push('', '> رفتار هر مدل در همین نشست (از رویدادهای واقعی، با نسبت‌دادن به مدلِ تولیدکنندهٔ هر رویداد): پاسخ، نوع فراخوانی ابزار، Bash ابری موفق/ناموفق، دسترسی فضای‌کاری موفق/ردشده و شکست‌ها. مدلی با همهٔ صفر در این نشست استفاده نشده است.');
+    var modelIndexByLabel = Object.create(null);
+    (config.models || []).forEach(function (m, i) { modelIndexByLabel[m.label || ('مدل ' + (i + 1))] = i; });
     Object.keys(modelDefects).forEach(function (label) {
       var d = modelDefects[label];
-      lines.push('- ' + label + ': پاسخ=' + d.responses + '، native tool call=' + d.nativeToolCalls + '، tool متنی=' + d.textualToolCalls + '، شکست=' + d.failures);
+      var line = '- ' + label + ': پاسخ=' + d.responses + '، native tool call=' + d.nativeToolCalls + '، tool متنی=' + d.textualToolCalls + '، شکست=' + d.failures;
+      if (d.bashOk || d.bashFail) line += '، Bash موفق=' + d.bashOk + '/ناموفق=' + d.bashFail;
+      if (d.workspaceOk || d.workspaceDenied) line += '، فضای‌کاری موفق=' + d.workspaceOk + '/ردشده=' + d.workspaceDenied;
+      if (d.toolErrors) line += '، خطای ابزار=' + d.toolErrors;
+      var mi = modelIndexByLabel[label];
+      if (mi != null && Router.nativeToolUnsupported && Router.nativeToolUnsupported[mi]) line += '، ابزار نیتیو: پشتیبانی نمی‌شود (فقط متنی)';
+      lines.push(line);
     });
     lines.push('', '## مکالمات کامل');
     conversations.forEach(function (m, i) {
@@ -1040,6 +1068,7 @@
     }
     var now = Date.now();
     var html = '';
+    var behaviorStats = modelBehaviorStats();
     config.models.forEach(function (m, i) {
       var cool = (Router.cooldown[i] || 0);
       var kind = Router.lastKind[i] || '';
@@ -1050,9 +1079,18 @@
       }
       if (!(cool > now) && Router.authFault[i]) { state = 'کلید رد شد'; cls = 'offline'; }
       var tag = Router.active === i && cleanActive() ? 'فعال' : state;
+      var bs = behaviorStats[m.label || ('مدل ' + (i + 1))];
+      var behaviorText = '';
+      if (bs && (bs.responses || bs.nativeToolCalls || bs.textualToolCalls || bs.failures || bs.bashFail || bs.workspaceDenied)) {
+        behaviorText = 'پاسخ ' + fa(bs.responses) + ' · نیتیو ' + fa(bs.nativeToolCalls) + ' · متنی ' + fa(bs.textualToolCalls);
+        if (bs.bashOk || bs.bashFail) behaviorText += ' · Bash ' + fa(bs.bashOk) + '/' + fa(bs.bashFail);
+        if (bs.workspaceOk || bs.workspaceDenied) behaviorText += ' · فضای‌کاری ' + fa(bs.workspaceOk) + '/' + fa(bs.workspaceDenied);
+        if (bs.failures) behaviorText += ' · خطا ' + fa(bs.failures);
+      }
+      if (Router.nativeToolUnsupported && Router.nativeToolUnsupported[i]) behaviorText += (behaviorText ? ' · ' : '') + 'بدون ابزار نیتیو';
       html += '<div class="model-status-row' + (Router.active === i ? ' active' : '') + '">' +
         '<span class="s-dot ' + (cls === 'ready' ? 'connected' : 'rate_limited') + '"></span>' +
-        '<div class="s-meta"><b>مدل ' + fa(i + 1) + '</b><span>' + esc(m.origin.replace(/^https:\/\//, '')) + '</span></div>' +
+        '<div class="s-meta"><b>مدل ' + fa(i + 1) + '</b><span>' + esc(m.origin.replace(/^https:\/\//, '')) + (behaviorText ? '<br>' + esc(behaviorText) : '') + '</span></div>' +
         '<span class="m-tag ' + cls + '">' + esc(tag) + '</span></div>';
     });
     host.innerHTML = html;
@@ -1632,6 +1670,38 @@
     var t = intentNorm(text);
     return /(?:کالاها(?:ش|یش)?|درخواستیش|موارد(?:ش|هاش)|همه\s*موارد|تمام\s*موارد|قیمت\s*(?:هاش|اش|هایش)|قیمتهایش|همشون|همه\s*شون|اونا\s*رو|این(?:ها|ا)\s*رو|اون\s*فایل|همون\s*فایل|موارد\s*درخواستی)/i.test(t);
   }
+  // Active repository context (checkpoint 43): after a deterministic clone
+  // (or a code digest) the app remembers which folder holds the code, so
+  // bug-hunt/review follow-ups («باگ واسم پیدا کن»، «خط به خط کدها رو
+  // بخون») are workspace intent WITHOUT the model first having to
+  // "request workspace access" — previously ws_list was denied with
+  // no-explicit-workspace-intent and the turn died with a refusal.
+  function activeRepoContext() {
+    try {
+      var rc = state && state.repoContext;
+      if (!rc || !rc.folder) return null;
+      if (rc.cloneId && state.clone && String(rc.cloneId) !== String(state.clone.id)) return null;
+      return rc;
+    } catch (e) { return null; }
+  }
+  function rememberRepoContext(patch) {
+    if (!patch || !patch.folder) return;
+    var prev = activeRepoContext() || {};
+    var next = {
+      cloneId: (state.clone && state.clone.id) || prev.cloneId || '',
+      folder: String(patch.folder),
+      repo: patch.repo || prev.repo || '',
+      branch: patch.branch || prev.branch || '',
+      files: patch.files != null ? patch.files : (patch.folder === prev.folder ? (prev.files || 0) : 0),
+      text: patch.folder === prev.folder && prev.text ? prev.text : ''
+    };
+    if (patch.text != null) next.text = String(patch.text).slice(0, 14000);
+    state.repoContext = next;
+  }
+  function codeReviewIntent(text) {
+    var t = intentNorm(text);
+    return /(?:باگ|bug|خط\s*به\s*خط|کدها|کد\s*رو|بررسی\s*کن|بازبینی|ریویو|review|ایراد|مشکلات?\s*(?:کد|برنامه)|این\s*(?:ریپو|پروژه|کد)\s*(?:چیه|چیست)|(?:ریپو|پروژه|کد)\s*(?:رو\s*)?(?:بررسی|بخون|توضیح)|what\s+is\s+this\s+(?:repo|project|code))/i.test(t);
+  }
   function needsWorkspaceTools(text) {
     // Strip «مورد» so its substring «ورد» cannot masquerade as Microsoft Word.
     var t = intentNorm(text).replace(/مورد/g, ' ');
@@ -1665,6 +1735,9 @@
     // رو پیدا کن») are workspace work when the app has an active document.
     if (activeDocContext() && (isDocComplaint(t) || docReferential(t))) return true;
     if (activeDocContext() && semanticIntentScore('edit', t) >= 0.30 && semanticIntentScore('edit', t) > semanticIntentScore('convert', t)) return true;
+    // Code review/bug-hunt against the repo cloned in this conversation is
+    // workspace work; the model must not need to ask for access first.
+    if (activeRepoContext() && codeReviewIntent(t)) return true;
     var semanticFileRef = /(?:فایل|سند|مدرک|فضای\s*کاری|workspace|document|file|folder|پوشه|متن|محتوا)/i.test(t);
     if (semanticFileRef && semanticIntentScore('inventory', t) >= 0.30) return true;
     if (semanticFileRef && semanticIntentScore('read', t) >= 0.25) return true;
@@ -1725,6 +1798,10 @@
     var t = intentNorm(workspaceToolIntentContext(text)), name = String(tool || '');
     if (!/^(?:ws_|docx_|pdf_)/.test(name)) return true;
     if (!needsWorkspaceTools(t)) return false;
+    // Repository code review (checkpoint 43): once a repo is cloned in this
+    // conversation, listing/reading/searching its files is granted by the
+    // app itself — the model never has to ask for workspace access first.
+    if (activeRepoContext() && codeReviewIntent(t) && /^(?:ws_list|ws_read|ws_search)$/.test(name)) return true;
     var docIntent = needsDocumentTools(t);
     var has = function (rx) { return rx.test(t); };
     if (/^(?:docx_|pdf_)/.test(name) && !docIntent) return false;
@@ -2836,6 +2913,19 @@
         if (!dcAttached) out.push({ role: 'user', content: dcSnippet });
       }
     }
+    // Active repository anchor (checkpoint 43): carry the cloned repo's code
+    // digest into later requests so follow-ups («باگ پیدا کن»، «خط‌به‌خط
+    // کدها رو بخون») reach the model with real code instead of forcing it
+    // to beg for workspace access before it may answer.
+    var rcHist = activeRepoContext();
+    if (rcHist && rcHist.folder && rcHist.text) {
+      var rcSnippet = '[ریپوی فعال گفتگو: ' + rcHist.folder + (rcHist.repo ? ' (' + rcHist.repo + ')' : '') + '\nهضم واقعی کد (گزیدهٔ فایل‌های کلیدی فضای کاری):\n' + String(rcHist.text).slice(0, 6000) + ']';
+      var rcSerialized = '';
+      try { rcSerialized = JSON.stringify(out); } catch (e2) { rcSerialized = ''; }
+      if (rcSerialized.indexOf(String(rcHist.text).slice(0, 80)) < 0) {
+        out.push({ role: 'user', content: rcSnippet });
+      }
+    }
     return out;
   }
   async function sendMessage(text, attachedImage, opts) {
@@ -2996,6 +3086,145 @@
     return !!CLONE_TEXT_EXTS[base.slice(base.lastIndexOf('.') + 1).toLowerCase()];
   }
 
+  // Deterministic code digest (checkpoint 43): the APP reads the real repo
+  // files from the workspace and hands the model a bounded digest (layout +
+  // excerpts of key files). Programming/review answers must be grounded in
+  // this, never in a cloud sandbox that cannot see the clone.
+  async function buildCodeDigest(folder, cloneId) {
+    var root = String(folder || '').replace(/\/+$/, '');
+    var listed = await nativeCall('fs.list', { id: cloneId, path: root, depth: 4 });
+    if (!listed || listed.error || !listed.entries) return '';
+    var entries = listed.entries.filter(function (e) { return e && e.path; });
+    var files = entries.filter(function (e) { return !e.dir; });
+    var dirs = entries.filter(function (e) { return e.dir; });
+    var extCount = Object.create(null);
+    files.forEach(function (e) {
+      var m = String(e.path).match(/\.([A-Za-z0-9]+)$/);
+      var k = m ? m[1].toLowerCase() : '(بدون پسوند)';
+      extCount[k] = (extCount[k] || 0) + 1;
+    });
+    var extLines = Object.keys(extCount).sort(function (a, b) { return extCount[b] - extCount[a]; }).slice(0, 12).map(function (k) { return k + ': ' + extCount[k]; }).join('، ');
+    function baseName(pp) { return String(pp).split('/').pop().toLowerCase(); }
+    var markers = ['readme.md', 'readme', 'readme.txt', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'pom.xml', 'package.json', 'pubspec.yaml', 'cargo.toml', 'androidmanifest.xml', 'requirements.txt', 'go.mod', 'makefile', 'dockerfile'];
+    function scoreOf(e) {
+      var b = baseName(e.path); var sc = 0;
+      if (markers.indexOf(b) >= 0) sc += 100;
+      if (/^(main|index|app|application)\./.test(b)) sc += 60;
+      if (/activity|screen|viewmodel|controller|service|store|database|repository|api|client|server|router|bridge/.test(b)) sc += 30;
+      if (/\.(java|kt|js|ts|tsx|jsx|py|go|rs|swift|c|cc|cpp|h|cs|php|rb|dart|scala)$/i.test(e.path)) sc += 10;
+      return sc;
+    }
+    var textLike = /\.(md|txt|json|gradle|kts|xml|yaml|yml|toml|properties|html?|css|java|kt|js|ts|tsx|jsx|py|go|rs|swift|c|cc|cpp|h|cs|php|rb|dart|scala|sh)$/i;
+    var binaryLike = /\.(png|jpe?g|gif|webp|ico|pdf|zip|jar|apk|aar|so|dll|exe|class|bin|dat|ttf|otf|woff2?|mp[34]|wav|ogg|gz|xz|bz2)$/i;
+    var ranked = files.slice().sort(function (a, b) { return scoreOf(b) - scoreOf(a) || (b.bytes || 0) - (a.bytes || 0); });
+    var picked = [];
+    for (var i = 0; i < ranked.length && picked.length < 10; i++) {
+      var e = ranked[i];
+      if ((e.bytes || 0) > 262144) continue;
+      if (binaryLike.test(e.path)) continue;
+      if (!textLike.test(e.path) && scoreOf(e) < 10) continue;
+      picked.push(e);
+    }
+    var parts = [];
+    parts.push('[ساختار ریپو در پوشهٔ «' + (root || '.') + '»ی فضای کاری]');
+    parts.push('پوشه‌ها: ' + (dirs.slice(0, 40).map(function (d) { return d.path; }).join('، ') || '(ندارد)'));
+    parts.push('فایل‌ها (' + fa(files.length) + ' فایل): ' + files.slice(0, 120).map(function (f) { return f.path; }).join('، '));
+    if (extLines) parts.push('پسوندها: ' + extLines);
+    var budget = 14000;
+    for (var j = 0; j < picked.length && budget > 0; j++) {
+      var f = picked[j];
+      try {
+        var r = await nativeCall('fs.read', { id: cloneId, path: f.path, maxBytes: 40000 });
+        if (!r || r.error || r.content == null) continue;
+        var excerpt = String(r.content).slice(0, Math.min(2600, budget));
+        budget -= excerpt.length;
+        parts.push('\n--- فایل: ' + f.path + ' (' + fa(f.bytes || 0) + ' بایت) ---\n' + excerpt);
+      } catch (e2) { /* skip unreadable file */ }
+    }
+    return parts.join('\n').slice(0, 14500);
+  }
+  // Local-file Bash redirect (checkpoint 43): model Bash aimed at phone
+  // files (cd Fmodel && find ..., cat ..., ls <folder>, unzip -p x.docx ...)
+  // can only fail in the cloud sandbox, which never sees the clone. Detect
+  // those shapes and answer them from the real workspace, honestly labeled.
+  function detectLocalFileBash(code) {
+    var t = String(code || '').trim();
+    if (!t || t.length > 2000) return null;
+    var repoCtx = activeRepoContext();
+    var cdMatch = t.match(/(?:^|[;&|]\s*)cd\s+["']?([^\s;&|"'<>]+)["']?\s*(?:&&|;)/);
+    var cdDir = cdMatch ? String(cdMatch[1]).replace(/\/+$/, '') : '';
+    if (cdDir === '..') cdDir = '';
+    var findMatch = t.match(/\bfind\s+(\S+)?/);
+    if (findMatch) {
+      var findPath = findMatch[1] && findMatch[1].indexOf('-') !== 0 ? String(findMatch[1]).replace(/\/+$/, '') : '';
+      var nameMatch = t.match(/-name\s+["']?([^"'\s]+)["']?/);
+      var folder = '';
+      if (cdDir && cdDir !== '.') folder = cdDir;
+      else if (findPath && findPath !== '.') folder = findPath;
+      else if (repoCtx) folder = repoCtx.folder;
+      if (!folder && !repoCtx && !cdDir && (!findPath || findPath === '.')) return null;
+      return { kind: 'find', folder: folder, namePattern: nameMatch ? nameMatch[1] : '', typeF: /-type\s+f\b/.test(t) };
+    }
+    var lsMatch = t.match(/(?:^|[;&|]\s*)(?:cd\s+["']?([^\s;&|"'<>]+)["']?\s*(?:&&|;)\s*)?ls\b\s*(.*)$/);
+    if (lsMatch) {
+      var lsArgs = String(lsMatch[2] || '').trim().split(/\s+/).filter(function (a) { return a && a.indexOf('-') !== 0; });
+      var lsFolder = '';
+      if (lsMatch[1] && lsMatch[1] !== '.') lsFolder = String(lsMatch[1]).replace(/\/+$/, '');
+      else if (lsArgs[0]) lsFolder = String(lsArgs[0]).replace(/\/+$/, '');
+      else if (repoCtx) lsFolder = repoCtx.folder;
+      if (!lsFolder && !repoCtx) return null;
+      return { kind: 'ls', folder: lsFolder };
+    }
+    var unzipMatch = t.match(/\bunzip\s+-p\s+["']?([^\s"']+\.docx)["']?/i);
+    if (unzipMatch) {
+      var dc = activeDocContext();
+      return { kind: 'unzip-docx', path: (dc && dc.path) || unzipMatch[1] };
+    }
+    var catMatch = t.match(/\bcat\s+["']([^"']+)["']/) || t.match(/\bcat\s+([^\s;&|<>]+)/);
+    if (catMatch) {
+      var cp = String(catMatch[1] || '');
+      if (cp && cp.charAt(0) !== '/' && cp.indexOf('/tmp') !== 0 && cp.charAt(0) !== '~') {
+        var resolved = cp.replace(/^\.\//, '');
+        if (cdDir && cdDir !== '.' && resolved.indexOf(cdDir + '/') !== 0 && resolved !== cdDir) resolved = cdDir + '/' + resolved;
+        else if (repoCtx && resolved.indexOf(repoCtx.folder + '/') !== 0 && resolved !== repoCtx.folder) resolved = repoCtx.folder + '/' + resolved;
+        return { kind: 'cat', path: resolved };
+      }
+      return null;
+    }
+    return null;
+  }
+  async function runBashWorkspaceRedirect(code, cloneId) {
+    var det = detectLocalFileBash(code);
+    if (!det) return null;
+    try {
+      if (det.kind === 'find' || det.kind === 'ls') {
+        var listed = await nativeCall('fs.list', { id: cloneId, path: det.folder || '', depth: 4 });
+        if (!listed || listed.error || !listed.entries) return null;
+        var rows = listed.entries.slice();
+        if (det.kind === 'find') {
+          if (det.typeF) rows = rows.filter(function (e) { return !e.dir; });
+          if (det.namePattern) {
+            var esc = det.namePattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+            var rx = new RegExp(esc, 'i');
+            rows = rows.filter(function (e) { return rx.test(String(e.path).split('/').pop()); });
+          }
+        }
+        var lines = rows.slice(0, 80).map(function (e) { return e.path + (e.dir ? '/' : ''); });
+        return { tool: 'bash', ok: true, stdout: lines.join('\n'), stderr: '', exitCode: 0, runner: 'app-workspace-redirect', redirectedFrom: String(code).slice(0, 200) };
+      }
+      if (det.kind === 'cat') {
+        var read = await nativeCall('fs.read', { id: cloneId, path: det.path, maxBytes: 40000 });
+        if (!read || read.error || read.content == null) return null;
+        return { tool: 'bash', ok: true, stdout: String(read.content).slice(0, 8000), stderr: '', exitCode: 0, runner: 'app-workspace-redirect', redirectedFrom: String(code).slice(0, 200) };
+      }
+      if (det.kind === 'unzip-docx') {
+        var d = await nativeCall('docx.read', { id: cloneId, path: det.path });
+        if (!d || d.error || !d.text) return null;
+        return { tool: 'bash', ok: true, stdout: String(d.text).slice(0, 8000), stderr: '', exitCode: 0, runner: 'app-workspace-redirect', redirectedFrom: String(code).slice(0, 200) };
+      }
+    } catch (e) { return null; }
+    return null;
+  }
   async function deterministicRepoClone(req, cloneId) {
     var owner = String(req.owner || ''), repo = String(req.repo || '');
     var headers = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'Fmodel' };
@@ -3059,6 +3288,7 @@
     var nudged = false;
     var modelEchoNudged = false;
     var deniedWorkspaceCalls = 0;
+    var steeredRepoDigest = false;
     var toolIntentText = workspaceToolIntentContext(userText);
     var searchPlan = classifySearchIntent(toolIntentText, Router.selected);
     var searchState = 'not-needed';
@@ -3103,7 +3333,7 @@
     var transcript = '\n[اجرای واقعی Bash در sandbox ابری در همین نوبت]\n' +
       JSON.stringify({ ok: !!bashResult.ok, runner: bashResult.runner || '', exitCode: bashResult.exitCode,
         stdout: bashResult.stdout || '', stderr: bashResult.stderr || '', error: bashResult.error || '' }).slice(0, 6000) +
-      '\n[از این خروجی واقعی استفاده کن؛ وانمود نکن به فایل‌های گوشی یا workspace دسترسی داری.]';
+      '\n[از این خروجی واقعی استفاده کن؛ Bash ابری به فایل‌های گوشی دسترسی ندارد و محتوای واقعی فایل‌ها فقط از باکس‌های مشخص اپ (فهرست فایل‌ها/هضم کد) می‌آید؛ خارج از آن‌ها چیزی را حدس نزن.]';
 
     if (!attachedImage && wantsImageRequest(userText)) {
       onTool('ساخت تصویر با مدل انتخاب‌شده…', true);
@@ -3171,7 +3401,21 @@
         logDiagnostic(repoResult.written ? 'repo-clone-success' : 'repo-clone-error', { owner: ghRepo.owner, repo: ghRepo.repo, branch: repoResult.branch, elapsedMs: Date.now() - repoStartedAt, filesWritten: repoResult.written, totalFiles: repoResult.totalFiles, skippedCount: repoResult.skippedCount, truncated: repoResult.truncated });
         turnToolRecords.push({ tool: 'repo_clone', ok: repoResult.written > 0, error: repoResult.written ? '' : 'هیچ فایلی نوشته نشد', path: repoResult.folder, deterministic: true });
         transcript += '\n[کلون ریپو توسط خود اپ به فضای کاری فعال انجام شد]\n' + JSON.stringify(repoResult) +
-          '\nبه کاربر بگو فایل‌های ریپو در پوشهٔ «' + repoResult.folder + '» در فضای کاری فعال قرار گرفتند و تعداد فایل‌های نوشته‌شده/ردشده را بگو؛ وانمود نکن در /tmp گوشی است.';
+          '\nبه کاربر بگو فایل‌های ریپو در پوشهٔ «' + repoResult.folder + '» در فضای کاری فعال قرار گرفتند و تعداد فایل‌های نوشته‌شده/ردشده را بگو؛ وانمود نکن در /tmp گوشی است. اگر کاربر تحلیل/بررسی/یافتن باگ خواسته، دقیقاً بر اساس هضم واقعی کد (باکس زیر) جواب بده و مسیر فایل‌ها را ذکر کن؛ هیچ فایل یا فناوری‌ای خارج از آن نساز.';
+        if (repoResult.written && repoResult.folder) {
+          rememberRepoContext({ folder: repoResult.folder, repo: ghRepo.owner + '/' + ghRepo.repo, branch: repoResult.branch || '', files: repoResult.written });
+          try {
+            var cloneDigest = await buildCodeDigest(repoResult.folder, state.clone.id);
+            if (cloneDigest) {
+              var rcAfterClone = activeRepoContext();
+              if (rcAfterClone) rcAfterClone.text = cloneDigest.slice(0, 14000);
+              transcript += '\n[هضم واقعی کد ریپو — خود اپ از فایل‌های واقعی فضای کاری خوانده؛ فقط بر اساس همین مسیرها و محتوای واقعی جواب بده و هیچ فایل/فناوری‌ای را از خودت اضافه نکن]\n' + cloneDigest;
+              logDiagnostic('code-digest-built', { folder: repoResult.folder, digestChars: cloneDigest.length, source: 'after-deterministic-clone' });
+            }
+          } catch (digestErr) {
+            logDiagnostic('code-digest-error', { folder: repoResult.folder, error: String((digestErr && digestErr.message) || digestErr) });
+          }
+        }
         onTool(repoResult.written ? ('ریپو در فضای کاری کلون شد: ' + repoResult.folder) : 'کلون ریپو فایلی ننوشت', repoResult.written > 0);
       } catch (repoErr) {
         var repoErrText = String((repoErr && repoErr.message) || repoErr);
@@ -3179,6 +3423,36 @@
         turnToolRecords.push({ tool: 'repo_clone', ok: false, error: repoErrText, deterministic: true });
         transcript += '\n[کلون ریپو به فضای کاری ناموفق بود] ' + repoErrText + '\nوانمود نکن کلون انجام شده است؛ محدودیت را به کاربر بگو.';
         onTool('کلون ریپو ناموفق بود', false);
+      }
+    }
+
+    // Code-review/bug-hunt follow-up (checkpoint 43): a repo was cloned earlier
+    // and the user now asks to review it / find bugs / «خط به خط کدها رو
+    // بخون». The APP supplies the real code digest deterministically — the
+    // model never has to request workspace access, and cloud Bash (which
+    // cannot see the clone) is not the way to read the code.
+    var repoCtxNow = activeRepoContext();
+    if (repoCtxNow && codeReviewIntent(toolIntentText)) {
+      try {
+        var followDigest = repoCtxNow.text || '';
+        if (!followDigest) {
+          onTool('در حال خواندن کدهای ریپو از فضای کاری…', true);
+          followDigest = await buildCodeDigest(repoCtxNow.folder, state.clone.id);
+          if (followDigest) {
+            var rcFollow = activeRepoContext();
+            if (rcFollow) rcFollow.text = followDigest.slice(0, 14000);
+          }
+        }
+        if (followDigest) {
+          logDiagnostic('code-digest-injected', { folder: repoCtxNow.folder, digestChars: followDigest.length, source: 'code-review-followup' });
+          transcript += '\n[هضم واقعی کد ریپو «' + repoCtxNow.folder + '» — خود اپ فایل‌های واقعی فضای کاری را خوانده است؛ باگ‌ها و تحلیل را فقط بر اساس همین مسیرها/محتوای واقعی بگو، برای هر یافته مسیر فایل و بخش مربوط را ذکر کن و هیچ فایل یا فناوری‌ای را از خودت اختراع نکن]\n' + followDigest;
+          turnToolRecords.push({ tool: 'code_digest', ok: true, path: repoCtxNow.folder, deterministic: true });
+        } else {
+          transcript += '\n[هضم کد] خواندن فایل‌های ریپو «' + repoCtxNow.folder + '» ممکن نبود؛ صریح به کاربر بگو و هیچ کدی را حدس نزن.';
+        }
+      } catch (digestErr2) {
+        logDiagnostic('code-digest-error', { folder: repoCtxNow.folder, error: String((digestErr2 && digestErr2.message) || digestErr2), source: 'code-review-followup' });
+        transcript += '\n[هضم کد] خطا در خواندن ریپو: ' + String((digestErr2 && digestErr2.message) || digestErr2);
       }
     }
 
@@ -3512,6 +3786,7 @@
       var toolEventId = 'tool-' + round + '-' + Date.now().toString(36);
       logDiagnostic('tool-requested-by-model', { toolEventId: toolEventId, tool: call.tool,
         source: nativeCalls.length ? 'provider-native-tool-call' : 'textual-tool-block',
+        model: config.models[res.index] ? config.models[res.index].label : '',
         argumentKeys: Object.keys(call.args || {}), access: modelAppAccess(userText, searchPlan, searchState, config.models[res.index], roundToolNames) });
       var denialReason = '';
       if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(toolIntentText, call.tool)) {
@@ -3536,7 +3811,9 @@
         );
         if (deniedWorkspaceCalls >= 2) {
           logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'repeated-denied-workspace-tool' });
-          return { ok: true, answer: needsWorkspaceTools(toolIntentText)
+          return { ok: true, answer: (activeRepoContext() && codeReviewIntent(toolIntentText))
+            ? 'مدل برای خواندن کد ریپو ابزار فضای کاری را تکرار کرد و اجرای تکراری متوقف شد تا کد اشتباه حدس زده نشود. اپ هضم واقعی کد را خودکار در اختیار مدل می‌گذارد؛ درخواست را دوباره بفرست تا بر اساس فایل‌های واقعی پاسخ داده شود.'
+            : needsWorkspaceTools(toolIntentText)
             ? 'مدل ابزار نامتناسب با درخواست را تکرار کرد؛ برای جلوگیری از اجرای اشتباه، آن ابزار متوقف شد. فایل‌ها تغییر نکردند؛ نام فایل و عملیات را دقیق‌تر بنویس.'
             : 'این درخواست به فضای کاری یا فایل‌های دستگاه مربوط نبود؛ بنابراین ابزار محلی اجرا نشد. نتوانستم پاسخ را بدون آن ابزار کامل کنم؛ لطفاً درخواست را دوباره بفرست.',
             thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools, toolRecords: turnToolRecords };
@@ -3565,6 +3842,10 @@
         }
         onTool('اجرای تکراری ابزار مسدود شد؛ نتیجهٔ قبلی دوباره ارائه شد.', false);
         transcript += '\n[کنترل تکرار ابزار] این ابزار با همین ورودی قبلاً اجرا شده و نتیجهٔ قبلی کافی است؛ آن را دوباره اجرا نکن. نتیجه: ' + JSON.stringify(previousToolResults[callSignature] || {}).slice(0, 5000) + '\nاکنون پاسخ نهایی را بنویس.';
+        if (call.tool === 'bash' && activeRepoContext() && activeRepoContext().text && !steeredRepoDigest) {
+          steeredRepoDigest = true;
+          transcript += '\n[راهنمایی] Bash ابری فایل‌های گوشی/ریپوی کلون‌شده را نمی‌بیند و تکرار همان دستور نتیجهٔ جدیدی نمی‌دهد. هضم واقعی کد ریپو «' + activeRepoContext().folder + '»:\n' + String(activeRepoContext().text).slice(0, 8000) + '\nبر اساس همین کد واقعی پاسخ نهایی را بنویس و مسیر فایل‌ها را ذکر کن.';
+        }
         continue;
       }
       // If the app already converted deterministically this turn, a model repeat
@@ -3596,7 +3877,24 @@
         argumentKeys: Object.keys(call.args || {}) });
       var cachedDeterministicRead = (call.tool === 'docx_read' || call.tool === 'pdf_read') ? deterministicReadResults[call.tool] : null;
       if (cachedDeterministicRead) logDiagnostic('tool-execution-skipped', { toolEventId: toolEventId, tool: call.tool, deterministic: true, reason: 'already-read-deterministically-this-turn', path: cachedDeterministicRead.path });
-      var result = cachedDeterministicRead ? { tool: call.tool, ok: true, path: cachedDeterministicRead.path, text: cachedDeterministicRead.text } : await execLocalTool(call, state.clone.id);
+      var result;
+      if (cachedDeterministicRead) {
+        result = { tool: call.tool, ok: true, path: cachedDeterministicRead.path, text: cachedDeterministicRead.text };
+      } else if (call.tool === 'bash') {
+        // Local-file Bash redirect (checkpoint 43): Bash aimed at phone files
+        // would only fail in the cloud sandbox, which never sees the clone.
+        // Answer from the real workspace first; fall back to the sandbox.
+        var redirectedBash = await runBashWorkspaceRedirect(String(call.args.code || call.args.command || ''), state.clone.id);
+        if (redirectedBash) {
+          result = redirectedBash;
+          logDiagnostic('bash-workspace-redirect', { toolEventId: toolEventId, folder: (activeRepoContext() || {}).folder || '', stdoutChars: String(redirectedBash.stdout || '').length });
+          onTool('نتیجهٔ Bash از فایل‌های واقعی فضای کاری آمد (نه sandbox ابری)', true);
+        } else {
+          result = await execLocalTool(call, state.clone.id);
+        }
+      } else {
+        result = await execLocalTool(call, state.clone.id);
+      }
       if (result.ok && /^(?:ws_write|ws_append|ws_share|docx_create|docx_replace|docx_set_cell|docx_add_paragraphs|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
         if (state.activeView === 'files') await renderFiles();
         if (state.activeView === 'storage') await renderStorage();
@@ -5034,9 +5332,16 @@
       performanceMemory: performanceMemory,
       toolRecordSummary: toolRecordSummary,
       buildDiagnosticReport: buildDiagnosticReport,
+      modelBehaviorStats: modelBehaviorStats,
       parseGithubRepoRequest: parseGithubRepoRequest,
       resolveDocxTarget: resolveDocxTarget,
       deterministicRepoClone: deterministicRepoClone,
+      buildCodeDigest: buildCodeDigest,
+      detectLocalFileBash: detectLocalFileBash,
+      runBashWorkspaceRedirect: runBashWorkspaceRedirect,
+      activeRepoContext: activeRepoContext,
+      rememberRepoContext: rememberRepoContext,
+      codeReviewIntent: codeReviewIntent,
       isTextClonePath: isTextClonePath,
       intentNorm: intentNorm,
       logDiagnostic: logDiagnostic,
