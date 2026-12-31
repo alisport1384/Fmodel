@@ -303,10 +303,12 @@ test('model/app access snapshot distinguishes app-mediated workspace access from
   assert.strictEqual(localAccess.workspaceDirectFilesystemAccessForModel, false);
   assert.strictEqual(localAccess.workspaceToolsDescribedInPrompt, true);
   assert.strictEqual(localAccess.workspaceInventoryFetchedByApp, true);
-  assert.strictEqual(localAccess.workspaceScope, 'active clone only; app enforces operation/path policy');
+  assert.strictEqual(localAccess.workspaceScope, 'active clone only; app enforces operation/path policy and confirm-gates write operations');
   const generalAccess = app.modelAppAccess('سلام، خوبی؟', app.classifySearchIntent('سلام، خوبی؟', 4), 'not-started');
-  assert.strictEqual(generalAccess.workspaceToolsDescribedInPrompt, false);
-  assert.strictEqual(generalAccess.workspaceScope, 'not granted');
+  // Checkpoint 41: tools are always offered/described (compact catalog), even
+  // when this particular turn has no workspace intent.
+  assert.strictEqual(generalAccess.workspaceToolsDescribedInPrompt, true);
+  assert.strictEqual(generalAccess.workspaceScope, 'active clone only; app enforces operation/path policy and confirm-gates write operations');
 });
 
 test('Persian workspace inventory asks bypass web search and request workspace tools', () => {

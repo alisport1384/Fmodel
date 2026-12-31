@@ -41,7 +41,7 @@
         : 'textual TOOL block parsed by app; provider-native schema unavailable for this endpoint',
       workspaceIntent: workspaceIntent,
       workspaceIntentInheritedFromConversation: intentText !== String(userText || ''),
-      workspaceToolsDescribedInPrompt: !!workspaceIntent,
+      workspaceToolsDescribedInPrompt: true,
       bashToolDescribedInPrompt: true,
       bashToolAvailable: true,
       bashExecutedByAppEveryTurn: true,
@@ -50,7 +50,7 @@
         ? 'AAICL sl* worker ignores client body.tools/tool_choice and runs its own server TOOLS; textual aaicl-tool contract plus deterministic app routes (inventory, docx_to_pdf, GitHub repo clone) are operative for sl*'
         : '',
       workspaceDirectFilesystemAccessForModel: false,
-      workspaceScope: workspaceIntent ? 'active clone only; app enforces operation/path policy' : 'not granted',
+      workspaceScope: 'active clone only; app enforces operation/path policy and confirm-gates write operations',
       webSearchDecision: searchPlan ? searchPlan.reason : 'unknown',
       webSearchExecutedByApp: searchState === 'done' || searchState === 'failed',
       webSearchState: searchState || 'not-started',
@@ -1199,7 +1199,12 @@
     opts = opts || {};
     var names = CORE_TOOLS.slice();
     var intent = opts.intentText != null ? opts.intentText : workspaceToolIntentContext(opts.userText || '');
-    if (needsWorkspaceTools(intent)) names = names.concat(WORKSPACE_TOOLS);
+    void intent;
+    // Always-on tool availability (checkpoint 41): the user must never need to
+    // guess trigger words for a tool to exist. The catalog is only 20 tools, so
+    // native schemas stay affordable; side effects remain confirm/policy gated
+    // at execution time. Intent now only drives deterministic app-side routes.
+    names = names.concat(WORKSPACE_TOOLS);
     if (opts.allowWebSearch) names.push('web_search');
     if (opts.allowRag) names.push('rag_search');
     return names;
@@ -1480,6 +1485,80 @@
     // Normalise ZWNJ/ZWSP to a plain space before intent matching only.
     return String(text || '').replace(/[\u200c\u200b]/g, ' ');
   }
+  // Local semantic intent scoring (checkpoint 41): char n-gram cosine against
+  // paraphrase prototypes per operation. This replaces the burden of finding
+  // exact trigger words: unseen phrasings that *mean* read/inventory/convert
+  // score high even when no regex verb matched. Pure JS, no network/model call.
+  var SEMANTIC_SEEDS = {
+    inventory: [
+      'در فضای کاری چه فایل هایی داریم',
+      'چه فایل هایی توی فضای کاری هست',
+      'فهرست فایل های فضای کاری رو نشون بده',
+      'اسم فایل های موجود رو بگو',
+      'چند تا فایل داریم',
+      'what files are in the workspace',
+      'list the files in my workspace',
+      'show me what is in the workspace'
+    ],
+    read: [
+      'متن فایل رو بخون و توضیح بده',
+      'محتوای سند رو برام بگو',
+      'ببین توی این فایل چی نوشته',
+      'این فایل درباره چیه',
+      'خلاصه فایل رو بگو',
+      'محتوای فایل رو نشون بده',
+      'read the document and explain it',
+      'show me the content of this file',
+      'summarize this document for me',
+      'what is inside this file'
+    ],
+    convert: [
+      'فایل ورد رو به پی دی اف تبدیل کن',
+      'این سند رو پی دی اف کن',
+      'ورد رو ببر توی پی دی اف',
+      'خروجی پی دی اف از فایل بگیر',
+      'convert this word document to pdf',
+      'export the document as pdf',
+      'turn this docx into a pdf'
+    ]
+  };
+  var semanticSeedVectors = {};
+  function semanticNorm(text) {
+    return intentNorm(text)
+      .replace(/\S+\.(?:docx|pdf|md|txt|json|csv|markdown|html?|png|jpe?g|zip)\b/gi, ' فایل ')
+      .replace(/[^\w\u0600-\u06FF\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function ngramVector(text) {
+    var t = ' ' + semanticNorm(text) + ' ';
+    var v = Object.create(null);
+    for (var n = 3; n <= 5; n++) {
+      for (var i = 0; i + n <= t.length; i++) {
+        var g = t.slice(i, i + n);
+        v[g] = (v[g] || 0) + 1;
+      }
+    }
+    var norm = 0;
+    for (var k in v) norm += v[k] * v[k];
+    return { v: v, norm: Math.sqrt(norm) };
+  }
+  function semanticIntentScore(op, text) {
+    var seeds = SEMANTIC_SEEDS[op];
+    if (!seeds || !text) return 0;
+    if (!semanticSeedVectors[op]) semanticSeedVectors[op] = seeds.map(function (sd) { return ngramVector(sd); });
+    var q = ngramVector(text);
+    if (!q.norm) return 0;
+    var best = 0;
+    semanticSeedVectors[op].forEach(function (sv) {
+      if (!sv.norm) return;
+      var dot = 0;
+      for (var k in q.v) if (sv.v[k]) dot += q.v[k] * sv.v[k];
+      var score = dot / (q.norm * sv.norm);
+      if (score > best) best = score;
+    });
+    return best;
+  }
   function isWorkspaceInventoryQuestion(text) {
     var t = intentNorm(text);
     var workspaceRef = /(?:فضا(?:ی[\s\u200c]*کاری)?|workspace|my\s+workspace)/i.test(t);
@@ -1517,6 +1596,12 @@
     // Complaints about a blank/unreadable output file are workspace work too:
     // a PDF that is white/empty must fetch the inventory and re-convert.
     if (/(?:فایل|سند|pdf|پی\s*دی\s*اف|docx|word|ورد)/i.test(t) && /(?:سفید|خالی|دیده\s*نمیشه|دیده\s*نمی.?شه|هیچی\s*(?:توش|داخلش)|باز\s*نمی|مشاهده\s*نیست|دانلود)/i.test(t)) return true;
+    // Semantic matches additionally require a file/workspace reference, so
+    // generic phrases like «این موضوع را توضیح بده» stay non-workspace work.
+    var semanticFileRef = /(?:فایل|سند|مدرک|فضای\s*کاری|workspace|document|file|folder|پوشه|متن|محتوا)/i.test(t);
+    if (semanticFileRef && semanticIntentScore('inventory', t) >= 0.30) return true;
+    if (semanticFileRef && semanticIntentScore('read', t) >= 0.25) return true;
+    if (semanticFileRef && semanticIntentScore('convert', t) >= 0.28) return true;
     var nouns = '(?:فایل|پوشه|فضا(?:ی\\s*کاری)?|workspace|folder|document|clone|کلون|ریپو|ریپازیتوری|repository|repo|github|گیت\\s*هاب|word|ورد|docx|pdf|پی\\s*دی\\s*اف)';
     var actions = '(?:بساز|ایجاد\\s*کن|بنویس|ذخیره(?:\\s*کن)?|بخوان|باز\\s*کن|ویرایش(?:[\\s‌]*(?:کن|ش\\s*کن))?|ادیت(?:[\\s‌]*(?:کن|ش\\s*کن))?|اصلاح(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویسی(?:[\\s‌]*(?:کن|ش\\s*کن))?|بازنویس|دستکاری(?:[\\s‌]*(?:کن|ش\\s*کن))?|اعمال(?:[\\s‌]*(?:کن|ش\\s*کن))?|قالب(?:بندی)?(?:ش)?[\\s‌]*کن|تجدیدنظر(?:[\\s‌]*کن)?|بازبینی(?:[\\s‌]*کن)?|تغییر(?:[\\s‌]*(?:بده|ش\\s*بده|کن))?|عوض(?:[\\s‌]*(?:کن|ش\\s*کن))?|درست(?:[\\s‌]*(?:کن|ش\\s*کن))?|جایگزین(?:[\\s‌]*(?:کن|ش\\s*کن))?|پاک(?:[\\s‌]*(?:کن|ش\\s*کن))?|حذف(?:[\\s‌]*کن)?|اضافه(?:[\\s‌]*کن)?|افزودن|الحاق|جابه\\s*جا|اشتراک(?:\\s*گذاری)?|فهرست|لیست|تبدیل(?:[\\s‌]*(?:کن|ش\\s*کن|به))?|پی[\\s‌]*دی[\\s‌]*اف(?:ش)?[\\s‌]*کن|pdf(?:ش)?[\\s‌]*کن|در(?:بیار|آور)|برگردون(?:[\\s‌]*(?:به|ش\\s*به))?|برگردان(?:[\\s‌]*(?:به|ش\\s*به))?|خروجی(?:.{0,12})?(?:بگیر|گرفتن)|صادر(?:[\\s‌]*کن)?|فرمت[\\s‌]*(?:کن|بده|ش\\s*کن)|convert|transform|transcode|reformat|export|save[\\s_-]*as|change[\\s_-]+format|search|read|open|extract|write|save|create|generate|edit|revise|rewrite|correct|modify|replace|update|append|add|delete|share|list|browse|move|rename|remove|کلون\\s*کن|clone|دانلود\\s*کن|download)';
     return new RegExp(nouns + '.{0,45}' + actions + '|' + actions + '.{0,45}' + nouns, 'i').test(t);
@@ -1550,7 +1635,14 @@
   }
   function needsDocumentTools(text) {
     var t = intentNorm(text).replace(/مورد/g, ' ');
-    return /(?:docx|word|pdf|پی\s*دی\s*اف|ورد)/i.test(t) && needsWorkspaceTools(t);
+    if (/(?:docx|word|pdf|پی\s*دی\s*اف|ورد)/i.test(t) && needsWorkspaceTools(t)) return true;
+    // Semantic document intent (checkpoint 41): phrases that clearly mean
+    // read/convert a document even without any docx/pdf word in them. Requires
+    // a document reference and a stronger score so generic «توضیح بده» or news
+    // about PDFs do not count as document work.
+    var semanticDocRef = /(?:فایل|سند|مدرک|متن|محتوا|document|file)/i.test(t);
+    if (!semanticDocRef) return false;
+    return semanticIntentScore('read', t) >= 0.40 || semanticIntentScore('convert', t) >= 0.40;
   }
   function canUseWorkspaceTool(text, tool) {
     var t = intentNorm(workspaceToolIntentContext(text)), name = String(tool || '');
@@ -1560,13 +1652,13 @@
     var has = function (rx) { return rx.test(t); };
     if (/^(?:docx_|pdf_)/.test(name) && !docIntent) return false;
     if (name === 'docx_read' || name === 'pdf_read' || name === 'ws_read') {
-            var readIntent = has(/(?:read|open|extract|show|بخوان|بخون|توضیح|نشون|داخلش|محتواش|متنش|خلاصه|شرح|باز\s*کن|استخراج|نمایش|بررسی\s*کن|چک\s*کن|ببین|موجود|بگو\s*چی)/i);
+                  var readIntent = has(/(?:read|open|extract|show|بخوان|بخون|توضیح|نشون|داخلش|محتواش|متنش|خلاصه|شرح|باز\s*کن|استخراج|نمایش|بررسی\s*کن|چک\s*کن|ببین|موجود|بگو\s*چی)/i) || semanticIntentScore('read', t) >= 0.25;
       if (name === 'docx_read' && /(?:تبدیل|convert|export|ویرایش|ادیت|اصلاح|بازنویسی|edit|modify)/i.test(t)) return true;
       return readIntent;
     }
     if (name === 'docx_create' || name === 'pdf_create' || name === 'ws_write') return has(/(?:create|make|generate|write|save|بساز|ایجاد|تولید|بنویس|ذخیره)/i);
     if (name === 'docx_replace') return has(/(?:edit|revise|rewrite|correct|modify|replace|update|ویرایش|ادیت|اصلاح|بازنویسی|بازنویس|دستکاری|اعمال|قالب(?:بندی)?|تجدیدنظر|بازبینی|جایگزین|تغییر|عوض|درست)/i);
-    if (name === 'docx_to_pdf') return has(/(?:convert|transform|transcode|reformat|export|save[\s_-]*as|change[\s_-]+format|تبدیل|برگردون|برگردان|خروجی|صادر|فرمت|پی[\s‌]*دی[\s‌]*اف(?:ش)?[\s‌]*کن|pdf(?:ش)?[\s‌]*کن|در(?:بیار|آور))/i);
+        if (name === 'docx_to_pdf') return has(/(?:convert|transform|transcode|reformat|export|save[\s_-]*as|change[\s_-]+format|تبدیل|برگردون|برگردان|خروجی|صادر|فرمت|پی[\s‌]*دی[\s‌]*اف(?:ش)?[\s‌]*کن|pdf(?:ش)?[\s‌]*کن|در(?:بیار|آور)|ببرش?\s*(?:تو|به)|پی\s*دی\s*اف\s*(?:بکن|بساز|درست\s*کن))/i) || semanticIntentScore('convert', t) >= 0.28;
     if (name === 'pdf_append_page') return has(/(?:append|add|افزودن|اضافه\s*کن).{0,25}(?:page|صفحه)|(?:page|صفحه).{0,25}(?:append|add|افزودن|اضافه\s*کن)/i);
     if (name === 'ws_new_clone') return has(/(?:بساز|ایجاد|درست\s*کن|create|make|start|new)\s*.{0,35}(?:فضا|کلون|workspace)|(?:فضا|کلون|workspace).{0,35}(?:بساز|ایجاد|درست\s*کن|create|make|start)|(?:کلون\s*کن|clone|دانلود\s*کن|download).{0,45}(?:ریپو|repo|github|گیت\s*هاب)|(?:ریپو|repo|github).{0,45}(?:کلون\s*کن|clone|دانلود\s*کن|download)/i);
     if (name === 'ws_mkdir') return has(/(?:create|make|بساز|ایجاد|ساخت).{0,30}(?:folder|directory|پوشه)|(?:folder|directory|پوشه).{0,30}(?:create|make|بساز|ایجاد|ساخت)/i);
@@ -1665,7 +1757,10 @@
       '```aaicl-tool\n{"tool":"bash","args":{"code":"..."}}\n```\n' +
       'اگر provider تو از native tool_calls پشتیبانی کند، ابزارها به‌صورت schema بومی هم برای تو ارسال می‌شوند. ' +
       'هرگز بدون دریافت نتیجهٔ واقعی ابزار، ادعا نکن دستور Bash یا عملیات فایلی اجرا شده است.\n';
-    if (!includeWorkspace) return bashNote + '[راهنمای پاسخ و جستجو] ' + searchNote + tail;
+    if (!includeWorkspace) return bashNote +
+      '[ابزارهای فایل در دسترس‌اند]\n' +
+      'همهٔ ابزارهای فایل فضای کاری (ws_list, ws_read, ws_write, ws_append, ws_delete, ws_move, ws_search, ws_mkdir, ws_share, ws_new_clone, docx_read, pdf_read, docx_create, pdf_create, docx_replace, docx_to_pdf, pdf_append_page) در schema ابزارها همیشه برایت فعال‌اند؛ اگر درخواست کاربر به فایل یا فضای کاری مربوط بود، دقیقاً یکی از آن‌ها را با بلوک aaicl-tool صدا بزن و بدون نتیجهٔ واقعی ابزار ادعای انجام کار نکن.\n' +
+      '[راهنمای پاسخ و جستجو] ' + searchNote + tail;
     return bashNote + '[قرارداد ابزار فضای کاری]\n' +
       'تو داخل اپ اندروید Fmodel هستی و فقط برای عملیات صریح کاربر روی فایل یا فضای کاری همین کلون ابزارهای زیر را داری. برای هر عملیات مجاز دقیقاً یک بلوک به این شکل بفرست:\n' +
       '```aaicl-tool\n{"tool":"نام_ابزار","args":{...}}\n```\n' +
@@ -2900,7 +2995,7 @@
           // itself; weak models garbled the filenames even with the list in context
           // (checkpoint 39). Combined requests (list + convert/edit/...) continue
           // through the normal model + deterministic routes below.
-          if (isWorkspaceInventoryQuestion(userText) && !/(?:تبدیل|convert|بساز|ایجاد|حذف|ویرایش|ادیت|اصلاح|بخوان|دانلود|کلون|بنویس|ذخیره|پاک)/i.test(intentNorm(userText))) {
+          if ((isWorkspaceInventoryQuestion(userText) || semanticIntentScore('inventory', intentNorm(userText)) >= 0.45) && !/(?:تبدیل|convert|بساز|ایجاد|حذف|ویرایش|ادیت|اصلاح|بخوان|دانلود|کلون|بنویس|ذخیره|پاک)/i.test(intentNorm(userText))) {
             var inventoryFilesOnly = inventoryRows.filter(function (e) { return !e.dir; });
             var inventoryFoldersOnly = inventoryRows.filter(function (e) { return e.dir; });
             var inventoryAnswer = inventoryFilesOnly.length
@@ -2993,7 +3088,7 @@
     // and puts it in front of the model. Previously the model tried to "read"
     // via cloud-sandbox Bash (which cannot see phone files) and fabricated text.
     var readAskNorm = intentNorm(userText);
-    if (deterministicInventory && /(?:بخون|بخوان|توضیح|نشون\s*بده|داخلش|محتواش|متنش|خلاصه|شرح|read|show)/i.test(readAskNorm)) {
+        if (deterministicInventory && (/(?:بخون|بخوان|توضیح|نشون\s*بده|داخلش|محتواش|متنش|خلاصه|شرح|read|show)/i.test(readAskNorm) || semanticIntentScore('read', readAskNorm) >= 0.25)) {
       var readKind = '';
       var mentionsPdf = /\.pdf\b/i.test(toolIntentText);
       var mentionsDocx = /\.docx\b/i.test(toolIntentText);
@@ -4720,6 +4815,7 @@
       needsWorkspaceTools: needsWorkspaceTools,
       isWorkspaceInventoryQuestion: isWorkspaceInventoryQuestion,
       workspaceToolIntentContext: workspaceToolIntentContext,
+      semanticIntentScore: semanticIntentScore,
       needsDocumentTools: needsDocumentTools,
       canUseWorkspaceTool: canUseWorkspaceTool,
       isModelNameEcho: isModelNameEcho,

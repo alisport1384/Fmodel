@@ -796,5 +796,66 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_read' && !r.ok).length, 0, 'no failed docx_read record');
   });
 
+
+  await test('checkpoint 41: workspace tools are always offered and described compactly', () => {
+    const names = app.allowedToolsFor(null, { userText: 'سلام چطوری' });
+    for (const t of ['bash', 'ws_list', 'ws_read', 'ws_write', 'docx_read', 'pdf_read', 'docx_to_pdf', 'docx_create']) {
+      assert.ok(names.includes(t), 'tool always offered: ' + t);
+    }
+    const preamble = app.toolPreamble(true, false, 'not-needed');
+    assert.ok(preamble.includes('docx_read'), 'compact catalog names docx_read even without detected intent');
+    assert.ok(preamble.includes('همیشه'), 'compact catalog says tools are always available');
+  });
+
+  await test('checkpoint 41: semantic paraphrases trigger workspace/document intent without magic words', () => {
+    assert.strictEqual(app.needsWorkspaceTools('متن سند رو برام بیار ببینم چیه'), true, 'paraphrased read request');
+    assert.strictEqual(app.needsWorkspaceTools('این فایل درباره چیه؟'), true, 'file-about paraphrase');
+    assert.strictEqual(app.needsWorkspaceTools('توی فضای کاریمون چی‌ها هست'), true, 'inventory paraphrase');
+    assert.strictEqual(app.canUseWorkspaceTool('متن سند رو برام بیار ببینم چیه', 'docx_read'), true, 'semantic read allows docx_read');
+    assert.strictEqual(app.canUseWorkspaceTool('فایل ورد رو ببرش تو پی دی اف', 'docx_to_pdf'), true, 'colloquial convert allows docx_to_pdf');
+    assert.strictEqual(app.needsWorkspaceTools('سلام چطوری خوبی'), false, 'greeting is not workspace work');
+    assert.strictEqual(app.needsWorkspaceTools('یه داستان کوتاه تعریف کن'), false, 'story request is not file work');
+    assert.strictEqual(app.needsWorkspaceTools('امروز هوا چطوره'), false, 'weather is not file work');
+    assert.ok(app.semanticIntentScore('read', 'این فایل درباره چیه؟') > 0.5, 'read score for near-prototype phrase');
+    assert.ok(app.semanticIntentScore('read', 'سلام چطوری') < 0.1, 'greeting scores near zero');
+  });
+
+  await test('sendMessage deterministically reads on a purely paraphrased request', async () => {
+    reset();
+    app.runtimeSettings.bash.runners = [{ id: 'mock-bash', url: 'https://bash.example/exec', authHeader: '', key: '', format: 'json-code', note: '' }];
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const docxReadCalls = [];
+    const modelBodies = [];
+    const prevNativeCall = window.AAICLNative.call;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [{ path: 'final.docx', dir: false, bytes: 2048 }] }), 0); return; }
+      if (method === 'docx.read') { docxReadCalls.push(params); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true, path: params.path, text: 'متن منحصربه‌فرد paraphrase-test-41' }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        let respond;
+        if (params.url === 'https://bash.example/exec') {
+          respond = { status: 200, ok: true, text: JSON.stringify({ stdout: 'sandbox=Linux\n', stderr: '', exitCode: 0 }) };
+        } else {
+          modelBodies.push(JSON.parse(params.body));
+          respond = { status: 200, ok: true, text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'توضیح بر اساس متن است.' } }] }) };
+        }
+        setTimeout(() => window.__aaiclNativeResolve(id, respond), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('متن سند رو برام بیار ببینم چیه', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    app.runtimeSettings.bash.runners = [];
+    assert.strictEqual(docxReadCalls.length, 1, 'paraphrased read request executed docx.read deterministically');
+    assert.strictEqual(docxReadCalls[0].path, 'final.docx');
+    assert.ok(JSON.stringify(modelBodies[0].messages || []).includes('paraphrase-test-41'), 'real text injected for paraphrased request');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.toolRecords.filter(r => r.tool === 'docx_read' && r.ok && r.deterministic).length, 1);
+  });
+
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));
 })();
