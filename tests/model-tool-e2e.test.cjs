@@ -1778,7 +1778,10 @@ void main() {
     assert.ok(!/error •/.test(String(analyze.stdout) + String(analyze.stderr)), 'flutter analyze reported errors: ' + analyze.stdout + analyze.stderr);
     const testRun = await bashViaTools({ code: 'flutter test', cwd: 'advflutter', timeoutMs: 300000 });
     assert.ok(testRun.ok, 'flutter test failed: ' + bashText(testRun));
-    assert.ok(String(testRun.stdout + testRun.stderr).indexOf('All tests passed') >= 0, 'flutter tests not green: ' + testRun.stdout + testRun.stderr);
+    // The reporter wording differs by environment (local: "All tests passed!";
+    // CI compact reporter: "🎉 3 tests passed." + a Passing-tests group). The
+    // exit code above is the real signal; accept any green phrasing.
+    assert.ok(/(All tests passed|tests passed|Passing tests)/.test(String(testRun.stdout + testRun.stderr)), 'flutter tests not green: ' + testRun.stdout + testRun.stderr);
     assert.strictEqual(confirmCalls, 0, 'flutter layer asked for confirmation');
     confirmAnswer = true;
   });
