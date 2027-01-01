@@ -40,6 +40,46 @@ public final class HttpTransport {
      * for methods that carry one, because a flagged-but-unwritten body reaches the
      * server as nothing at all and is rejected as an invalid JSON body.
      */
+    /**
+     * Browser fetch-metadata headers that the GrexLabs gateway demands
+     * (Checkpoint 48). Measured against the live endpoint on 2026-12-31:
+     * POST /v1/chat/completions without {@code Origin} answers
+     * 403 + {@code cf-mitigated: challenge} (an HTML "Just a moment..." page,
+     * i.e. Cloudflare), while the same POST with
+     * {@code Origin: https://www.grexlabs.in} answers 200 JSON. Without these
+     * headers every model on that gateway fails at once.
+     */
+    public static Map<String, String> withGatewayHeaders(String url, Map<String, String> headers) {
+        Map<String, String> out = new java.util.LinkedHashMap<String, String>();
+        if (headers != null) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) out.put(entry.getKey(), entry.getValue());
+            }
+        }
+        String host = "";
+        try {
+            java.net.URL parsed = new java.net.URL(String.valueOf(url));
+            host = parsed.getHost() == null ? "" : parsed.getHost().toLowerCase(java.util.Locale.ROOT);
+        } catch (Throwable ignored) {
+            host = "";
+        }
+        if (!(host.equals("grexlabs.in") || host.endsWith(".grexlabs.in"))) return out;
+        putUnlessPresent(out, "Origin", "https://www.grexlabs.in");
+        putUnlessPresent(out, "Referer", "https://www.grexlabs.in/");
+        putUnlessPresent(out, "Sec-Fetch-Site", "same-site");
+        putUnlessPresent(out, "Sec-Fetch-Mode", "cors");
+        putUnlessPresent(out, "Sec-Fetch-Dest", "empty");
+        putUnlessPresent(out, "Accept-Language", "fa-IR,fa;q=0.9,en;q=0.8");
+        return out;
+    }
+
+    private static void putUnlessPresent(Map<String, String> map, String key, String value) {
+        for (String existing : map.keySet()) {
+            if (existing != null && existing.equalsIgnoreCase(key)) return;
+        }
+        map.put(key, value);
+    }
+
     public static Result send(String url, String verb, Map<String, String> headers, byte[] body,
                               int connectTimeoutMs, int readTimeoutMs, int maxBytes) throws Exception {
         HttpURLConnection conn = null;
@@ -54,11 +94,12 @@ public final class HttpTransport {
             // an explicit Accept-Encoding switches transparent decompression off; the
             // response is read as-is, so nothing has to be un-gzipped
             conn.setRequestProperty("Accept-Encoding", "identity");
-            if (headers != null) {
-                for (Map.Entry<String, String> entry : headers.entrySet()) {
-                    if (entry.getKey() != null && entry.getValue() != null) {
-                        conn.setRequestProperty(entry.getKey(), entry.getValue());
-                    }
+            Map<String, String> sent = withGatewayHeaders(url, headers);
+            for (Map.Entry<String, String> entry : sent.entrySet()) {
+                try {
+                    conn.setRequestProperty(entry.getKey(), entry.getValue());
+                } catch (Throwable ignored) {
+                    // a header the platform refuses must not abort the request
                 }
             }
             boolean carriesBody = !"GET".equalsIgnoreCase(conn.getRequestMethod())

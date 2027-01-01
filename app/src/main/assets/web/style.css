@@ -222,6 +222,13 @@ a { color: var(--accent); text-decoration: none; }
   max-width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .chip.ok { color: #b9ffe8; border-color: rgba(94, 234, 212, 0.3); background: rgba(94, 234, 212, 0.1); }
+/* A notice that explains a failure is a sentence, not a pill: it must wrap so the
+   user can read all of it (Checkpoint 48). Tool results stay single-line. */
+.chip.wrap {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  border-radius: 14px; line-height: 1.7; align-items: flex-start;
+  text-align: start; word-break: break-word;
+}
 .chip.err { color: #ffd0d6; border-color: rgba(255, 122, 138, 0.3); background: rgba(255, 122, 138, 0.1); }
 .chip.btn { cursor: pointer; }
 .chip.btn:active { transform: scale(0.97); }

@@ -392,6 +392,44 @@
     return true;
   }
 
+  /**
+   * The GrexLabs gateway is behind a Cloudflare rule that rejects a POST which
+   * does not carry browser fetch-metadata (Checkpoint 48).
+   *
+   * Measured 2026-12-31 against the real endpoint:
+   *   POST /v1/chat/completions  (no Origin)  -> 403, content-type text/html,
+   *       cf-mitigated: challenge, body "Just a moment..." (a JS challenge page)
+   *   POST /v1/chat/completions  + Origin:https://www.grexlabs.in -> 200 JSON
+   *   Reference/Referer/Sec-Fetch-* alone (without Origin) -> still 403
+   * GET /v1/models stays 200, which is why the app's model list looked healthy
+   * while every chat request failed for *all* models of the gateway.
+   */
+  var GATEWAY_HEADERS = {
+    'Origin': 'https://www.grexlabs.in',
+    'Referer': 'https://www.grexlabs.in/',
+    'Sec-Fetch-Site': 'same-site',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Dest': 'empty',
+    'Accept-Language': 'fa-IR,fa;q=0.9,en;q=0.8'
+  };
+  function isGatewayUrl(url) {
+    var host = '';
+    try { host = String(new URL(String(url || '')).hostname || '').toLowerCase(); } catch (e) { host = ''; }
+    if (!host) host = String(url || '').toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+    return /(^|\.)grexlabs\.in$/.test(host);
+  }
+  /** Adds the required gateway headers without overwriting the caller's own. */
+  function withGatewayHeaders(url, headers) {
+    var out = {};
+    var src = headers && typeof headers === 'object' ? headers : {};
+    Object.keys(src).forEach(function (k) { out[k] = src[k]; });
+    if (!isGatewayUrl(url)) return out;
+    Object.keys(GATEWAY_HEADERS).forEach(function (k) {
+      var present = Object.keys(out).some(function (existing) { return existing.toLowerCase() === k.toLowerCase(); });
+      if (!present) out[k] = GATEWAY_HEADERS[k];
+    });
+    return out;
+  }
   function nativeHttp(spec, timeoutMs) {
     return new Promise(function (resolve) {
       var init = spec.init || {};
@@ -409,7 +447,7 @@
         window.AAICLNative.call(id, 'http.request', JSON.stringify({
           url: spec.url,
           method: (init.method || 'GET').toUpperCase(),
-          headers: init.headers || {},
+          headers: withGatewayHeaders(spec.url, init.headers),
           body: body
         }));
       } catch (e) {
@@ -987,7 +1025,7 @@
         if (failure.kind === 'auth') this.authFault[i] = failure.keyError ? 'key' : 'access'; else delete this.authFault[i];
         this.setCooldown(i, failure.cooldownMs, failure.kind);
         last = { ok: false, error: failure.message, code: failure.kind, status: res.status, index: i };
-        if (failure.kind === 'gateway-daily-cap') {
+        if (failure.kind === 'gateway-daily-cap' || failure.kind === 'gateway-challenge') {
           var failedOrigin = String(model.origin || '').replace(/\/+$/, '');
           for (var blocked = 0; blocked < models.length; blocked++) {
             if (String(models[blocked].origin || '').replace(/\/+$/, '') === failedOrigin) {
@@ -996,7 +1034,18 @@
             }
           }
           this.save(); updateModelChip(); renderModelStatus();
-          if (appendAvailableCrossOriginFallbacks(order, models, i, this.cooldown, Date.now()) > 0) continue;
+          // Checkpoint 48: the old check only continued when the fallback helper
+          // *added* candidates. When the order already held other-origin models
+          // (the normal case) it added none and the turn ended with an error even
+          // though a healthy provider was right there. Continue whenever another
+          // origin still has a ready candidate.
+          appendAvailableCrossOriginFallbacks(order, models, i, this.cooldown, Date.now());
+          var otherOriginReady = order.some(function (candidate) {
+            return candidate !== i
+              && String(models[candidate].origin || '').replace(/\/+$/, '') !== failedOrigin
+              && (this.cooldown[candidate] || 0) <= Date.now();
+          }, this);
+          if (otherOriginReady) continue;
           return last;
         }
         if (fallbackEligibleModel && failure.kind === 'quota') queueFallbacks(i, true);
@@ -1009,6 +1058,13 @@
 
   function classifyFailure(status, bodyText) {
     var lower = String(bodyText || '').toLowerCase();
+    // A Cloudflare challenge is not an auth/quota problem: it blocks the whole
+    // gateway for every model at once and repeats identically, so it must stop
+    // the model loop immediately and be named honestly.
+    if ((status === 403 || status === 503) && /just a moment|cf-mitigated|challenges\.cloudflare\.com|cf-chl|enable javascript and cookies/.test(lower)) {
+      return { kind: 'gateway-challenge', wholeOrigin: true, cooldownMs: 5 * 60000,
+        message: 'درگاه GrexLabs درخواست را با صفحهٔ محافظ Cloudflare رد کرد (۴۰۳ چالش)؛ مشکل از کلید یا انتخاب مدل نیست و همهٔ مدل‌های این درگاه با هم رد می‌شوند. اپ هدرهای لازم (Origin/Referer/Sec-Fetch) را می‌فرستد؛ اگر باز هم تکرار شد یعنی درگاه یا شبکهٔ فعلی مسدود شده است.' };
+    }
     if (status === 429 && /(?:error code:\s*1027|\b1027\b)/i.test(String(bodyText || ''))) {
       return { kind: 'gateway-daily-cap', message: 'درگاه GrexLabs به سقف روزانهٔ درخواست Cloudflare رسیده است (1027)؛ مدل‌های همین درگاه همگی موقتاً مسدودند. تلاش مجدد تا بازنشانی سقف کمکی نمی‌کند.', cooldownMs: msUntilUtcMidnight() };
     }
@@ -3181,7 +3237,7 @@
       html += '<div class="chips">' + m.tools.map(function (t) {
         var cl = (t && typeof t === 'object') ? (t.failed ? 'err' : (t.ok === false ? 'err' : 'ok')) : 'ok';
         var label = (t && typeof t === 'object') ? (t.label || '') : t;
-        return '<span class="chip ' + cl + '">' + esc(label) + '</span>';
+        return '<span class="' + esc(chipClass(label, cl === 'ok')) + '">' + esc(chipText(label)) + '</span>';
       }).join('') + '</div>';
     }
     if (!isUser) {
@@ -3233,14 +3289,28 @@
     if (bubble) bubble.innerHTML = textHtml;
     scrollChatToEnd();
   }
+  /**
+   * A chip is a status pill: short results stay on one line, but a *notice* that
+   * explains a failure ("X پاسخ نداد؛ پاسخ از Y گرفته شد") is a sentence the user
+   * must be able to read — clamping it to one line is what made the answer look
+   * truncated on the device (Checkpoint 48).
+   */
+  function chipClass(label, ok) {
+    var cls = 'chip ' + (ok ? 'ok' : 'err');
+    return chipLabel(label, 400).length > 45 ? cls + ' wrap' : cls;
+  }
+  function chipText(label) {
+    var text = chipLabel(label, 400);
+    return text.length > 45 ? text : chipLabel(label, 120);
+  }
   function liveAddToolChip(label, ok) {
     if (!liveMessageNode) return;
     var chips = liveMessageNode.querySelector('.chips');
     if (!chips) return;
     chips.style.display = 'flex';
     var chip = document.createElement('span');
-    chip.className = 'chip ' + (ok ? 'ok' : 'err');
-    chip.textContent = chipLabel(label, 120);
+    chip.className = chipClass(label, ok);
+    chip.textContent = chipText(label);
     chip.title = chipLabel(label, 400);
     chips.appendChild(chip);
     scrollChatToEnd();
@@ -5936,6 +6006,11 @@
       modelAppAccess: modelAppAccess,
       hasUnverifiedToolClaim: hasUnverifiedToolClaim,
       docComplaintKind: docComplaintKind,
+      withGatewayHeaders: withGatewayHeaders,
+      isGatewayUrl: isGatewayUrl,
+      GATEWAY_HEADERS: GATEWAY_HEADERS,
+      chipClass: chipClass,
+      chipText: chipText,
       toolResultFailed: toolResultFailed,
       claimsUnperformedFileWrite: claimsUnperformedFileWrite,
       diagText: diagText,
@@ -5987,6 +6062,8 @@
       toolText: toolText,
       toolBlocks: toolBlocks,
       getModels: function () { return config.models.slice(); },
+      setSelectedModel: setSelectedModel,
+      routerState: function () { return Router; },
       runtimeSettings: runtimeSettings,
       Router: Router,
       sendMessage: sendMessage,

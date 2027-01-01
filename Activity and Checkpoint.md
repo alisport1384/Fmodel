@@ -1731,3 +1731,50 @@ gradle assembleDebug                                 # BUILD SUCCESSFUL → دو
 - با فرمان صریح کاربر انجام شد: `69ec72b..d881167  HEAD -> main`.
 - تأیید از راه دور: `git ls-remote` → `d8811671d458b51fada5b20a3ef6cebce31c53c0  refs/heads/main`.
 - توکن فقط در URL همان دستور پوش بود و در خروجی ماسک شد؛ `grep` روی `.git/config` هیچ نشانی از توکن ندارد.
+
+---
+
+# چک‌پوینت ۴۸ — «هیچ‌کدام از مدل‌های GrexLabs پاسخ نمی‌دهند»
+
+## ۴۸.۰) شاهد
+
+- تصویر کاربر: مدل «DeepSeek V4» انتخاب شده، پاسخ سلام داده شده، یک چیپ Bash با `exit=…`، و بعد یک اعلان که **وسط جمله بریده** است: «DeepSeek V4 پاسخ قابل استفاده نداد یا در دسترس نبود؛ پاسخ از …» — کاربر: «بقیه جمله معلوم نیست» + «چرا مدل‌های grexlabs هیچ‌کدام پاسخ نمی‌دهند».
+- آزمایش زندهٔ درگاه (۲۹ دسامبر ۲۰۲۶/۳۱، از همین محیط):
+
+| درخواست | نتیجه |
+|---|---|
+| `GET https://api.grexlabs.in/v1/models` | **200** JSON (۳۰۴ مدل، ۳۰ مدل `free`) |
+| `POST /v1/chat/completions` بدون `Origin` | **403**، `content-type: text/html`، `cf-mitigated: challenge`، بدنه «Just a moment...» |
+| همان POST با `Origin: https://www.grexlabs.in` | **200** JSON با پاسخ فارسی واقعی |
+| فقط `Referer` یا فقط `Sec-Fetch-*` یا `Accept-Language` | ۴۰۳ (کافی نیست) |
+| `Authorization: Bearer` جعلی یا `x-api-key` | ۴۰۳ (کلید هم باز نمی‌کند) |
+| مسیرهای `/chat/completions`، `/api/v1/chat/completions`، `www.grexlabs.in/...` | همه ۴۰۳ |
+
+## ۴۸.۱) علت ریشه‌ای
+
+درگاه GrexLabs پشت یک قاعدهٔ Cloudflare است که درخواست POST بدون هدرهای «fetch metadata» مرورگر را با صفحهٔ چالش ۴۰۳ رد می‌کند. اپ با `HttpURLConnection` هیچ‌کدام از این هدرها را نمی‌فرستاد، پس **همهٔ** مدل‌های آن درگاه (نه یکی) رد می‌شدند؛ در حالی که فهرست مدل‌ها (`GET`) سالم بود و به همین دلیل تشخیص سخت شده بود. شناسه‌های مدل هم درست بودند (هر ۳۰ شناسهٔ اپ در فهرست زندهٔ درگاه موجودند) — یعنی مشکل نه «مدل ناموجود» بود و نه کلید.
+
+## ۴۸.۲) اصلاحات
+
+- **هدرها (اصل رفع):** `withGatewayHeaders(url, headers)` در `app.js` و `HttpTransport.withGatewayHeaders(...)` در جاوا، برای هر درخواست به میزبان‌های `grexlabs.in` این‌ها را اضافه می‌کنند (بدون بازنویسی هدرهای فراخوان): `Origin: https://www.grexlabs.in`، `Referer`، `Sec-Fetch-Site/Mode/Dest`، `Accept-Language`. در مسیر `fetch` مرورگر عمداً اعمال نمی‌شود (این هدرها forbidden هستند و خطا می‌دهند).
+- **تشخیص درست:** صفحهٔ چالش Cloudflare حالا نوع شکست مستقل `gateway-challenge` است (نه `auth`) با پیام صریح فارسی؛ کل «مبدأ» یک‌جا سرد می‌شود، پس به‌جای ۳۰ تلاش بی‌فایده یک تلاش انجام می‌شود.
+- **رفع یک بن‌بست قدیمی:** در حالت سرد‌شدن کل درگاه، ادامهٔ چرخه فقط وقتی رخ می‌داد که تابع fallback «کاندید تازه اضافه کند»؛ اگر مدل‌های مبدأهای دیگر از قبل در صف بودند (حالت معمول) هیچ چیزی اضافه نمی‌شد و نوبت با خطا تمام می‌شد، درحالی‌که ارائه‌دهندهٔ سالمی در دسترس بود. حالا تا وقتی کاندید سالم از مبدأ دیگر باقی باشد چرخه ادامه می‌یابد.
+- **خوانایی اعلان (شکایت دوم کاربر):** چیپ‌های کوتاه همان قرص یک‌خطی می‌مانند، اما اعلان‌های بلند (بیش از ۴۵ نویسه) کلاس `chip wrap` می‌گیرند و کامل و چندخطی نمایش داده می‌شوند (`white-space:normal`، بدون ellipsis، سقف ۴۰۰ نویسه). قبلاً همین قاعدهٔ clamp چک‌پوینت ۴۶ جملهٔ «پاسخ از … گرفته شد» را می‌برید.
+
+## ۴۸.۳) تست‌های دور ۵
+
+- `tests/tool-and-log.test.cjs`: ۴۴ → **۴۸** (هدرهای درگاه و عدم آلودگی میزبان‌های دیگر؛ `Origin` صریح بازنویسی نمی‌شود؛ `isGatewayUrl` برای `grexlabs.in`/زیردامنه‌ها درست و برای دامنهٔ شبیه (`api.grexlabs.in.evil.com`, `notgrexlabs.in`) نادرست؛ تشخیص `gateway-challenge` برای ۴۰۳/۵۰۳ و همچنان `auth` برای ۴۰۳ واقعی؛ E2E: چالش → یک تلاش، هدر `Origin` روی درخواست، پاسخ از مبدأ دیگر، اعلان کامل و wrap‌شده؛ `chipClass`/`chipText`).
+- `test/java/.../HttpTransportTest.java`: ۱۷ → **۲۸** (تزریق `Origin`/`Referer`/`Sec-Fetch-*`/`Accept-Language` فقط برای میزبان درگاه، حفظ هدرهای فراخوان، عدم بازنویسی `origin` صریح، تحمل `null`).
+- بدون رگرسیون: `app-logic` ۶۹، `model-tool-e2e` ۲۰/۰، `bash-range` ۳۰/۰، `RtlText` ۳۹، `PdfContentCheck` ۲۹، `DocxHtml` ۳۷، `DocumentEditor` ۱۶، `DocxBuilder` ۲۲، `PathPolicy` ۲۷، `ShellRunner` ۵۰.
+- **مجموع: دور ۱=۲۲۳ · ۲=۳۰۳ · ۳=۳۰۶ · ۴=۴۰۰ · ۵=۴۱۵.**
+- شاهد زندهٔ پس از اصلاح (همان درخواست اپ با هدرها): `deepseek/deepseek-v4:free` → ۲۰۰ «تهران پایتخت ایران است…»، `meta/llama-3.2-3b:free` → ۲۰۰، `google/gemma-3-4b:free` → ۲۰۰، و با `tools` → ۲۰۰ و `tool_calls:[{name:"ws_list"}]`.
+
+## ۴۸.۴) ساخت
+
+- `gradle assembleDebug` → **BUILD SUCCESSFUL in 3m 53s**.
+- APK نهایی: هر دو ABI **۶٬۱۷۷٬۵۱۰ بایت**، `md5 b28801085ae77c296d960e9f50264afc`، کپی‌شده در `/home/user/apk/` (با `md5sum` تأیید شد).
+- تأیید محتوا داخل APK: `assets/web/app.js` شامل `https://www.grexlabs.in` (۴ مورد) و `withGatewayHeaders`؛ `assets/web/style.css` شامل `.chip.wrap`؛ `classes3.dex` شامل `withGatewayHeaders`.
+
+## ۴۸.۵) پوش
+
+کامیت محلی؛ **بدون فرمان صریح پوش نشد**.

@@ -1337,5 +1337,109 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.strictEqual(modelRound >= 3, true, 'the model was allowed to continue the turn: ' + modelRound);
   });
 
+  // ------------------------------------------------------------ checkpoint 48
+  await test('checkpoint 48: gateway requests carry the Cloudflare-required headers', () => {
+    const headers = app.withGatewayHeaders('https://api.grexlabs.in/v1/chat/completions', { 'Content-Type': 'application/json' });
+    assert.strictEqual(headers.Origin, 'https://www.grexlabs.in', 'Origin is what unblocks the gateway');
+    assert.ok(headers.Referer, 'Referer sent');
+    assert.ok(headers['Sec-Fetch-Site'] && headers['Sec-Fetch-Mode'] && headers['Sec-Fetch-Dest'], 'fetch metadata sent');
+    assert.ok(headers['Accept-Language'], 'Accept-Language sent');
+    assert.strictEqual(headers['Content-Type'], 'application/json', 'caller headers preserved');
+    const withAuth = app.withGatewayHeaders('https://api.grexlabs.in/v1/chat/completions', { Authorization: 'Bearer k' });
+    assert.strictEqual(withAuth.Authorization, 'Bearer k', 'authorization preserved');
+    assert.strictEqual(withAuth.Origin, 'https://www.grexlabs.in');
+    const other = app.withGatewayHeaders('https://api.example.com/v1/chat/completions', { Authorization: 'Bearer k' });
+    assert.strictEqual(other.Origin, undefined, 'no Origin injected for other hosts');
+    assert.strictEqual(app.withGatewayHeaders('https://api.grexlabs.in/x', { origin: 'https://mine.example' }).origin,
+      'https://mine.example', 'explicit origin never overwritten');
+    assert.strictEqual(app.isGatewayUrl('https://api.grexlabs.in/v1/models'), true);
+    assert.strictEqual(app.isGatewayUrl('https://www.grexlabs.in/api/v1/images/generations'), true);
+    assert.strictEqual(app.isGatewayUrl('https://grexlabs.in/'), true);
+    assert.strictEqual(app.isGatewayUrl('https://api.grexlabs.in.evil.com/x'), false, 'lookalike host rejected');
+    assert.strictEqual(app.isGatewayUrl('https://notgrexlabs.in/x'), false);
+    assert.strictEqual(app.isGatewayUrl(''), false);
+  });
+
+  await test('checkpoint 48: a Cloudflare challenge is classified as its own failure', () => {
+    const challengeHtml = '<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title>'
+      + '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script></head><body></body></html>';
+    const cf = app.classifyFailure(403, challengeHtml);
+    assert.strictEqual(cf.kind, 'gateway-challenge', 'not an auth failure: ' + cf.kind);
+    assert.strictEqual(cf.wholeOrigin, true, 'the whole gateway is blocked at once');
+    assert.ok(cf.message.includes('Cloudflare'), 'the message names Cloudflare: ' + cf.message);
+    assert.ok(cf.message.includes('GrexLabs'), 'and the gateway');
+    const cf503 = app.classifyFailure(503, '<html><body>Checking your browser… challenges.cloudflare.com</body></html>');
+    assert.strictEqual(cf503.kind, 'gateway-challenge');
+    const realAuth = app.classifyFailure(403, '{"error":"invalid api key"}');
+    assert.strictEqual(realAuth.kind, 'auth', 'a genuine 403 auth error stays auth');
+    const quota = app.classifyFailure(429, '{"error":"rate limit"}');
+    assert.strictEqual(quota.kind, 'quota');
+  });
+
+  await test('checkpoint 48: a failure notice is readable, a short result stays a pill', () => {
+    const notice = 'DeepSeek V4 پاسخ قابل استفاده نداد یا در دسترس نبود؛ پاسخ از Meta Llama 3 70B گرفته شد.';
+    assert.ok(app.chipClass(notice, true).includes('wrap'), 'long notice wraps: ' + app.chipClass(notice, true));
+    assert.ok(!app.chipClass('ساخته شد: final.pdf', true).includes('wrap'), 'short pill does not wrap');
+    assert.ok(!app.chipClass('Bash روی گوشی · exit=0 · 12 خط خروجی', true).includes('wrap'), 'bash pill does not wrap');
+    const text = app.chipText(notice);
+    assert.strictEqual(text, notice, 'the whole sentence is kept, not clamped');
+    assert.ok(!text.includes('…'), 'no ellipsis on a notice: ' + text);
+    assert.ok(app.chipText('x'.repeat(500)).length <= 400, 'even a notice has a hard cap');
+  });
+
+  await test('checkpoint 48: a challenged gateway is not retried 30 times and the fallback notice is readable', async () => {
+    reset();
+    app.setState({ mode: 'normal', busy: false, autoSpeak: false, activeView: 'chat', clone: { id: 'c1', name: 'test', prompt: '', messages: [] } });
+    const deepseek = app.getModels().findIndex(m => /DeepSeek V4/.test(m.label));
+    assert.ok(deepseek > 0, 'the grex model is present in the catalog');
+    app.setSelectedModel(deepseek);
+    const gatewayCalls = [];
+    const otherCalls = [];
+    const prevNativeCall = window.AAICLNative.call;
+    const prevConfirm = window.confirm;
+    window.confirm = () => true;
+    window.AAICLNative.call = function (id, method, rawParams) {
+      const params = JSON.parse(rawParams || '{}');
+      if (method === 'diag.save') { diagSaveContent = String(params.content || ''); setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0); return; }
+      if (method === 'fs.list') { setTimeout(() => window.__aaiclNativeResolve(id, { entries: [] }), 0); return; }
+      if (method === 'http.request') {
+        httpCalls.push({ id, params });
+        if (/grexlabs\.in/.test(String(params.url || ''))) {
+          gatewayCalls.push(params);
+          // exactly what the live gateway answered on 2026-12-31 without Origin
+          setTimeout(() => window.__aaiclNativeResolve(id, {
+            status: 403, ok: false,
+            text: '<!DOCTYPE html><html lang="en-US"><head><title>Just a moment...</title></head><body></body></html>'
+          }), 0);
+          return;
+        }
+        otherCalls.push(params);
+        setTimeout(() => window.__aaiclNativeResolve(id, {
+          status: 200, ok: true,
+          text: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'تهران شهری بزرگ است.' } }] })
+        }), 0);
+        return;
+      }
+      setTimeout(() => window.__aaiclNativeResolve(id, { ok: true }), 0);
+    };
+    await app.sendMessage('یک جملهٔ کوتاه دربارهٔ تهران بنویس', null, {});
+    window.AAICLNative.call = prevNativeCall;
+    window.confirm = prevConfirm;
+    app.setSelectedModel(-1);
+    assert.strictEqual(gatewayCalls.length, 1, 'the challenge is not retried across every model of the gateway: ' + gatewayCalls.length);
+    assert.strictEqual(gatewayCalls[0].headers.Origin, 'https://www.grexlabs.in',
+      'the request carries Origin: ' + JSON.stringify(gatewayCalls[0].headers));
+    assert.ok(otherCalls.length >= 1, 'the app still tries a different provider');
+    assert.ok(diagSaveContent.includes('gateway-challenge'), 'the diagnostic names the challenge');
+    const st = app.getState();
+    const last = st.clone.messages[st.clone.messages.length - 1];
+    assert.strictEqual(last.content, 'تهران شهری بزرگ است.', 'the user still gets an answer');
+    // The notice that explains the switch must be a readable, wrapping sentence.
+    const notice = (last.tools || []).map(t => (t && t.label) || t).find(t => /در دسترس نبود|پاسخ از/.test(String(t)));
+    assert.ok(notice, 'a fallback notice is recorded: ' + JSON.stringify(last.tools));
+    assert.ok(!String(notice).includes('…'), 'the notice is not truncated: ' + notice);
+    assert.ok(app.chipClass(String(notice), true).includes('wrap'), 'the notice wraps instead of being clipped');
+  });
+
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));
 })();

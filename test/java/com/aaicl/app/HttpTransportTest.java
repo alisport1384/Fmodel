@@ -157,6 +157,34 @@ public final class HttpTransportTest {
         boolean capped = r6 == null;
         check("a response over the byte cap is refused", capped);
 
+        // 8. Checkpoint 48: the GrexLabs gateway rejects POSTs that lack browser
+        //    fetch-metadata (measured: 403 cf-mitigated:challenge without Origin,
+        //    200 JSON with it). The transport must add them, and only there.
+        java.util.Map<String, String> plain = new java.util.HashMap<String, String>();
+        plain.put("Content-Type", "application/json");
+        java.util.Map<String, String> gw = HttpTransport.withGatewayHeaders(
+                "https://api.grexlabs.in/v1/chat/completions", plain);
+        check("gateway request gains an Origin header",
+                "https://www.grexlabs.in".equals(gw.get("Origin")), String.valueOf(gw.get("Origin")));
+        check("gateway request gains Referer", gw.containsKey("Referer"));
+        check("gateway request gains Sec-Fetch-Site", gw.containsKey("Sec-Fetch-Site"));
+        check("gateway request gains Sec-Fetch-Mode", gw.containsKey("Sec-Fetch-Mode"));
+        check("gateway request gains Accept-Language", gw.containsKey("Accept-Language"));
+        check("caller headers are preserved", "application/json".equals(gw.get("Content-Type")));
+        java.util.Map<String, String> other = HttpTransport.withGatewayHeaders(
+                "https://api.example.com/v1/chat/completions", plain);
+        check("other hosts get no injected Origin", !other.containsKey("Origin"));
+        check("other hosts keep the caller headers", "application/json".equals(other.get("Content-Type")));
+        java.util.Map<String, String> custom = new java.util.HashMap<String, String>();
+        custom.put("origin", "https://my.example");
+        check("an explicit origin is never overwritten",
+                "https://my.example".equals(HttpTransport.withGatewayHeaders(
+                        "https://api.grexlabs.in/v1/chat/completions", custom).get("origin")));
+        check("the parent domain does not count as the gateway",
+                !HttpTransport.withGatewayHeaders("https://notgrexlabs.in/x", plain).containsKey("Origin"));
+        check("a null header map is tolerated",
+                HttpTransport.withGatewayHeaders("https://api.grexlabs.in/x", null).containsKey("Origin"));
+
         server.close();
         System.out.println();
         System.out.println(passed + " checks passed" + (failed == 0 ? "" : ", " + failed + " FAILED"));

@@ -112,3 +112,25 @@
 | **مجموع دور ۴** | **۴۰۰** | **PASS** |
 
 نقص اصلاح‌شده: جهت متن در PDF متنی و در HTML مسیر چیدمانی به‌صورت heuristicِ کل‌سند/`w:bidi` تعیین می‌شد و خروجی سفید هم «موفق» گزارش می‌شد. اصلاح: `RtlText` (تصمیم جهت برای هر پاراگراف)، `dir/body dir` در DocxHtml، `StaticLayout` جداگانه با جهت صریح برای هر پاراگراف، `PdfContentCheck` روی بایت‌های PDF، بازیابی خودکار به نسخهٔ متنی راست‌به‌چپ و برداشتن قفلِ تکرار ابزار پس از خروجی نامعتبر.
+
+---
+
+# دور ۵ (چک‌پوینت ۴۸ — مدل‌های GrexLabs پاسخ نمی‌دادند / اعلان بریده)
+
+| سوئیت | تعداد | نتیجه |
+|---|---|---|
+| `tests/tool-and-log.test.cjs` (۴۴ → ۴۸: هدرهای درگاه، تشخیص چالش Cloudflare، خوانایی اعلان) | ۴۸ | PASS |
+| `test/java/.../HttpTransportTest.java` (۱۷ → ۲۸: تزریق هدرهای fetch-metadata) | ۲۸ | PASS |
+| `tests/app-logic.test.cjs` | ۶۹ | PASS |
+| `tests/model-tool-e2e.test.cjs` (لایه‌های ۱–۱۹، ۳۷ اسلات) | ۲۰ | PASS |
+| `tests/bash-range.test.cjs` | ۳۰ | PASS |
+| `test/java/.../RtlTextTest.java` | ۳۹ | PASS |
+| `test/java/.../PdfContentCheckTest.java` | ۲۹ | PASS |
+| `test/java/.../DocxHtmlTest.java` | ۳۷ | PASS |
+| `test/java/.../DocumentEditorTest.java` | ۱۶ | PASS |
+| `test/java/.../DocxBuilderTest.java` | ۲۲ | PASS |
+| `test/java/.../PathPolicyTest.java` | ۲۷ | PASS |
+| `test/java/.../ShellRunnerTest.java` | ۵۰ | PASS |
+| **مجموع دور ۵** | **۴۱۵** | **PASS** |
+
+شاهد زنده از درگاه (پیش از اصلاح): `POST /v1/chat/completions` بدون `Origin` → ۴۰۳ `cf-mitigated: challenge` برای **هر ۳۰ مدل**، درحالی‌که `GET /v1/models` مقدار ۲۰۰ می‌داد. پس از افزودن `Origin: https://www.grexlabs.in` (+`Referer`/`Sec-Fetch-*`/`Accept-Language`): `deepseek/deepseek-v4:free`، `meta/llama-3.2-3b:free`، `google/gemma-3-4b:free` → ۲۰۰ با پاسخ فارسی، و درخواست دارای `tools` → ۲۰۰ با `tool_calls: ws_list`.
