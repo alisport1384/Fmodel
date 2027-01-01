@@ -50,6 +50,7 @@ jobs:
           curl -sL -o "$RUNNER_TEMP/toolchains/kotlin.zip" "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
           unzip -q "$RUNNER_TEMP/toolchains/kotlin.zip" -d "$RUNNER_TEMP/toolchains"
           echo "$RUNNER_TEMP/toolchains/dart-sdk/bin:$RUNNER_TEMP/toolchains/kotlinc/bin" >> "$GITHUB_PATH"
+          export PATH="$RUNNER_TEMP/toolchains/dart-sdk/bin:$RUNNER_TEMP/toolchains/kotlinc/bin:$PATH"
           dart --version
           kotlinc -version
       - uses: subosito/flutter-action@v2
