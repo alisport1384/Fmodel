@@ -103,12 +103,12 @@ jobs:
           java -cp "$RUNNER_TEMP/rtltest" com.aaicl.app.RtlTextTest
       - name: Test the PDF blank-page guard (PDFBox)
         run: |
-          PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
-          if [ -z "$PDFBOX_AAR" ]; then
-            gradle --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath >/dev/null
-            PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
-          fi
-          if [ -z "$PDFBOX_AAR" ]; then echo "pdfbox-android artifact not found"; exit 1; fi
+          # Download the AAR directly (version must match app/build.gradle).
+          # The old cache-first lookup broke once setup-gradle cache cleanup
+          # evicted the AAR: `:app:dependencies` only resolves metadata and
+          # never downloads the artifact file, so the fallback found nothing.
+          PDFBOX_AAR="$RUNNER_TEMP/pdfbox-android-2.0.27.0.aar"
+          curl -fsSL -o "$PDFBOX_AAR" "https://repo1.maven.org/maven2/com/tom-roush/pdfbox-android/2.0.27.0/pdfbox-android-2.0.27.0.aar"
           mkdir -p "$RUNNER_TEMP/pdfbox2" "$RUNNER_TEMP/pdfcheck"
           unzip -o -q "$PDFBOX_AAR" classes.jar -d "$RUNNER_TEMP/pdfbox2"
           javac -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$RUNNER_TEMP/pdfbox2/classes.jar" \
@@ -123,13 +123,9 @@ jobs:
         run: |
           # readDocx is pure XML/ZIP work, but the class also contains the PDF
           # helpers, so compilation needs the Android platform jar plus the
-          # already-resolved PDFBox artifact from the Gradle cache.
-          PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
-          if [ -z "$PDFBOX_AAR" ]; then
-            gradle --no-daemon --console=plain :app:dependencies --configuration debugRuntimeClasspath >/dev/null
-            PDFBOX_AAR=$(find ~/.gradle/caches -name 'pdfbox-android-*.aar' | head -1)
-          fi
-          if [ -z "$PDFBOX_AAR" ]; then echo "pdfbox-android artifact not found"; exit 1; fi
+          # PDFBox classes jar (downloaded directly; see the PDF guard step).
+          PDFBOX_AAR="$RUNNER_TEMP/pdfbox-android-2.0.27.0.aar"
+          curl -fsSL -o "$PDFBOX_AAR" "https://repo1.maven.org/maven2/com/tom-roush/pdfbox-android/2.0.27.0/pdfbox-android-2.0.27.0.aar"
           mkdir -p "$RUNNER_TEMP/pdfbox" "$RUNNER_TEMP/doctest"
           unzip -o -q "$PDFBOX_AAR" classes.jar -d "$RUNNER_TEMP/pdfbox"
           javac -encoding UTF-8 -cp "$ANDROID_HOME/platforms/android-35/android.jar:$RUNNER_TEMP/pdfbox/classes.jar" \
