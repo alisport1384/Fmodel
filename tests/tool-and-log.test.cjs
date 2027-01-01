@@ -67,13 +67,21 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
 
 (async function main() {
   await test('one canonical tool registry exposes bash and all 21 workspace/service tools', () => {
-    assert.strictEqual(Object.keys(app.TOOL_SCHEMAS).length, 22);
+    assert.strictEqual(Object.keys(app.TOOL_SCHEMAS).length, 23);
     assert.ok(app.TOOL_SCHEMAS.bash);
     assert.deepStrictEqual(app.TOOL_SCHEMAS.bash.required, ['code']);
     for (const name of ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append',
       'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace',
       'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs', 'web_search', 'rag_search']) {
       assert.ok(app.TOOL_SCHEMAS[name], 'missing tool: ' + name);
+    }
+    // Checkpoint 49: screenshot joins the always-on core tools, and bash
+    // accepts the alias fields weak models actually send.
+    assert.ok(app.TOOL_SCHEMAS.screenshot, 'screenshot tool missing');
+    assert.deepStrictEqual(app.TOOL_SCHEMAS.screenshot.required, []);
+    assert.ok(app.allowedToolsFor(null, { userText: 'سلام' }).includes('screenshot'), 'screenshot not always offered');
+    for (const alias of ['command', 'script', 'cmd']) {
+      assert.ok(app.TOOL_SCHEMAS.bash.props[alias], 'bash alias prop missing: ' + alias);
     }
   });
 
@@ -1439,6 +1447,19 @@ function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = '
     assert.ok(notice, 'a fallback notice is recorded: ' + JSON.stringify(last.tools));
     assert.ok(!String(notice).includes('…'), 'the notice is not truncated: ' + notice);
     assert.ok(app.chipClass(String(notice), true).includes('wrap'), 'the notice wraps instead of being clipped');
+  });
+
+  // --------------------------------------- checkpoint 50: no permission gates
+  await test('checkpoint 50: app.js contains no window.confirm call anywhere in the tool paths', () => {
+    const src = require('fs').readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'web', 'app.js'), 'utf8');
+    const hits = src.match(/window\.confirm\s*\(/g) || [];
+    assert.strictEqual(hits.length, 0, 'app.js still asks the user via window.confirm (' + hits.length + ' site(s)); the user request IS the permission');
+  });
+
+  await test('checkpoint 50: web_search is offered immediately like every other tool', () => {
+    const names = app.allowedToolsFor(null, { userText: 'سلام' });
+    assert.ok(names.includes('web_search'), 'web_search withheld without search keywords: ' + names.join(','));
+    assert.ok(names.length >= 22, 'offered set shrank: ' + names.length);
   });
 
   console.log('\n' + passed + ' checks passed' + (failed ? ', ' + failed + ' failed' : ''));

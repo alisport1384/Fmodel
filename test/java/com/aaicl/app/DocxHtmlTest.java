@@ -218,6 +218,12 @@ public class DocxHtmlTest {
                 "<w:tbl><w:tblGrid><w:gridCol w:w=\"2880\"/></w:tblGrid><w:tr><w:tc>"
                         + "<w:p><w:r><w:t>خانهٔ جدول</w:t></w:r></w:p></w:tc></w:tr></w:tbl>")).html;
         check("table cell paragraph is right-to-left", tableRtl.contains("dir=\"rtl\""));
+        check("the table itself is right-to-left (column order reversed)", tableRtl.contains("<table dir=\"rtl\""));
+
+        String tableBidiVisual = DocxHtml.convert(miniDocx(
+                "<w:tbl><w:tblPr><w:bidiVisual/></w:tblPr><w:tblGrid><w:gridCol w:w=\"2880\"/></w:tblGrid><w:tr><w:tc>"
+                        + "<w:p><w:r><w:t>One</w:t></w:r></w:p></w:tc></w:tr></w:tbl>")).html;
+        check("bidiVisual alone also flips the HTML table direction", tableBidiVisual.contains("<table dir=\"rtl\""));
 
         System.out.println("\n" + passed + " checks passed");
     }

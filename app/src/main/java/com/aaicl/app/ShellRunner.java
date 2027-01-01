@@ -215,7 +215,18 @@ public final class ShellRunner {
             boolean[] errTrunc = new boolean[1];
             Thread tOut = startDrain(process.getInputStream(), out, cap, outTrunc);
             Thread tErr = startDrain(process.getErrorStream(), err, cap, errTrunc);
-            if (stdin != null && stdin.length() > 0) writeStdin(process, stdin);
+            // Stdin MUST be written from its own thread (checkpoint 49): a
+            // large payload blocks once the pipe buffer fills if the script
+            // never reads it, and a synchronous write would postpone the
+            // timeout loop below forever — the deadline could never fire.
+            Thread tIn = null;
+            if (stdin != null && stdin.length() > 0) {
+                final Process proc = process;
+                final String payload = stdin;
+                tIn = new Thread(() -> writeStdin(proc, payload));
+                tIn.setDaemon(true);
+                tIn.start();
+            }
 
             long deadline = System.currentTimeMillis() + timeout;
             int exit = Integer.MIN_VALUE;
@@ -239,6 +250,7 @@ public final class ShellRunner {
                 }
             }
             if (r.timedOut) exit = -1;
+            if (tIn != null) join(tIn, 1500L);
             join(tOut, 1500L);
             join(tErr, 1500L);
             closeQuietly(process.getInputStream());
@@ -438,25 +450,45 @@ public final class ShellRunner {
     }
 
     private static boolean killTree(Process process) {
-        forceKill(process);
+        // Signal by pid FIRST (checkpoint 49): every Java-level destroy path
+        // flushes stdin before signalling and can park on a full pipe while
+        // the stdin writer is blocked (measured). A tiny killer shell signals
+        // the whole tree directly — `pkill -P` for children, `kill -9` for the
+        // shell itself — without touching this process's streams. Killing the
+        // shell also closes the pipe read end, which releases any blocked
+        // stdin writer with EPIPE instead of a hang.
         long pid = pidOf(process);
-        if (pid <= 0) return false;
-        String shell = findShell(null);
-        if (shell.isEmpty()) return false;
-        try {
-            // -P targets direct children; `a | b` and `cmd &` are the usual leftovers.
-            ProcessBuilder pb = new ProcessBuilder(shell, "-c",
-                    "pkill -KILL -P " + pid + " 2>/dev/null; kill -9 " + pid + " 2>/dev/null; true");
-            Process p = pb.start();
-            waitFor(p, 2000);
-            return true;
-        } catch (Exception e) {
-            return false;
+        boolean signalled = false;
+        if (pid > 0) {
+            String shell = findShell(null);
+            if (!shell.isEmpty()) {
+                try {
+                    // STOP the shell first so it cannot run ahead and emit
+                    // output (or spawn more) while its children are killed,
+                    // then KILL the children, then KILL the shell itself.
+                    ProcessBuilder pb = new ProcessBuilder(shell, "-c",
+                            "kill -STOP " + pid + " 2>/dev/null; pkill -KILL -P " + pid
+                                    + " 2>/dev/null; kill -9 " + pid + " 2>/dev/null; true");
+                    Process p = pb.start();
+                    waitFor(p, 2000);
+                    signalled = true;
+                } catch (Exception ignored) {
+                    signalled = false;
+                }
+            }
         }
+        forceKill(process);
+        return signalled;
     }
 
-    /** {@code Process.pid()} is API 26+, so the field is read reflectively. */
+    /** {@code Process.pid()} is API 26+, so the pid is read reflectively. */
     static long pidOf(Process process) {
+        try {
+            Object value = Process.class.getMethod("pid").invoke(process);
+            if (value instanceof Number) return ((Number) value).longValue();
+        } catch (Throwable ignored) {
+            // API < 26 has no pid() at all; the field fallback below is the path.
+        }
         try {
             java.lang.reflect.Field f = process.getClass().getDeclaredField("pid");
             f.setAccessible(true);
@@ -469,21 +501,62 @@ public final class ShellRunner {
         return -1L;
     }
 
-    private static void forceKill(Process process) {
-        try {
-            process.destroy();
-        } catch (Exception ignored) {
-            // ignore
+    private static boolean pollExited(Process process, long budgetMs) {
+        long deadline = System.currentTimeMillis() + Math.max(0L, budgetMs);
+        while (true) {
+            try {
+                process.exitValue();
+                return true;
+            } catch (IllegalThreadStateException alive) {
+                if (System.currentTimeMillis() >= deadline) return false;
+                try {
+                    Thread.sleep(25L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            } catch (Exception ignored) {
+                return true;
+            }
         }
+    }
+
+    private static void tryDestroyForcibly(Process process) {
         // destroyForcibly() is API 26+: reflection keeps Android 6/7 from crashing
         // with NoSuchMethodError while still using SIGKILL where it exists.
         try {
             java.lang.reflect.Method m = Process.class.getMethod("destroyForcibly");
-            Object out = m.invoke(process);
-            if (out instanceof Process) ((Process) out).waitFor();
+            m.invoke(process);
         } catch (Throwable ignored) {
             // fall back to destroy() only
         }
+    }
+
+    private static void forceKill(Process process) {
+        // Checkpoint 49, measured on a real process tree: BOTH destroy() and
+        // destroyForcibly() flush/close stdin before signalling
+        // (ProcessImpl.destroyForcibly delegates to the same path), which
+        // parks on the StreamEncoder lock while the stdin-writer thread is
+        // blocked on a full pipe — the kill deadlocked until the grandchild
+        // (`sleep 30`) exited on its own. killTree therefore signals by pid
+        // first; this fallback runs every stream-touching attempt on a daemon
+        // thread with a bounded join, so it can never park the caller. Every
+        // wait is bounded; the method returns within ~3s no matter what.
+        if (pollExited(process, 50)) return;
+        Thread killer = new Thread(() -> {
+            tryDestroyForcibly(process);
+            if (!pollExited(process, 300)) {
+                try {
+                    process.destroy();
+                } catch (Throwable ignored) {
+                    // best effort
+                }
+            }
+        });
+        killer.setDaemon(true);
+        killer.start();
+        join(killer, 1500);
+        pollExited(process, 1200);
     }
 
     private static void join(Thread t, long ms) {

@@ -424,6 +424,83 @@ async function bash(code, opts, timeoutMs) {
     assert.strictEqual(app.chipLabel(null), '');
   });
 
+  // ------------------------------------------ checkpoint 49: probe-list sync
+  await test('checkpoint 49: JS and Java probe lists are one canonical set (no duplicates, wide)', async () => {
+    const javaSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'aaicl', 'app', 'NativeBridge.java'), 'utf8');
+    const m = javaSrc.match(/SHELL_PROBE_COMMANDS[\s\S]*?Arrays\.asList\(([\s\S]*?)\)\s*;/);
+    assert.ok(m, 'SHELL_PROBE_COMMANDS block not found in NativeBridge.java');
+    const javaList = Array.from(m[1].matchAll(/"([^"]+)"/g)).map((x) => x[1]);
+    const jsList = app.BASH_PROBE_UTILITIES.slice();
+    assert.strictEqual(new Set(javaList).size, javaList.length, 'duplicate names in the Java probe list');
+    assert.strictEqual(new Set(jsList).size, jsList.length, 'duplicate names in the JS probe list');
+    assert.deepStrictEqual(jsList.slice().sort(), javaList.slice().sort(),
+      'JS and Java probe lists diverged');
+    for (const need of ['curl', 'wget', 'openssl', 'nc', 'ping', 'python3', 'git', 'dd', 'mkfifo', 'install', 'shred', 'xz', 'unzip']) {
+      assert.ok(jsList.includes(need), 'probe list missing ' + need);
+    }
+    assert.ok(jsList.length >= 130, 'probe list still narrow: ' + jsList.length);
+  });
+
+  await test('checkpoint 49: `cmd` works as a script alias (code/command/script/cmd)', async () => {
+    const r = await app.execLocalTool({ tool: 'bash', args: { cmd: 'echo via-cmd-alias' } }, CLONE.id);
+    assert.strictEqual(r.ok, true, r.error);
+    assert.ok(String(r.stdout).includes('via-cmd-alias'), 'cmd alias script never ran');
+  });
+
+  await test('checkpoint 49: cloud results honestly report ignored cwd/env/stdin', async () => {
+    httpResponder = () => ({ status: 200, ok: true, text: JSON.stringify({ stdout: 'cloud-ran', stderr: '', exitCode: 0 }) });
+    const r = await app.runBash('echo cloud', undefined,
+      { cloneId: CLONE.id, mode: 'cloud', cwd: 'sub/dir', env: { A: '1' }, stdin: 'ignored-input' });
+    httpResponder = null;
+    assert.strictEqual(r.ok, true, r.error);
+    assert.ok(Array.isArray(r.ignoredArgs), 'cloud result carries no ignoredArgs: ' + JSON.stringify(r));
+    for (const k of ['cwd', 'env', 'stdin']) assert.ok(r.ignoredArgs.includes(k), 'ignoredArgs missing ' + k);
+  });
+
+  // --------------------------------- checkpoint 50: explicit bash layers
+  await test('checkpoint 50: stdin is actually delivered to the script', async () => {
+    const r = await bash('cat', { stdin: 'stdin-payload-50' });
+    assert.strictEqual(r.ok, true, r.error);
+    assert.ok(String(r.stdout).includes('stdin-payload-50'), 'stdin never reached the script: ' + JSON.stringify(r.stdout));
+  });
+
+  await test('checkpoint 50: cwd is applied to the script', async () => {
+    const mk = await bash('mkdir -p sub50');
+    assert.strictEqual(mk.ok, true, mk.error);
+    const r = await bash('pwd', { cwd: 'sub50' });
+    assert.strictEqual(r.ok, true, r.error);
+    assert.ok(String(r.stdout).trim().endsWith('sub50'), 'cwd ignored, pwd said: ' + r.stdout);
+  });
+
+  await test('checkpoint 50: env vars are applied to the script', async () => {
+    const r = await bash('printf "env=%s" "$AAICL_TEST_VAR"', { env: { AAICL_TEST_VAR: 'v50' } });
+    assert.strictEqual(r.ok, true, r.error);
+    assert.ok(String(r.stdout).includes('env=v50'), 'env ignored: ' + r.stdout);
+  });
+
+  await test('checkpoint 50: timeout is honoured and reported as timedOut', async () => {
+    const t0 = Date.now();
+    const r = await bash('sleep 10', {}, 1200);
+    const elapsed = Date.now() - t0;
+    assert.strictEqual(r.timedOut, true, 'sleep run not reported timedOut: ' + JSON.stringify(r).slice(0, 300));
+    assert.ok(elapsed < 8000, 'timeout bill not honoured, elapsed=' + elapsed);
+  });
+
+  await test('checkpoint 50: stdout is capped at the advertised 200000 chars with the flag set', async () => {
+    const r = await bash("head -c 300000 /dev/zero | tr '\\0' 'y'");
+    assert.strictEqual(r.ok, true, r.error);
+    assert.ok(String(r.stdout).length <= 200000, 'stdout over cap: ' + String(r.stdout).length);
+    assert.strictEqual(r.truncated, true, 'truncated flag missing on capped output');
+  });
+
+  await test('checkpoint 50: catastrophic commands are hard-blocked by policy; safe ones pass', async () => {
+    for (const bad of ['rm -rf /', 'mkfs.ext4 /dev/block/mmcblk0', 'dd if=/dev/zero of=/dev/block/mmcblk0', 'reboot']) {
+      const v = app.bashCommandAllowed(bad);
+      assert.strictEqual(v.ok, false, 'catastrophic command allowed by policy: ' + bad);
+    }
+    assert.strictEqual(app.bashCommandAllowed('echo safe && ls -la').ok, true);
+  });
+
   // ------------------------------------------------------------ summary
   console.log('\n' + passed + ' checks passed, ' + failed + ' failed');
   if (failures.length) {

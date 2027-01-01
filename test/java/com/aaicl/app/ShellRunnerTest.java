@@ -52,6 +52,7 @@ public final class ShellRunnerTest {
         workingDirectoryAndHome();
         extraEnvironmentIsVisible();
         stdinIsPipedIntoTheScript();
+        largeUnreadStdinDoesNotDefeatTimeout();
         timeoutsKillHangingCommands();
         largeOutputIsTruncatedWithFlag();
         syntaxErrorsAreReportedBeforeRunning();
@@ -249,6 +250,21 @@ public final class ShellRunnerTest {
     private static void stdinIsPipedIntoTheScript() {
         ShellRunner.Result r = ShellRunner.run(sandbox, "wc -l | tr -d ' '", 10000, 4096, null, "one\ntwo\nthree\n", null);
         check("stdin reaches the script", r.stdout.trim().equals("3"), preview(r));
+    }
+
+    // Checkpoint 49: stdin used to be written synchronously before the
+    // timeout loop. A script that never reads stdin blocks that write once
+    // the pipe buffer fills, so the wall-clock budget was never applied.
+    private static void largeUnreadStdinDoesNotDefeatTimeout() {
+        StringBuilder big = new StringBuilder();
+        while (big.length() < 300000) big.append("xxxxxxxxxxxxxxxxxxxx");
+        long t0 = System.currentTimeMillis();
+        ShellRunner.Result r = ShellRunner.run(sandbox, "echo started; sleep 30; echo never",
+                2000, 4096, null, big.toString(), null);
+        long elapsed = System.currentTimeMillis() - t0;
+        check("timeout still fires when stdin is large and unread", r.timedOut, "timedOut=" + r.timedOut);
+        check("budget is honoured despite unread stdin", elapsed < 8000, "elapsed=" + elapsed + "ms");
+        check("partial output survives the stdin timeout", r.stdout.contains("started"), preview(r));
     }
 
     private static void timeoutsKillHangingCommands() {

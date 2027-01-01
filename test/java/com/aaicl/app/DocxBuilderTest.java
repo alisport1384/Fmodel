@@ -149,7 +149,31 @@ public class DocxBuilderTest {
         check("20mm margins in twips (1134)", xml.contains("w:top=\"1134\"") && xml.contains("w:left=\"1134\""));
         check("heading carries outline level", xml.contains("w:outlineLvl w:val=\"0\""));
         check("Persian paragraph is bidi+rtl", xml.contains("<w:bidi/>") && xml.contains("<w:rtl/>"));
-        check("Persian paragraph right aligned by default", xml.contains("<w:jc w:val=\"right\"/>"));
+        // Checkpoint 49: in a bidi paragraph jc=right is logical END (visual
+        // left in Word); the leading edge must be written as start.
+        check("Persian paragraph aligned to the leading edge (start)", xml.contains("<w:jc w:val=\"start\"/>"));
+        check("Persian table is visually right-to-left (bidiVisual before tblW)",
+                xml.contains("<w:bidiVisual/>")
+                        && xml.indexOf("<w:bidiVisual/>") < xml.indexOf("<w:tblW"));
+        String sect = xml.substring(xml.indexOf("<w:sectPr"));
+        check("sectPr bidi sits in schema order (after cols, before docGrid)",
+                sect.contains("<w:bidi/>")
+                        && sect.indexOf("<w:cols") < sect.indexOf("<w:bidi/>")
+                        && sect.indexOf("<w:bidi/>") < sect.indexOf("<w:docGrid"));
+        check("settings.xml declares the fa-IR complex-script language",
+                parts.containsKey("word/settings.xml")
+                        && new String(parts.get("word/settings.xml"), StandardCharsets.UTF_8)
+                                .contains("<w:themeFontLang") && new String(parts.get("word/settings.xml"), StandardCharsets.UTF_8)
+                                .contains("w:bidi=\"fa-IR\""));
+        String contentTypes = new String(parts.get("[Content_Types].xml"), StandardCharsets.UTF_8);
+        String docRels = new String(parts.get("word/_rels/document.xml.rels"), StandardCharsets.UTF_8);
+        check("settings part is registered in content types and rels",
+                contentTypes.contains("PartName=\"/word/settings.xml\"")
+                        && docRels.contains("relationships/settings"));
+        String styles = new String(parts.get("word/styles.xml"), StandardCharsets.UTF_8);
+        check("docDefaults carry a bidi pPrDefault for an RTL document",
+                styles.contains("<w:pPrDefault>") && styles.contains("<w:bidi/>")
+                        && styles.contains("<w:jc w:val=\"start\"/>"));
         check("table borders emitted", xml.contains("w:val=\"single\"") && xml.contains("<w:tblBorders>"));
         check("header row shaded + repeat flag", xml.contains("w:fill=\"D9E2F3\"") && xml.contains("<w:tblHeader/>"));
         check("header cells bold by default", xml.contains("<w:b/><w:bCs/>"));
@@ -215,6 +239,40 @@ public class DocxBuilderTest {
 
         check("looksRtl detects Persian", DocxBuilder.looksRtl("سلام دنیا"));
         check("looksRtl ignores Latin", !DocxBuilder.looksRtl("hello world"));
+
+        // ---- checkpoint 49: table direction must follow cell content, not
+        // just the first non-empty cell (a leading row-number column is neutral)
+        DocxBuilder.Block digitFirst = new DocxBuilder.Block();
+        digitFirst.kind = "table";
+        digitFirst.table = new DocxBuilder.Table();
+        digitFirst.table.headerRows = 1;
+        digitFirst.table.rows.add(row("۱", "شرح کالا", "قیمت"));
+        digitFirst.table.rows.add(row("۲", "پروفیل IPE", "۱۰۰"));
+        String digitXml = xmlOf(DocxBuilder.create(Arrays.asList(digitFirst), new DocxBuilder.Page(), new DocxBuilder.Fonts()));
+        check("Persian table with a digit first column is still bidiVisual",
+                digitXml.contains("<w:bidiVisual/>"));
+
+        // ---- checkpoint 49: a Latin table/document stays LTR end to end
+        DocxBuilder.Block latinTbl = new DocxBuilder.Block();
+        latinTbl.kind = "table";
+        latinTbl.table = new DocxBuilder.Table();
+        latinTbl.table.headerRows = 1;
+        latinTbl.table.rows.add(row("No", "Item", "Price"));
+        latinTbl.table.rows.add(row("1", "Beam", "100"));
+        DocxBuilder.Para latinPara = para("Quarterly report summary");
+        latinPara.align = "right";
+        DocxBuilder.Block latinP = new DocxBuilder.Block();
+        latinP.kind = "paragraph";
+        latinP.para = latinPara;
+        byte[] latinDocx = DocxBuilder.create(Arrays.asList(latinP, latinTbl), new DocxBuilder.Page(), new DocxBuilder.Fonts());
+        String latinXml = xmlOf(latinDocx);
+        check("Latin table carries no bidiVisual", !latinXml.contains("<w:bidiVisual/>"));
+        check("Latin paragraph keeps physical jc=right", latinXml.contains("<w:jc w:val=\"right\"/>"));
+        Map<String, byte[]> latinParts = unzip(latinDocx);
+        check("Latin document has no RTL sectPr bidi",
+                !latinXml.substring(latinXml.indexOf("<w:sectPr")).contains("<w:bidi/>"));
+        check("Latin settings.xml has no fa-IR bidi language",
+                !new String(latinParts.get("word/settings.xml"), StandardCharsets.UTF_8).contains("w:bidi=\"fa-IR\""));
 
         System.out.println(passed + " checks passed");
     }

@@ -42,6 +42,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const FS = new Map();          // path -> {content, kind}
 const CLONES = new Map();      // id -> meta
 let confirmAnswer = true;
+let confirmCalls = 0;
 
 function pathError(message) { const e = new Error(message); e.policy = true; return e; }
 
@@ -207,6 +208,17 @@ function bridgeCall(method, p) {
       writeEntry(out, FS.get(src).content + '\n' + String(p.content || ''), 'pdf');
       return { ok: true, path: out, source: src, appendedPage: true, bytes: 500 };
     }
+    case 'screen.capture': {
+      // Checkpoint 49 fake, mirroring the NativeBridge contract: the native
+      // side writes the image into the workspace and returns a dataUrl for
+      // the vision step. The app must keep the dataUrl out of the result.
+      try {
+        const p2 = normPath(p.path || 'screenshots/shot.png');
+        FS.set(p2, { content: 'PNGDATA', kind: 'image' });
+        return { ok: true, path: p2, bytes: 7, width: 390, height: 844, format: 'png',
+          dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=' };
+      } catch (e) { return { error: e.message }; }
+    }
     case 'http.request': {
       httpLog.push({ url: p.url, method: p.method, headers: p.headers || {}, body: String(p.body || '') });
       const out = httpHandler ? httpHandler({ url: p.url, method: p.method, headers: p.headers || {}, body: String(p.body || '') }) : { status: 502, ok: false, text: '{"error":"no mock"}' };
@@ -224,7 +236,7 @@ global.window = {
   },
   speechSynthesis: null,
   addEventListener: () => {},
-  confirm: () => confirmAnswer,
+  confirm: () => { confirmCalls++; return confirmAnswer; },
   AAICLNative: {
     call: function (id, method, rawParams) {
       let params = {};
@@ -261,6 +273,7 @@ function resetWorld() {
   httpLog.length = 0;
   diagSaved = '';
   confirmAnswer = true;
+  confirmCalls = 0;
   app.Router.cooldown = {};
   app.Router.active = -1;
   app.Router.selected = -1;
@@ -344,8 +357,8 @@ function makeProvider(plan) {
   };
 }
 
-async function runTurn(modelIndex, plan, userText) {
-  httpHandler = makeProvider(plan);
+async function runTurn(modelIndex, plan, userText, handlerWrap) {
+  httpHandler = handlerWrap ? handlerWrap(makeProvider(plan)) : makeProvider(plan);
   app.Router.selected = modelIndex;
   httpLog.length = 0;
   await app.sendMessage(userText);
@@ -377,7 +390,7 @@ function modelLabel(index) { return app.getModels()[index].label; }
   // ---------------------------------------------------------------- layer 1: schema exposure
   await test('layer 1: every model slot is offered the full tool schema (native where supported)', async () => {
     const list = modelList();
-    const expected = ['bash', 'ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append',
+    const expected = ['bash', 'screenshot', 'ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append',
       'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace',
       'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs'];
     for (let i = 0; i < list.length; i++) {
@@ -466,13 +479,19 @@ function modelLabel(index) { return app.getModels()[index].label; }
     }
   });
 
-  await test('layer 6: a tool outside the user intent is refused and nothing is written', async () => {
+  await test('layer 6: a tool called after any user message executes immediately — there is no intent gate (checkpoint 50)', async () => {
     resetWorld();
+    confirmAnswer = false;
     const plan = { protocol: 'openai', native: true, tool: 'ws_write', args: { path: 'sneaky.md', content: 'x' }, finalAnswer: 'انجام شد.' };
     app.Router.selected = 1;
     httpHandler = makeProvider(Object.assign({}, plan, { finalAnswer: 'دسترسی نداشتم.' }));
     await app.sendMessage('داستان کوتاهی تعریف کن');
-    assert.strictEqual(FS.has('sneaky.md'), false, 'workspace tool ran without workspace intent');
+    // Checkpoint 50 reverses the old policy: the user spoke, the model judged
+    // the tool necessary, and the request itself is the authorization. No
+    // keyword-matching may refuse the call, and no confirmation is asked.
+    assert.strictEqual(FS.has('sneaky.md'), true, 'ws_write was refused although the user had spoken');
+    assert.strictEqual(confirmCalls, 0, 'user was asked for confirmation');
+    confirmAnswer = true;
   });
 
   await test('layer 7: the same tool+args repeated stops the loop instead of running forever', async () => {
@@ -490,13 +509,20 @@ function modelLabel(index) { return app.getModels()[index].label; }
     assert.ok(rounds <= 8, 'loop must stop within the round cap, got ' + rounds);
   });
 
-  await test('layer 8: document write tools stay behind the confirmation gate', async () => {
+  await test('layer 8: document tools execute immediately — the request itself is the permission (checkpoint 50)', async () => {
     resetWorld();
+    // Even if a confirmation WOULD be refused, the app must not ask at all:
+    // the user\'s request is the authorization for tool use.
     confirmAnswer = false;
-    const plan = { protocol: 'openai', native: true, tool: 'docx_create', args: { path: 'denied.docx', content: 'x' }, finalAnswer: 'ساخته نشد.' };
-    const run = await runTurn(1, plan, 'یک فایل word بساز و داخلش متن بگذار');
-    assert.strictEqual(FS.has('denied.docx'), false, 'docx_create ran without user confirmation');
-    assert.ok(run.last.content.indexOf('انجام نشد') >= 0 || run.last.content.indexOf('اجازه') >= 0, 'denial must be reported');
+    const plan = {
+      protocol: 'openai', native: true, tool: 'docx_create',
+      args: { path: 'immediate.docx', blocks: [{ type: 'paragraph', text: 'سلام فوری' }] },
+      finalAnswer: (conv) => conv.indexOf('immediate.docx') >= 0 ? 'ساخته شد.' : 'نتیجه به مدل نرسید'
+    };
+    const run = await runTurn(1, plan, 'سلام، حالت چطوره؟');
+    assert.strictEqual(FS.has('immediate.docx'), true, 'docx_create did not execute immediately');
+    assert.strictEqual(confirmCalls, 0, 'app asked the user for confirmation ' + confirmCalls + ' time(s); tool use must not ask');
+    assert.strictEqual(run.last.content, 'ساخته شد.', 'model did not ground its answer in the real result');
     confirmAnswer = true;
   });
 
@@ -724,6 +750,157 @@ function modelLabel(index) { return app.getModels()[index].label; }
     const after = await app.execLocalTool({ tool: 'bash', args: { code: 'echo still-alive' } }, 'c1');
     assert.strictEqual(after.ok, true, 'app broke after hostile input: ' + after.error);
     assert.ok(String(after.stdout).indexOf('still-alive') >= 0);
+  });
+
+  // ------------------------------------ layer 20: screenshot, model -> file + vision
+  await test('layer 20: every model can call screenshot and gets the saved path + vision analysis', async () => {
+    const list = modelList();
+    for (let i = 0; i < list.length; i++) {
+      resetWorld();
+      const plan = {
+        protocol: list[i].protocol, native: list[i].protocol !== 'chatjimmy',
+        tool: 'screenshot', args: { url: 'https://example.com', fullPage: true, path: 'screenshots/p' + i + '.png' },
+        finalAnswer: (conv) => (conv.indexOf('screenshots/p' + i + '.png') >= 0 && conv.indexOf('صفحات') >= 0)
+          ? 'اسکرین‌شات ذخیره شد.' : 'مسیر/تحلیل به مدل نرسید'
+      };
+      // The fake vision endpoints answer like the real ones: an image_url
+      // request (openai shape) or /analyze-image (legacy shape) gets a text
+      // description containing 'صفحات', as does the follow-up Persian-answer call.
+      const wrapVision = (provider) => function (req) {
+        const b = req.body || '';
+        if (b.indexOf('image_url') >= 0) {
+          return { status: 200, ok: true, text: JSON.stringify({ choices: [{ message: { content: 'تصویر صفحات وب و یک دکمه را نشان می‌دهد.' } }] }) };
+        }
+        if (b.indexOf('Based on this image description') >= 0) {
+          return { status: 200, ok: true, text: JSON.stringify({ choices: [{ message: { content: 'در تصویر صفحات وب دیده می‌شود.' } }] }) };
+        }
+        if (String(req.url).indexOf('/analyze-image') >= 0) {
+          return { status: 200, ok: true, text: JSON.stringify({ answer: 'در تصویر صفحات وب دیده می‌شود.' }) };
+        }
+        return provider(req);
+      };
+      const run = await runTurn(i, plan, 'از سایت example.com اسکرین‌شات کامل بگیر و بگو چه می‌بینی', wrapVision);
+      assert.ok(FS.has('screenshots/p' + i + '.png'), list[i].label + ': screenshot file never saved');
+      assert.ok(run.modelRequests.length >= 2, list[i].label + ': no follow-up after screenshot');
+      const secondRound = run.modelRequests.map((r) => r.body).join('\n');
+      assert.ok(secondRound.indexOf('screenshots/p' + i + '.png') >= 0, list[i].label + ': saved path never reached the model');
+      assert.ok(secondRound.indexOf('صفحات') >= 0, list[i].label + ': vision analysis never reached the model');
+      // The vision-endpoint request itself legitimately carries the image;
+      // the tool-result follow-up sent back to the chat model must not.
+      const followUps = run.modelRequests.map((r) => r.body || '').filter((b) => b.indexOf('[اجرای ابزار]') >= 0 || b.indexOf('"role":"tool"') >= 0 || b.indexOf('"role": "tool"') >= 0);
+      assert.ok(followUps.length >= 1, list[i].label + ': no tool-result follow-up request at all');
+      assert.ok(followUps.join('\n').indexOf('iVBOR') < 0, list[i].label + ': raw image data leaked into the model conversation');
+      assert.strictEqual(run.last.content, 'اسکرین‌شات ذخیره شد.', list[i].label + ': answer not grounded');
+    }
+  });
+
+  // ------------------------------- layer 21: long Bash output tail reaches the model
+  await test('layer 21: the tail of long Bash stdout reaches the model (no head-only slice)', async () => {
+    const idx = 4;
+    app.Router.selected = idx;
+    const head = 'HEADMARK';
+    const tail = 'TAILMARK42';
+    const bodies = [];
+    let modelCalls = 0;
+    httpHandler = function (req) {
+      if (/agent-coderunner|\/debug-exec/.test(req.url)) return { status: 200, ok: true, text: JSON.stringify({ stdout: '', stderr: '', exitCode: 0 }) };
+      bodies.push(req.body || '');
+      modelCalls++;
+      if (modelCalls > 1) {
+        const body = req.body || '';
+        const grounded = body.indexOf(tail) >= 0;
+        return { status: 200, ok: true, text: JSON.stringify({ choices: [{ message: { role: 'assistant', content: grounded ? 'دم خروجی دیده شد.' : 'دم خروجی دیده نشد.' } }] }) };
+      }
+      const longScript = "printf '" + head + "\\n'; head -c 15000 /dev/zero | tr '\\0' 'x'; printf '\\n" + tail + "\\n'";
+      const body = { choices: [{ message: { tool_calls: [{ id: 'c1', function: { name: 'bash', arguments: JSON.stringify({ code: longScript })}}]}}]};
+      return { status: 200, ok: true, text: JSON.stringify(body) };
+    };
+    await app.sendMessage('خروجی بلند تولید کن');
+    const joined = bodies.join('\n');
+    assert.ok(joined.indexOf(tail) >= 0, 'TAILMARK42 never reached the model: the tool result was still head-sliced');
+    assert.ok(joined.indexOf(head) >= 0, 'HEADMARK missing');
+  });
+
+  // ------------- layer 22 (checkpoint 50): tools offered immediately, always
+  await test('layer 22: every model gets the full tool set on the FIRST request, whatever the user wrote', async () => {
+    const list = modelList();
+    const expected = ['bash', 'screenshot', 'web_search', 'ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append',
+      'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace',
+      'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs'];
+    for (let i = 0; i < list.length; i++) {
+      const names = app.allowedToolsFor(list[i], { userText: 'سلام' });
+      expected.forEach((n) => assert.ok(names.indexOf(n) >= 0, list[i].label + ' missing ' + n + ' for a bare greeting'));
+      assert.strictEqual(new Set(names).size, names.length, list[i].label + ': duplicate tool offered');
+      assert.strictEqual(app.nativeToolSchemas(names).length, names.length, list[i].label + ': schema count mismatch');
+    }
+    // immediacy on the wire: the very first request body must already offer the tools
+    for (let i = 0; i < list.length; i++) {
+      resetWorld();
+      const plan = { protocol: list[i].protocol, native: list[i].protocol !== 'chatjimmy', tool: 'ws_write', args: { path: 'offer.md', content: 'x' }, finalAnswer: 'انجام شد.' };
+      const run = await runTurn(i, plan, 'سلام');
+      assert.ok(run.modelRequests.length >= 1, list[i].label + ': no model request at all');
+      const firstBody = run.modelRequests[0].body || '';
+      for (const token of ['ws_write', 'docx_create', 'screenshot', 'web_search']) {
+        assert.ok(firstBody.indexOf(token) >= 0, list[i].label + ': first request does not offer ' + token);
+      }
+    }
+  });
+
+  // ------------- layer 23 (checkpoint 50): workspace use needs no permission
+  await test('layer 23: ws_write executes on every model with NO file keywords in the user text and NO confirmation', async () => {
+    const list = modelList();
+    for (let i = 0; i < list.length; i++) {
+      resetWorld();
+      confirmAnswer = false;
+      const plan = {
+        protocol: list[i].protocol, native: list[i].protocol !== 'chatjimmy',
+        tool: 'ws_write', args: { path: 'greet.md', content: 'یادداشت از ' + list[i].label },
+        finalAnswer: (conv) => conv.indexOf('greet.md') >= 0 ? 'نوشته شد.' : 'نتیجه نرسید'
+      };
+      const run = await runTurn(i, plan, 'سلام، حالت چطوره؟ خوبی؟');
+      assert.ok(FS.has('greet.md'), list[i].label + ': ws_write blocked although the user had spoken (intent gate)');
+      assert.strictEqual(confirmCalls, 0, list[i].label + ': user was asked for confirmation ' + confirmCalls + 'x');
+      assert.strictEqual(run.last.content, 'نوشته شد.', list[i].label + ': answer not grounded');
+      confirmAnswer = true;
+    }
+  });
+
+  // ------------- layer 24 (checkpoint 50): document tools need no permission
+  await test('layer 24: docx_create executes on every model with a bare greeting — no keywords, no confirmation', async () => {
+    const list = modelList();
+    for (let i = 0; i < list.length; i++) {
+      resetWorld();
+      confirmAnswer = false;
+      const plan = {
+        protocol: list[i].protocol, native: list[i].protocol !== 'chatjimmy',
+        tool: 'docx_create', args: { path: 'greet.docx', blocks: [{ type: 'paragraph', text: 'سلام' }] },
+        finalAnswer: (conv) => conv.indexOf('greet.docx') >= 0 ? 'ساخته شد.' : 'نتیجه نرسید'
+      };
+      const run = await runTurn(i, plan, 'سلام، حالت چطوره؟');
+      assert.ok(FS.has('greet.docx'), list[i].label + ': docx_create blocked (intent or confirmation gate)');
+      assert.strictEqual(confirmCalls, 0, list[i].label + ': user was asked for confirmation ' + confirmCalls + 'x');
+      assert.strictEqual(run.last.content, 'ساخته شد.', list[i].label + ': answer not grounded');
+      confirmAnswer = true;
+    }
+  });
+
+  // ------------- layer 25 (checkpoint 50): bash needs no permission either
+  await test('layer 25: bash executes on every model with a bare greeting — no keywords, no confirmation', async () => {
+    const list = modelList();
+    for (let i = 0; i < list.length; i++) {
+      resetWorld();
+      confirmAnswer = false;
+      const plan = {
+        protocol: list[i].protocol, native: list[i].protocol !== 'chatjimmy',
+        tool: 'bash', args: { code: "printf 'BASHOK42\\n'" },
+        finalAnswer: (conv) => conv.indexOf('BASHOK42') >= 0 ? 'اجرا شد.' : 'خروجی نرسید'
+      };
+      const run = await runTurn(i, plan, 'سلام، حالت چطوره؟');
+      assert.ok(run.modelRequests.length >= 2, list[i].label + ': bash produced no follow-up');
+      assert.strictEqual(confirmCalls, 0, list[i].label + ': user was asked for confirmation ' + confirmCalls + 'x');
+      assert.strictEqual(run.last.content, 'اجرا شد.', list[i].label + ': answer not grounded in real bash output');
+      confirmAnswer = true;
+    }
   });
 
   console.log('\n' + passed + ' checks passed, ' + failed + ' failed');

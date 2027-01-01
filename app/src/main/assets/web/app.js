@@ -50,7 +50,7 @@
         ? 'AAICL sl* worker ignores client body.tools/tool_choice and runs its own server TOOLS; textual aaicl-tool contract plus deterministic app routes (inventory, docx_to_pdf, GitHub repo clone) are operative for sl*'
         : '',
       workspaceDirectFilesystemAccessForModel: false,
-      workspaceScope: 'active clone only; app enforces operation/path policy and confirm-gates write operations',
+      workspaceScope: 'active clone only; user request authorizes tool use; path policy enforced',
       webSearchDecision: searchPlan ? searchPlan.reason : 'unknown',
       webSearchExecutedByApp: searchState === 'done' || searchState === 'failed',
       webSearchState: searchState || 'not-started',
@@ -1189,11 +1189,27 @@
   function cleanActive() { return Router.active >= 0; }
 
   function apiUrl(model, path) { return model.origin + path; }
+  // Checkpoint 49: the old hard head-slice at 8500 chars silently amputated
+  // the END of the built message — exactly where tool results live — so after
+  // any tool round ChatJimmy never saw its own result and re-issued the same
+  // call (the app's duplicate guard then fired). The real endpoint accepts
+  // far longer messages (verified live with a 20000-char request), so the cap
+  // is now 30000 with MIDDLE elision: head (system context + user request)
+  // and tail (tool results) always survive intact.
+  var CHATJIMMY_MAX_CONTENT = 30000;
+  function fitChatJimmyContent(content) {
+    var s = String(content || '');
+    if (s.length <= CHATJIMMY_MAX_CONTENT) return s;
+    var marker = '\n\n[…بخشی از دستورهای میانی برای جا شدن در سقف پیام حذف شد؛ درخواست کاربر و نتیجهٔ ابزارها کامل در ادامه آمده است…]\n\n';
+    var tailBudget = 16000;
+    var headBudget = CHATJIMMY_MAX_CONTENT - tailBudget - marker.length;
+    return s.slice(0, headBudget) + marker + s.slice(-tailBudget);
+  }
   function chatJimmyRequest(model, content, history) {
     var messages = (history || []).slice(-6).map(function (m) {
       return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(-900) };
     });
-    messages.push({ role: 'user', content: String(content || '').slice(0, 8500) });
+    messages.push({ role: 'user', content: fitChatJimmyContent(content) });
     return { url: apiUrl(model, model.path), init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: messages, chatOptions: { selectedModel: model.modelId || 'llama3.1-8B', systemPrompt: '', topK: 8 }, attachment: null }) } };
   }
@@ -1291,7 +1307,8 @@
   // One canonical registry drives allowlisting, native OpenAI tool schemas,
   // the textual contract, policy checks and diagnostics.
   var TOOL_SCHEMAS = {
-    bash: { desc: 'اجرای واقعی دستور/اسکریپت POSIX sh — اول با shell خود گوشی (toybox اندروید) و اگر نبود با sandbox ابری. گسترهٔ کامل: لوله (a | b), تغییرمسیر (> >> < 2>&1), heredoc (<<EOF), حلقه (for/while/until), شرط (if/case), تابع, زیرپوسته ( ), جانشینی فرمان $(), حساب $(( )), متغیر, glob (*), و ابزارهای awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip gunzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps pgrep pkill nohup setsid bc shuf. خروجی واقعی stdout/stderr/exitCode برمی‌گردد و runner نشان می‌دهد کجا اجرا شد.', props: { code: { type: 'string', desc: 'اسکریپت کامل POSIX sh (تا ۶۰۰۰۰ نویسه؛ چندخطی، لوله، heredoc، حلقه و تابع مجاز است)' }, cwd: { type: 'string', desc: 'پوشهٔ اجرا نسبت به فضای کاری (اختیاری)' }, env: { type: 'object', desc: 'متغیرهای محیطی اضافی (اختیاری)' }, stdin: { type: 'string', desc: 'ورودی استاندارد اسکریپت (اختیاری)' }, timeoutMs: { type: 'number', desc: 'سقف زمان اجرا به میلی‌ثانیه (پیش‌فرض ۴۵۰۰۰، حداکثر ۳۰۰۰۰۰)' }, mode: { type: 'string', desc: 'auto | local | cloud — پیش‌فرض auto: اول shell گوشی، بعد sandbox ابری' } }, required: ['code'] },
+    bash: { desc: 'اجرای واقعی دستور/اسکریپت POSIX sh — اول با shell خود گوشی (toybox اندروید) و اگر نبود با sandbox ابری. گسترهٔ کامل: لوله (a | b), تغییرمسیر (> >> < 2>&1), heredoc (<<EOF), حلقه (for/while/until), شرط (if/case), تابع, زیرپوسته ( ), جانشینی فرمان $(), حساب $(( )), متغیر, glob (*), و ابزارهای awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip gunzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps pgrep pkill nohup setsid bc shuf curl wget openssl nc ping python3 git dd mkfifo. خروجی واقعی stdout/stderr/exitCode برمی‌گردد و runner نشان می‌دهد کجا اجرا شد. اسکریپت را می‌توان با code (ترجیحاً) یا command/script/cmd فرستاد. در runner ابری cwd/env/stdin اعمال نمی‌شوند و نتیجه ignoredArgs را صریح برمی‌گرداند.', props: { code: { type: 'string', desc: 'اسکریپت کامل POSIX sh (تا ۶۰۰۰۰ نویسه؛ چندخطی، لوله، heredoc، حلقه و تابع مجاز است)' }, command: { type: 'string', desc: 'نام مستعار code' }, script: { type: 'string', desc: 'نام مستعار code' }, cmd: { type: 'string', desc: 'نام مستعار code' }, cwd: { type: 'string', desc: 'پوشهٔ اجرا نسبت به فضای کاری (اختیاری؛ فقط shell گوشی)' }, env: { type: 'object', desc: 'متغیرهای محیطی اضافی (اختیاری؛ فقط shell گوشی)' }, stdin: { type: 'string', desc: 'ورودی استاندارد اسکریپت (اختیاری؛ فقط shell گوشی)' }, timeoutMs: { type: 'number', desc: 'سقف زمان اجرا به میلی‌ثانیه (پیش‌فرض ۴۵۰۰۰، حداکثر ۳۰۰۰۰۰)' }, mode: { type: 'string', desc: 'auto | local | cloud — پیش‌فرض auto: اول shell گوشی، بعد sandbox ابری' } }, required: ['code'] },
+    screenshot: { desc: 'گرفتن اسکرین‌شات واقعی و تحلیل آن با مدل بینایی: بدون url از صفحهٔ فعلی همین اپ، با url از آن آدرس (فقط http/https). تصویر PNG/JPEG در فضای کاری ذخیره می‌شود و متن تحلیل بینایی (همهٔ متن‌های روی تصویر و عناصر رابط) در فیلد analysis نتیجه برمی‌گردد؛ اگر تحلیل بینایی در دسترس نبود، مسیر فایل و analysisError صریح برمی‌گردد و نباید حدس زده شود. fullPage=true یعنی کل صفحه، نه فقط بخش دیده‌شده.', props: { url: { type: 'string', desc: 'آدرس صفحه‌ای که باید اسکرین‌شات شود (اختیاری؛ خالی = اپ فعلی)' }, fullPage: { type: 'boolean', desc: 'کل صفحه گرفته شود نه فقط نما (پیش‌فرض false)' }, path: { type: 'string', desc: 'مسیر ذخیره در فضای کاری مثل screenshots/shot.png (اختیاری)' }, question: { type: 'string', desc: 'پرسش مشخص از تصویر برای مدل بینایی (اختیاری)' }, analyze: { type: 'boolean', desc: 'تحلیل بینایی انجام شود یا فقط فایل ذخیره شود (پیش‌فرض true)' } }, required: [] },
     ws_new_clone: { desc: 'ساخت کلون/فضای کاری تازه', props: { name: { type: 'string' }, prompt: { type: 'string' } }, required: ['name'] },
     ws_list: { desc: 'فهرست فایل‌های فضای کاری فعال', props: { path: { type: 'string' }, depth: { type: 'integer' } }, required: [] },
     ws_read: { desc: 'خواندن متن یک فایل از فضای کاری فعال', props: { path: { type: 'string' } }, required: ['path'] },
@@ -1316,7 +1333,7 @@
   };
   var KNOWN_APP_TOOLS = Object.create(null);
   Object.keys(TOOL_SCHEMAS).forEach(function (name) { KNOWN_APP_TOOLS[name] = true; });
-  var CORE_TOOLS = ['bash'];
+  var CORE_TOOLS = ['bash', 'screenshot'];
   var WORKSPACE_TOOLS = ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append', 'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace', 'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs'];
   function isKnownToolCall(call) { return !!(call && KNOWN_APP_TOOLS[call.tool]); }
   function nativeToolSchemas(names) {
@@ -1331,13 +1348,15 @@
     var names = CORE_TOOLS.slice();
     var intent = opts.intentText != null ? opts.intentText : workspaceToolIntentContext(opts.userText || '');
     void intent;
-    // Always-on tool availability (checkpoint 41): the user must never need to
-    // guess trigger words for a tool to exist. The catalog is only 20 tools, so
-    // native schemas stay affordable; side effects remain confirm/policy gated
-    // at execution time. Intent now only drives deterministic app-side routes.
+    // Always-on tool availability (checkpoint 41, completed in checkpoint 50):
+    // the user must never need to guess trigger words for a tool to exist, and
+    // no tool waits for a separate permission — the user's request in this
+    // conversation IS the authorization to execute. Intent now only drives
+    // deterministic app-side routes. rag_search follows endpoint configuration
+    // (a capability condition), never a per-model permission.
     names = names.concat(WORKSPACE_TOOLS);
-    if (opts.allowWebSearch) names.push('web_search');
-    if (opts.allowRag) names.push('rag_search');
+    names.push('web_search');
+    if (fmodelSettings().rag.endpoint) names.push('rag_search');
     return names;
   }
   function parseTaggedToolCalls(text) {
@@ -1580,7 +1599,8 @@
     return '';
   }
   async function queryExternalRag(query) {
-    if (!mediaModelAllowed()) return { ok: false, error: 'قابلیت RAG در حال حاضر فقط برای دو مدل نخست فعال است.' };
+    // Checkpoint 50: RAG availability is a capability (a configured endpoint),
+    // never a per-model permission. Any model may search the knowledge base.
     var cfg = fmodelSettings().rag;
     var endpoint = safeHttpsUrl(cfg.endpoint);
     if (!endpoint) return { ok: false, error: 'نشانی HTTPS مربوط به RAG را در تنظیمات ← دانش وارد کن.' };
@@ -2062,7 +2082,9 @@
       'خروجی واقعی stdout/stderr/exitCode و نام runner در بافت تو قرار می‌گیرد. ' +
       'همهٔ امکانات شل آزاد است: لوله a|b، تغییرمسیر > >> < 2>&1، heredoc <<EOF، حلقهٔ for/while، شرط if/case، تابع، زیرپوسته ( )، جانشینی فرمان $()، حساب $(( ))، متغیر، glob و ابزارهای ' +
       'awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps bc shuf. ' +
-      'اسکریپت چندخطی و تا ۶۰۰۰۰ نویسه مجاز است و می‌توانی cwd/env/stdin/timeoutMs بدهی. ' +
+      'اسکریپت چندخطی و تا ۶۰۰۰۰ نویسه مجاز است و می‌توانی cwd/env/stdin/timeoutMs بدهی (cwd/env/stdin فقط در shell گوشی اعمال می‌شوند؛ در runner ابری نتیجه ignoredArgs را صریح برمی‌گرداند). اسکریپت را با code بده؛ command/script/cmd هم پذیرفته می‌شوند. ' +
+      'ابزار screenshot هم همیشه در دسترس است: بدون url از صفحهٔ فعلی اپ، با url از آن صفحه (http/https) اسکرین‌شات می‌گیرد، فایل را در فضای کاری ذخیره می‌کند و تحلیل بینایی تصویر را در analysis برمی‌گرداند؛ fullPage=true یعنی کل صفحه. نمونه: {"tool":"screenshot","args":{"url":"https://example.com","fullPage":true}}. ' +
+      'ابزار web_search برای جستجوی زنده در وب هم همیشه در دسترس است؛ هر وقت پاسخ به اطلاعات جاری نیاز داشت آن را صدا بزن. درخواست کاربر در همین گفتگو مجوز استفاده از همهٔ ابزارهاست: هر وقت کار به ابزاری نیاز داشت بی‌درنگ اجرایش کن و برای اجازهٔ جداگانه منتظر نمان یا از کاربر نپرس. ' +
       'برای هر کار محاسباتی یا متنی، دقیقاً یک بلوک بفرست:\n' +
       '```aaicl-tool\n{"tool":"bash","args":{"code":"..."}}\n```\n' +
       'اگر provider تو از native tool_calls پشتیبانی کند، ابزارها به‌صورت schema بومی هم ارسال می‌شوند. ' +
@@ -2072,7 +2094,7 @@
       'همهٔ ابزارهای فایل فضای کاری (ws_list, ws_read, ws_write, ws_append, ws_delete, ws_move, ws_search, ws_mkdir, ws_share, ws_new_clone, docx_read, pdf_read, docx_create, pdf_create, docx_replace, docx_set_cell, docx_add_paragraphs, docx_to_pdf, pdf_append_page) در schema ابزارها همیشه برایت فعال‌اند؛ اگر درخواست کاربر به فایل یا فضای کاری مربوط بود، دقیقاً یکی از آن‌ها را با بلوک aaicl-tool صدا بزن و بدون نتیجهٔ واقعی ابزار ادعای انجام کار نکن.\n' +
       '[راهنمای پاسخ و جستجو] ' + searchNote + tail;
     return bashNote + '[قرارداد ابزار فضای کاری]\n' +
-      'تو داخل اپ اندروید Fmodel هستی و فقط برای عملیات صریح کاربر روی فایل یا فضای کاری همین کلون ابزارهای زیر را داری. برای هر عملیات مجاز دقیقاً یک بلوک به این شکل بفرست:\n' +
+      'تو داخل اپ اندروید Fmodel هستی و برای عملیات روی فایل یا فضای کاری همین کلون ابزارهای زیر را داری. درخواست کاربر در همین گفتگو مجوز اجرای ابزار است؛ هر وقت کار به ابزار نیاز داشت بی‌درنگ صدایش بزن و برای اجازهٔ جداگانه منتظر نمان. برای هر عملیات دقیقاً یک بلوک به این شکل بفرست:\n' +
       '```aaicl-tool\n{"tool":"نام_ابزار","args":{...}}\n```\n' +
       'برچسب بلوک را دقیقاً همین بنویس: aaicl-tool\n' +
       'ابزارها: ' +
@@ -2086,9 +2108,9 @@
       'ws_delete {"path":"x"} حذف؛ ' +
       'ws_move {"from":"x","to":"y"} جابه‌جایی؛ ' +
       'ws_search {"query":"..."} جستجو در فایل‌های فضای کاری. ' +
-      'ابزار سند (فقط وقتی کاربر صریحاً Word/PDF را خواسته): docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","blocks":[{"type":"heading","level":1,"text":"عنوان","align":"center"},{"type":"paragraph","text":"...","align":"right"},{"type":"table","headerRows":1,"rows":[["ردیف","شرح","قیمت"],["۱","کالا",""]],"colWidthsPt":[60,220,120],"fontSize":11}],"page":{"size":"A4","marginMm":20}} ساخت DOCX با کادربندی دقیق (فارسی خودکار راست‌چین می‌شود)؛ یا content متنی ساده؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ docx_set_cell {"path":"form.docx","outputPath":"filled.docx","table":0,"row":1,"col":2,"text":"قیمت"} پرکردن یک خانهٔ جدول (حتی خانهٔ خالی؛ اندیس‌ها از صفر)؛ docx_add_paragraphs {"path":"a.docx","outputPath":"b.docx","blocks":[{"type":"paragraph","text":"..."}]} افزودن بلوک به انتهای سند؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت/اندازه/بولد/ایتالیک/رنگ، جدول، تصویر، لینک، تراز، فارسی RTL و اندازه/حاشیهٔ صفحه از خود سند). نتیجه faithful/mode/conversionNote برمی‌گرداند؛ mode=text-fallback یعنی نسخهٔ متنی ساده ساخته شده و باید صریح به کاربر گفته شود. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
+      'ابزار سند: docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","blocks":[{"type":"heading","level":1,"text":"عنوان","align":"center"},{"type":"paragraph","text":"...","align":"right"},{"type":"table","headerRows":1,"rows":[["ردیف","شرح","قیمت"],["۱","کالا",""]],"colWidthsPt":[60,220,120],"fontSize":11}],"page":{"size":"A4","marginMm":20}} ساخت DOCX با کادربندی دقیق (فارسی خودکار راست‌چین می‌شود)؛ یا content متنی ساده؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ docx_set_cell {"path":"form.docx","outputPath":"filled.docx","table":0,"row":1,"col":2,"text":"قیمت"} پرکردن یک خانهٔ جدول (حتی خانهٔ خالی؛ اندیس‌ها از صفر)؛ docx_add_paragraphs {"path":"a.docx","outputPath":"b.docx","blocks":[{"type":"paragraph","text":"..."}]} افزودن بلوک به انتهای سند؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت/اندازه/بولد/ایتالیک/رنگ، جدول، تصویر، لینک، تراز، فارسی RTL و اندازه/حاشیهٔ صفحه از خود سند). نتیجه faithful/mode/conversionNote برمی‌گرداند؛ mode=text-fallback یعنی نسخهٔ متنی ساده ساخته شده و باید صریح به کاربر گفته شود. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
       searchNote +
-      'درخواست خارج از فایل/فضای کاری را عادی پاسخ بده و هیچ ابزار محلی نساز. ابزارهای نوشتن/حذف را فقط با خواستهٔ روشن کاربر اجرا کن. ' + tail;
+      'درخواست خارج از فایل/فضای کاری را عادی پاسخ بده و ابزار محلی بی‌مورد صدا نزن؛ ولی وقتی کار به ابزار نیاز دارد، درخواست کاربر همان مجوز است — از جمله نوشتن و حذف — پس بی‌درنگ اجرا کن و برای تأیید جداگانه از کاربر نپرس. ' + tail;
   }
 
   function cleanToolPath(value) {
@@ -2147,16 +2169,25 @@
   var BASH_MAX_OUTPUT_CHARS = 200000;
   var BASH_DEFAULT_TIMEOUT_MS = 45000;
 
-  /** Utilities the app asks the shell about (kept in sync with NativeBridge). */
+  /**
+   * Utilities the app asks the shell about. ONE canonical list, mirrored
+   * verbatim in NativeBridge.SHELL_PROBE_COMMANDS (checkpoint 49 unified the
+   * two copies, which had drifted apart and contained no network or
+   * interpreter names at all). tests/bash-range asserts the two stay equal.
+   */
   var BASH_PROBE_UTILITIES = [
-    'awk', 'sed', 'grep', 'egrep', 'fgrep', 'cut', 'sort', 'uniq', 'tr', 'wc', 'head', 'tail', 'cat', 'nl',
-    'tac', 'rev', 'paste', 'join', 'fold', 'tee', 'split', 'comm', 'cmp', 'diff', 'patch', 'xxd', 'od',
-    'strings', 'iconv', 'find', 'xargs', 'stat', 'ls', 'du', 'df', 'realpath', 'readlink', 'basename',
-    'dirname', 'mkdir', 'rmdir', 'cp', 'mv', 'ln', 'touch', 'chmod', 'mktemp', 'tar', 'gzip', 'gunzip',
-    'zcat', 'bzip2', 'base64', 'md5sum', 'sha1sum', 'sha256sum', 'cksum', 'seq', 'expr', 'printf', 'yes',
-    'timeout', 'sleep', 'date', 'uname', 'id', 'whoami', 'env', 'printenv', 'nproc', 'ps', 'pgrep',
-    'pkill', 'kill', 'nohup', 'setsid', 'time', 'file', 'which', 'truncate', 'sync', 'bc', 'shuf',
-    'toybox', 'busybox'
+    'sh', 'awk', 'sed', 'grep', 'egrep', 'fgrep', 'cut', 'sort', 'uniq', 'tr', 'wc', 'head', 'tail', 'cat', 'nl',
+    'tac', 'rev', 'paste', 'join', 'fold', 'fmt', 'expand', 'unexpand', 'tee', 'split', 'csplit', 'comm', 'cmp',
+    'diff', 'patch', 'xxd', 'od', 'strings', 'iconv', 'dos2unix', 'unix2dos', 'find', 'xargs', 'stat', 'ls', 'du',
+    'df', 'realpath', 'readlink', 'basename', 'dirname', 'mkdir', 'rmdir', 'rm', 'cp', 'mv', 'ln', 'touch',
+    'chmod', 'chown', 'chgrp', 'umask', 'mktemp', 'install', 'tar', 'gzip', 'gunzip', 'zcat', 'bzip2', 'bzcat',
+    'xz', 'cpio', 'unzip', 'zip', 'base64', 'base32', 'md5sum', 'sha1sum', 'sha256sum', 'sha512sum', 'cksum',
+    'sum', 'uuidgen', 'seq', 'expr', 'printf', 'yes', 'true', 'false', 'test', 'timeout', 'sleep', 'usleep',
+    'date', 'cal', 'uname', 'hostname', 'id', 'whoami', 'logname', 'groups', 'env', 'printenv', 'getconf', 'nproc',
+    'ps', 'top', 'pgrep', 'pkill', 'kill', 'killall', 'nice', 'nohup', 'setsid', 'time', 'watch', 'file', 'which',
+    'clear', 'truncate', 'fallocate', 'sync', 'fsync', 'less', 'more', 'vi', 'ed', 'bc', 'dc', 'factor', 'shuf',
+    'toybox', 'busybox', 'curl', 'wget', 'openssl', 'nc', 'ping', 'python3', 'python', 'node', 'php', 'git', 'dd',
+    'mkfifo', 'shred', 'hexdump'
   ];
 
   var FA_DIGIT_MAP = { '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
@@ -2243,13 +2274,13 @@
   }
 
   /**
-   * The script can arrive as `code`, `command` or `script` (models use all
-   * three). The pre-execution gate and the executor must agree on this, or a
+   * The script can arrive as `code`, `command`, `script` or `cmd` (models use
+   * all four). The pre-execution gate and the executor must agree on this, or a
    * call can be judged on one field and run on another.
    */
   function bashScriptFromArgs(args) {
     var a = (args && typeof args === 'object' && !Array.isArray(args)) ? args : {};
-    var raw = a.code != null ? a.code : (a.command != null ? a.command : a.script);
+    var raw = a.code != null ? a.code : (a.command != null ? a.command : (a.script != null ? a.script : a.cmd));
     return raw == null ? '' : toolText(raw);
   }
 
@@ -2468,7 +2499,15 @@
     };
   }
 
-  async function runBashCloud(code, timeoutMs) {
+  async function runBashCloud(code, timeoutMs, opts) {
+    opts = opts || {};
+    // Checkpoint 49: the cloud runners accept only {language, code}. Any
+    // cwd/env/stdin the model asked for must be reported as not applied —
+    // never silently pretend the cloud run honoured them.
+    var ignoredArgs = [];
+    if (opts.cwd) ignoredArgs.push('cwd');
+    if (opts.env && typeof opts.env === 'object' && Object.keys(opts.env).length) ignoredArgs.push('env');
+    if (opts.stdin != null && String(opts.stdin) !== '') ignoredArgs.push('stdin');
     var started = Date.now();
     var runners = bashRunnerList();
     if (!runners.length) return null;
@@ -2502,7 +2541,8 @@
         });
         if (!failed) {
           return { tool: 'bash', ok: true, stdout: String(parsed.stdout || ''), stderr: String(parsed.stderr || ''), exitCode: parsed.exitCode,
-            runner: r.id, truncated: !!parsed.truncated, elapsedMs: Date.now() - started };
+            runner: r.id, truncated: !!parsed.truncated, ignoredArgs: ignoredArgs, effectiveTimeoutMs: perAttempt,
+            elapsedMs: Date.now() - started };
         }
         errors.push(r.id + ': ' + (parsed.error || ('HTTP ' + res.status + ' exit=' + parsed.exitCode)));
       } catch (e) {
@@ -2511,7 +2551,7 @@
       }
     }
     return { tool: 'bash', ok: false, error: errors.join(' | ').slice(0, 600), exitCode: -1, runner: '', runnerErrors: errors,
-      elapsedMs: Date.now() - started, _cloudFailed: true };
+      ignoredArgs: ignoredArgs, elapsedMs: Date.now() - started, _cloudFailed: true };
   }
 
   /**
@@ -2566,7 +2606,7 @@
 
     var runnerErrors = [];
     if (mode !== 'local') {
-      var cloud = await runBashCloud(code, timeout);
+      var cloud = await runBashCloud(code, timeout, { cwd: opts.cwd, env: opts.env, stdin: opts.stdin });
       if (cloud && cloud.ok) {
         cloud.features = check.features;
         cloud.attempts = attempts;
@@ -2602,7 +2642,7 @@
   async function execLocalTool(call, cloneId) {
     var args = call.args || {};
     var res;
-    if (/^(?:ws_|docx_|pdf_)/.test(String(call.tool || ''))) {
+    if (/^(?:ws_|docx_|pdf_|screenshot$)/.test(String(call.tool || ''))) {
       var badPath = unsafeToolPath(args);
       if (badPath) {
         logDiagnostic('tool-path-rejected', { tool: call.tool, path: diagText(badPath, 200), reason: 'absolute-or-traversal-path', sideEffectExecuted: false });
@@ -2615,8 +2655,52 @@
         Number(args.timeoutMs) || undefined,
         { cloneId: cloneId, cwd: args.cwd, env: (args.env && typeof args.env === 'object' && !Array.isArray(args.env)) ? args.env : null,
           stdin: args.stdin == null ? null : toolText(args.stdin), mode: args.mode });
+      case 'screenshot': {
+        // Checkpoint 49: real screenshot capture. The native side saves the
+        // image into the workspace and returns a dataUrl; the model-facing
+        // result carries path/dimensions + the vision model's text analysis
+        // (the same channel user-attached images already use). The dataUrl
+        // deliberately never enters the returned result, so it cannot leak
+        // into transcripts, tool messages or the diagnostic log.
+        var shotPath = cleanToolPath(args.path);
+        if (!shotPath) shotPath = 'screenshots/screenshot-' + Date.now() + '.png';
+        else if (!/\.(png|jpe?g)$/i.test(shotPath)) shotPath += '.png';
+        var shotUrl = String(args.url || '').trim();
+        if (shotUrl && !/^https?:\/\//i.test(shotUrl)) {
+          return { tool: 'screenshot', ok: false, path: shotPath, error: 'فقط آدرس http/https را می‌توان اسکرین‌شات گرفت؛ هیچ فایلی ساخته نشد.' };
+        }
+        var cap;
+        try {
+          cap = await nativeCall('screen.capture', {
+            id: cloneId, url: shotUrl, fullPage: args.fullPage === true, path: shotPath
+          }, 90000);
+        } catch (e) {
+          return { tool: 'screenshot', ok: false, path: shotPath, error: 'اسکرین‌شات انجام نشد: ' + String((e && e.message) || e).slice(0, 300) };
+        }
+        if (!cap || cap.error) {
+          return { tool: 'screenshot', ok: false, path: shotPath, error: String((cap && cap.error) || 'پل بومی پاسخ معتبر نداد؛ اسکرین‌شات گرفته نشد.') };
+        }
+        var shotDataUrl = String(cap.dataUrl || '');
+        var analysis = '', analysisError = '';
+        if (args.analyze === false) {
+          analysisError = 'تحلیل بینایی انجام نشد (analyze=false)؛ فایل تصویر ذخیره شده است.';
+        } else if (shotDataUrl) {
+          try {
+            var vision = await callVisionEndpoint(String(args.question || 'این اسکرین‌شات را با جزئیات کامل توصیف کن: همهٔ متن‌های قابل مشاهده را عیناً بنویس، عناصر رابط کاربری و جایگاهشان را بگو، و هر خطا یا وضعیت مهم را مشخص کن.'), shotDataUrl);
+            if (vision && vision.ok && String(vision.text || '').trim()) analysis = String(vision.text).slice(0, 4000);
+            else analysisError = String((vision && vision.error) || 'تحلیل بینایی متن برنگرداند.').slice(0, 300);
+          } catch (e) {
+            analysisError = String((e && e.message) || e).slice(0, 300);
+          }
+        } else {
+          analysisError = 'دادهٔ تصویر از پل بومی برنگشت؛ فقط فایل در فضای کاری ذخیره شده است.';
+        }
+        return { tool: 'screenshot', ok: true, path: cap.path || shotPath, bytes: Number(cap.bytes) || 0,
+          width: Number(cap.width) || 0, height: Number(cap.height) || 0, format: cap.format || 'png',
+          url: shotUrl, fullPage: args.fullPage === true, analysis: analysis, analysisError: analysisError };
+      }
       case 'web_search': { var wr=await performWebSearch(String(args.query || '')); return {tool:call.tool,ok:wr.ok,text:wr.text,error:wr.error,source:wr.source}; }
-      case 'rag_search': { if(!mediaModelAllowed())return {tool:call.tool,ok:false,error:'RAG فقط برای مدل‌های ۱ و ۲ فعال است.'}; var rr=await queryExternalRag(String(args.query || '')); return {tool:call.tool,ok:rr.ok,text:rr.text,error:rr.error}; }
+      case 'rag_search': { var rr=await queryExternalRag(String(args.query || '')); return {tool:call.tool,ok:rr.ok,text:rr.text,error:rr.error}; }
       case 'docx_read': case 'pdf_read': {
         var readDoc = await nativeCall(call.tool === 'docx_read' ? 'docx.read' : 'pdf.read', { id: cloneId, path: cleanToolPath(args.path) });
         return readDoc.error ? {tool:call.tool,ok:false,error:readDoc.error} : {tool:call.tool,ok:true,path:readDoc.path,text:readDoc.text};
@@ -2767,6 +2851,7 @@
       return chipLabel(bits.join(' · '), 120);
     }
     switch (result.tool) {
+      case 'screenshot': return chipLabel('اسکرین‌شات' + (result.width && result.height ? ' · ' + fa(result.width) + '×' + fa(result.height) : '') + (result.analysis ? ' · تحلیل شد' : ' · بدون تحلیل بینایی') + ' · ' + result.path, 150);
       case 'docx_read': case 'pdf_read': return 'متن سند خوانده شد: ' + result.path;
       case 'docx_create': case 'pdf_create': return 'سند ساخته شد: ' + result.path;
       case 'docx_to_pdf': {
@@ -4097,13 +4182,8 @@
           var pdfSuffixN = 2;
           while (existingPaths[pdfOutput.toLowerCase()]) { pdfOutput = pdfStem + convInfix + '-converted-' + pdfSuffixN + '.pdf'; pdfSuffixN++; }
         }
-        var docxConfirmText = 'مدل/اپ می‌خواهد فایل Word را به PDF تبدیل کند.\nمسیر ورودی: ' + docxTarget + '\nخروجی: ' + pdfOutput + '\nاجازه می‌دهی؟';
-        if (typeof window.confirm !== 'function' || !window.confirm(docxConfirmText)) {
-          logDiagnostic('tool-execution-skipped', { tool: 'docx_to_pdf', deterministic: true, reason: 'user-denied-or-confirmation-unavailable', sideEffectExecuted: false });
-          turnToolRecords.push({ tool: 'docx_to_pdf', ok: false, denied: true, error: 'user-denied', path: docxTarget, deterministic: true });
-          transcript += '\n[تبدیل DOCX به PDF اجرا نشد چون اجازهٔ اجرا داده نشد؛ فایل ورودی «' + docxTarget + '» در فضای کاری موجود است.]';
-          onTool('تبدیل Word به PDF لغو شد؛ اجازه داده نشد.', false);
-        } else {
+        // Checkpoint 50: no confirmation prompt — the user's request itself
+        // is the authorization, so the deterministic conversion runs now.
           logDiagnostic('tool-execution-start', { tool: 'docx_to_pdf', deterministic: true, executionBoundary: 'Fmodel app/native bridge', workspaceScope: 'active clone only', argumentKeys: ['path', 'outputPath'] });
           var docxStartedAt = Date.now();
           var converted = await nativeCall('docx.toPdf', { id: state.clone.id, path: docxTarget, outputPath: pdfOutput, mode: convertMode }, 150000);
@@ -4148,7 +4228,6 @@
             if (state.activeView === 'files') await renderFiles();
             if (state.activeView === 'storage') await renderStorage();
           }
-        }
       } else if (docxFilesNow.length) {
         transcript += '\n[تبدیل DOCX به PDF] نام فایل مشخص‌شده در فهرست واقعی فضای کاری پیدا نشد؛ فایل‌های DOCX موجود دقیقاً این‌ها هستند: ' + JSON.stringify(docxFilesNow) + '\nبر اساس همین فهرست دقیق پاسخ بده؛ وانمود نکن تبدیل انجام شده است.';
       }
@@ -4428,10 +4507,10 @@
         model: config.models[res.index] ? config.models[res.index].label : '',
         argumentKeys: Object.keys(call.args || {}), access: modelAppAccess(userText, searchPlan, searchState, config.models[res.index], roundToolNames) });
       var denialReason = '', denialKind = '', deniedBashCode = '';
-      if (/^(?:ws_|docx_|pdf_)/.test(call.tool) && !canUseWorkspaceTool(toolIntentText, call.tool)) {
-        denialReason = needsWorkspaceTools(toolIntentText) ? 'operation-does-not-match-user-intent' : 'no-explicit-workspace-intent';
-        denialKind = 'intent';
-      } else if (!KNOWN_APP_TOOLS[call.tool]) {
+      // Checkpoint 50: the user's request is the authorization. Workspace and
+      // document tools execute immediately when the model calls them — no
+      // intent keyword-matching stands in the way any more.
+      if (!KNOWN_APP_TOOLS[call.tool]) {
         denialReason = 'tool-not-in-allowlist';
         denialKind = 'allowlist';
       } else if (call.tool === 'bash') {
@@ -4544,17 +4623,11 @@
       }
       var isWorkspaceCall = /^(?:ws_|docx_|pdf_)/.test(call.tool);
       logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: true,
-        reason: isWorkspaceCall ? 'user-intent-and-operation-policy-passed' : (call.tool === 'bash' ? 'cloud-sandbox-bash-allowlist-passed' : 'non-workspace-tool-allowlist'),
+        reason: isWorkspaceCall ? 'user-request-authorizes-tool-use' : (call.tool === 'bash' ? 'cloud-sandbox-bash-allowlist-passed' : 'non-workspace-tool-allowlist'),
         sideEffectExecuted: false });
-      if (/^(?:docx_create|docx_replace|docx_set_cell|docx_add_paragraphs|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
-        var approvalText = 'مدل می‌خواهد عملیات «' + call.tool + '» را روی فضای کاری انجام دهد و فایل خروجی بسازد/تغییر دهد. مسیر: ' + String(call.args && (call.args.outputPath || call.args.path) || '') + '\nفقط با تأیید تو اجرا می‌شود. اجازه می‌دهی؟';
-        if (typeof window.confirm !== 'function' || !window.confirm(approvalText)) {
-          logDiagnostic('tool-execution-skipped', { toolEventId: toolEventId, tool: call.tool, reason: 'user-denied-or-confirmation-unavailable', sideEffectExecuted: false });
-          turnToolRecords.push({ tool: call.tool, ok: false, denied: true, error: 'user-denied' });
-          onTool('عملیات سند لغو شد؛ اجازه داده نشد.', false);
-          return { ok: true, answer: 'عملیات سند انجام نشد چون اجازهٔ اجرا داده نشد؛ هیچ تغییری در فایل‌ها اعمال نشد.', thinking: lastThinking, images: images, mode: serverMode, codes: codes, notebooks: notebooks, serverTools: serverTools, toolRecords: turnToolRecords };
-        }
-      }
+      // Checkpoint 50: document mutations execute immediately. The user's
+      // request is the permission — the app never asks for confirmation
+      // before a tool the model was asked (by the user) to run.
       var toolStartedAt = Date.now();
       logDiagnostic('tool-execution-start', { toolEventId: toolEventId, tool: call.tool,
         executionBoundary: call.tool === 'bash' ? 'cloud Bash sandbox (isolated from phone)' : 'Fmodel app/native bridge',
@@ -4594,6 +4667,9 @@
       }
       turnToolRecords.push({ tool: call.tool, ok: !!result.ok, error: result.error || '', path: result.path || '', runner: result.runner || '' });
       var toolExchangeText = JSON.stringify({ tool: call.tool, args: call.args || {}, result: result });
+      // Checkpoint 49: Bash stdout is routinely tens of thousands of chars;
+      // the old 8000-char slice hid the tail the model actually asked for.
+      var modelResultLimit = call.tool === 'bash' ? 24000 : 8000;
       logDiagnostic(result.ok ? 'tool-execution-success' : 'tool-execution-error', { toolEventId: toolEventId, tool: call.tool, ok: !!result.ok,
         elapsedMs: Date.now() - toolStartedAt, error: result.error || '',
         failureLayer: result.ok ? '' : (call.tool === 'bash' ? 'bash-sandbox-runner' : (isWorkspaceCall ? 'workspace/native-bridge/tool' : 'app-service-tool')),
@@ -4603,10 +4679,10 @@
       onPartial(answer);
       if (nativeCalls.length) callHistory.push(
         { role: 'assistant', content: null, tool_calls: [{ id: call.id, type: 'function', function: { name: call.tool, arguments: JSON.stringify(call.args) } }] },
-        { role: 'tool', tool_call_id: call.id, content: toolExchangeText.slice(0, 8000) }
+        { role: 'tool', tool_call_id: call.id, content: toolExchangeText.slice(0, modelResultLimit) }
       );
       transcript += '\n[اجرای ابزار]\nدرخواست: ' + JSON.stringify({ tool: call.tool, args: call.args }) +
-        '\nنتیجه: ' + JSON.stringify(result).slice(0, 8000);
+        '\nنتیجه: ' + JSON.stringify(result).slice(0, modelResultLimit);
 
       currentText = userText;
       if (!stripToolBlocks(answer)) liveSetBubble('<span class="typing"><i></i><i></i><i></i></span>');

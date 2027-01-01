@@ -122,7 +122,8 @@ public final class DocxBuilder {
             if (totalChars > MAX_TOTAL_TEXT_CHARS) throw new IllegalArgumentException("متن کلی سند از حد مجاز بیشتر است.");
             body.append(blockXml(b, fonts, page, "w", true));
         }
-        body.append(sectPrXml(page, "w"));
+        boolean rtlDoc = documentIsRtl(blocks);
+        body.append(sectPrXml(page, "w", rtlDoc));
         String document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
                 + "<w:document xmlns:w=\"" + W_NS + "\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
                 + "<w:body>" + body + "</w:body></w:document>";
@@ -136,6 +137,7 @@ public final class DocxBuilder {
                 + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
                 + "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
                 + "<Override PartName=\"/word/fontTable.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml\"/>"
+                + "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>"
                 + "</Types>");
         put(zip, "_rels/.rels",
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
@@ -143,13 +145,15 @@ public final class DocxBuilder {
                 + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>"
                 + "</Relationships>");
         put(zip, "word/document.xml", document);
-        put(zip, "word/styles.xml", stylesXml(fonts));
+        put(zip, "word/styles.xml", stylesXml(fonts, rtlDoc));
+        put(zip, "word/settings.xml", settingsXml(rtlDoc));
         put(zip, "word/fontTable.xml", fontTableXml(fonts));
         put(zip, "word/_rels/document.xml.rels",
                 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
                 + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
                 + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
                 + "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable\" Target=\"fontTable.xml\"/>"
+                + "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>"
                 + "</Relationships>");
         zip.close();
         byte[] bytes = out.toByteArray();
@@ -333,9 +337,15 @@ public final class DocxBuilder {
         StringBuilder sb = new StringBuilder();
         sb.append("<").append(px).append(":p>");
         StringBuilder pPr = new StringBuilder();
+        // CT_PPrBase order: keepNext ... bidi ... spacing ... jc. Checkpoint 49
+        // keeps that sequence (bidi before spacing) so schema-validating
+        // readers do not drop the direction flag.
         if (headingLevel > 0) {
             pPr.append("<").append(px).append(":keepNext/>");
             pPr.append("<").append(px).append(":outlineLvl w:val=\"").append(headingLevel - 1).append("\"/>");
+        }
+        if (rtl) pPr.append("<").append(px).append(":bidi/>");
+        if (headingLevel > 0) {
             double before = p.spaceBeforePt != null ? p.spaceBeforePt : (headingLevel == 1 ? 14 : 10);
             double after = p.spaceAfterPt != null ? p.spaceAfterPt : 6;
             pPr.append("<").append(px).append(":spacing w:before=\"").append(Math.round(before * 20))
@@ -347,11 +357,15 @@ public final class DocxBuilder {
             pPr.append("/>");
         }
         String jc = jcValue(p.align);
-        if (rtl) pPr.append("<").append(px).append(":bidi/>");
+        if (rtl) {
+            // In a bidi paragraph Word reads jc=right as the logical END
+            // (visual left). The leading edge is start, the trailing edge end.
+            if ("right".equals(jc)) jc = "start";
+            else if ("left".equals(jc)) jc = "end";
+            else if (jc == null && (forCreate || headingLevel > 0)) jc = "start";
+        }
         if (jc != null) {
             pPr.append("<").append(px).append(":jc w:val=\"").append(jc).append("\"/>");
-        } else if (rtl && (forCreate || headingLevel > 0)) {
-            pPr.append("<").append(px).append(":jc w:val=\"right\"/>");
         }
         if (pPr.length() > 0) sb.append("<").append(px).append(":pPr>").append(pPr).append("</").append(px).append(":pPr>");
         sb.append("<").append(px).append(":r>");
@@ -411,27 +425,39 @@ public final class DocxBuilder {
             for (int i = 0; i < cols; i++) colPt[i] = contentWidthPt / cols;
         }
         String border = (t.borderColor != null && t.borderColor.matches("[0-9A-Fa-f]{6}")) ? t.borderColor.toUpperCase(java.util.Locale.ROOT) : "888888";
-        boolean firstRtl = false;
-        outer: for (List<Cell> row : t.rows) {
+        // Direction follows the cells, not the first cell: a leading
+        // row-number column (digits only) is neutral and must not decide the
+        // table. Explicit per-cell rtl wins; otherwise majority of scripted cells.
+        int rtlCells = 0, ltrCells = 0;
+        for (List<Cell> row : t.rows) {
             if (row == null) continue;
             for (Cell c : row) {
-                if (c != null && c.text != null && !c.text.trim().isEmpty()) { firstRtl = looksRtl(c.text); break outer; }
+                if (c == null) continue;
+                if (c.rtl != null) { if (c.rtl) rtlCells++; else ltrCells++; continue; }
+                String ct = c.text == null ? "" : c.text.trim();
+                if (ct.isEmpty()) continue;
+                if (looksRtl(ct)) rtlCells++;
+                else if (hasLetter(ct)) ltrCells++;
             }
         }
+        boolean tableRtl = rtlCells > 0 && rtlCells >= ltrCells;
         String tableJc = jcValue(t.align);
-        if (tableJc == null) tableJc = firstRtl ? "right" : "left";
+        if (tableJc == null) tableJc = tableRtl ? "right" : "left";
         StringBuilder sb = new StringBuilder();
         sb.append("<").append(px).append(":tbl><").append(px).append(":tblPr>");
+        // CT_TblPrBase order: bidiVisual comes before tblW; tblBorders before tblLayout.
+        if (tableRtl) sb.append("<").append(px).append(":bidiVisual/>");
         sb.append("<").append(px).append(":tblW w:w=\"").append(fixed ? Math.round(sum(colPt) * 20) : 0)
           .append("\" w:type=\"").append(fixed ? "dxa" : "auto").append("\"/>");
         sb.append("<").append(px).append(":jc w:val=\"").append(tableJc).append("\"/>");
-        if (fixed) sb.append("<").append(px).append(":tblLayout w:type=\"fixed\"/>");
         sb.append("<").append(px).append(":tblBorders>");
         for (String edge : new String[]{"top", "left", "bottom", "right", "insideH", "insideV"}) {
             sb.append("<").append(px).append(":").append(edge)
               .append(" w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"").append(border).append("\"/>");
         }
-        sb.append("</").append(px).append(":tblBorders></").append(px).append(":tblPr>");
+        sb.append("</").append(px).append(":tblBorders>");
+        if (fixed) sb.append("<").append(px).append(":tblLayout w:type=\"fixed\"/>");
+        sb.append("</").append(px).append(":tblPr>");
         sb.append("<").append(px).append(":tblGrid>");
         for (double wpt : colPt) sb.append("<").append(px).append(":gridCol w:w=\"").append(Math.round(wpt * 20)).append("\"/>");
         sb.append("</").append(px).append(":tblGrid>");
@@ -470,19 +496,67 @@ public final class DocxBuilder {
         return sb.toString();
     }
 
-    private static String sectPrXml(Page page, String px) {
+    private static String sectPrXml(Page page, String px, boolean rtlDoc) {
         int[] pg = pageSizeTwips(page);
+        // CT_SectPr sequence: ... cols, formProt, vAlign, noEndnote, titlePg,
+        // textDirection, bidi, rtlGutter, docGrid ... The bidi element belongs
+        // after cols and before docGrid (ECMA-376), not as the first child.
         return "<" + px + ":sectPr>"
                 + "<" + px + ":pgSz w:w=\"" + pg[0] + "\" w:h=\"" + pg[1] + "\" w:orient=\"portrait\"/>"
                 + "<" + px + ":pgMar w:top=\"" + mmToTwips(page.marginTopMm) + "\" w:right=\"" + mmToTwips(page.marginRightMm)
                 + "\" w:bottom=\"" + mmToTwips(page.marginBottomMm) + "\" w:left=\"" + mmToTwips(page.marginLeftMm)
                 + "\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>"
                 + "<" + px + ":cols w:space=\"720\"/>"
+                + (rtlDoc ? "<" + px + ":bidi/>" : "")
                 + "<" + px + ":docGrid w:linePitch=\"360\"/>"
                 + "</" + px + ":sectPr>";
     }
 
-    private static String stylesXml(Fonts fonts) {
+    /**
+     * The settings part is not decoration: without a registered
+     * word/settings.xml some Word builds (iPad) open the file non-editable,
+     * and without themeFontLang's bidi language Word never engages its RTL
+     * pipeline for body/heading paragraphs (tables are unaffected because
+     * bidiVisual is element-level). Emitted for every document; the bidi
+     * language is declared only for RTL documents.
+     */
+    private static String settingsXml(boolean rtlDoc) {
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                + "<w:settings xmlns:w=\"" + W_NS + "\">"
+                + "<w:themeFontLang w:val=\"en-US\" w:eastAsia=\"en-US\""
+                + (rtlDoc ? " w:bidi=\"fa-IR\"" : "")
+                + "/></w:settings>";
+    }
+
+    /** True when any block carries RTL script (explicit rtl or detected text). */
+    private static boolean documentIsRtl(List<Block> blocks) {
+        if (blocks == null) return false;
+        for (Block b : blocks) {
+            if (b == null) continue;
+            if (b.para != null) {
+                if (b.para.rtl != null ? b.para.rtl : looksRtl(b.para.text)) return true;
+            }
+            if (b.table != null && b.table.rows != null) {
+                for (List<Cell> row : b.table.rows) {
+                    if (row == null) continue;
+                    for (Cell c : row) {
+                        if (c == null) continue;
+                        if (c.rtl != null ? c.rtl : looksRtl(c.text)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasLetter(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.isLetter(text.charAt(i))) return true;
+        }
+        return false;
+    }
+
+    private static String stylesXml(Fonts fonts, boolean rtlDoc) {
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
         sb.append("<w:styles xmlns:w=\"").append(W_NS).append("\">");
@@ -490,7 +564,11 @@ public final class DocxBuilder {
         sb.append("<w:rFonts w:ascii=\"").append(xmlEscape(fonts.ascii)).append("\" w:hAnsi=\"").append(xmlEscape(fonts.ascii))
           .append("\" w:cs=\"").append(xmlEscape(fonts.cs)).append("\"/>");
         sb.append("<w:sz w:val=\"24\"/><w:szCs w:val=\"24\"/><w:lang w:val=\"fa-IR\" w:bidi=\"fa-IR\"/>");
-        sb.append("</w:rPr></w:rPrDefault></w:docDefaults>");
+        sb.append("</w:rPr></w:rPrDefault>");
+        if (rtlDoc) {
+            sb.append("<w:pPrDefault><w:pPr><w:bidi/><w:jc w:val=\"start\"/></w:pPr></w:pPrDefault>");
+        }
+        sb.append("</w:docDefaults>");
         sb.append("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/>");
         sb.append("<w:qFormat/></w:style>");
         double[] sizes = {36, 30, 26};

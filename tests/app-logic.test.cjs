@@ -303,12 +303,12 @@ test('model/app access snapshot distinguishes app-mediated workspace access from
   assert.strictEqual(localAccess.workspaceDirectFilesystemAccessForModel, false);
   assert.strictEqual(localAccess.workspaceToolsDescribedInPrompt, true);
   assert.strictEqual(localAccess.workspaceInventoryFetchedByApp, true);
-  assert.strictEqual(localAccess.workspaceScope, 'active clone only; app enforces operation/path policy and confirm-gates write operations');
+  assert.strictEqual(localAccess.workspaceScope, 'active clone only; user request authorizes tool use; path policy enforced');
   const generalAccess = app.modelAppAccess('سلام، خوبی؟', app.classifySearchIntent('سلام، خوبی؟', 4), 'not-started');
   // Checkpoint 41: tools are always offered/described (compact catalog), even
   // when this particular turn has no workspace intent.
   assert.strictEqual(generalAccess.workspaceToolsDescribedInPrompt, true);
-  assert.strictEqual(generalAccess.workspaceScope, 'active clone only; app enforces operation/path policy and confirm-gates write operations');
+  assert.strictEqual(generalAccess.workspaceScope, 'active clone only; user request authorizes tool use; path policy enforced');
 });
 
 test('Persian workspace inventory asks bypass web search and request workspace tools', () => {
@@ -337,7 +337,9 @@ test('search status is explicit in the system context and no longer advertises d
   const failed = app.chatSystemContext('قیمت امروز ناودانی', 'failed');
   assert.ok(done.includes('قبلاً توسط خود اپ انجام شده'));
   assert.ok(done.includes('جستجو را تکرار نکن'));
-  assert.ok(!done.includes('web_search'));
+  // Checkpoint 50: web_search stays advertised (always offered); the done-note
+  // still forbids repeating the search, and the tool loop blocks repeats.
+  assert.ok(done.includes('web_search'), 'web_search must stay advertised');
   assert.ok(failed.includes('ناموفق بود'));
   assert.ok(failed.includes('دوباره ابزار را صدا نزن'));
 });

@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.provider.OpenableColumns;
 import android.net.Uri;
 import android.os.Build;
@@ -35,8 +36,10 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * JavaScript <-> Java bridge. Every call is asynchronous: JS passes a request id
@@ -640,19 +643,21 @@ public final class NativeBridge {
      * roughly this set in /system/bin (see system/core shell_and_utilities);
      * anything missing is reported honestly instead of being promised.
      */
+    // ONE canonical list, mirrored verbatim in app.js BASH_PROBE_UTILITIES
+    // (checkpoint 49 unified the two copies; tests/bash-range asserts equality).
     private static final List<String> SHELL_PROBE_COMMANDS = java.util.Arrays.asList(
-            "sh", "awk", "sed", "grep", "egrep", "fgrep", "cut", "sort", "uniq", "tr", "wc", "head", "tail",
-            "nl", "cat", "tac", "rev", "paste", "join", "fold", "fmt", "expand", "unexpand", "tee", "split",
-            "csplit", "comm", "cmp", "diff", "patch", "xxd", "od", "strings", "iconv", "dos2unix", "unix2dos",
-            "find", "xargs", "sort", "stat", "ls", "du", "df", "realpath", "readlink", "basename", "dirname",
-            "mkdir", "rmdir", "rm", "cp", "mv", "ln", "touch", "chmod", "chown", "chgrp", "umask", "mktemp",
-            "tar", "gzip", "gunzip", "zcat", "bzip2", "bzcat", "xz", "cpio", "unzip", "zip",
-            "base64", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum", "sum", "uuidgen",
-            "seq", "expr", "printf", "yes", "true", "false", "test", "timeout", "sleep", "usleep", "date",
-            "cal", "uname", "hostname", "id", "whoami", "logname", "groups", "env", "printenv", "getconf",
-            "nproc", "ps", "top", "pgrep", "pkill", "kill", "killall", "nice", "nohup", "setsid", "watch",
-            "time", "watch", "file", "which", "clear", "truncate", "fallocate", "sync", "fsync", "less", "more",
-            "vi", "ed", "sed", "awk", "bc", "dc", "factor", "shuf", "toybox", "busybox");
+            "sh", "awk", "sed", "grep", "egrep", "fgrep", "cut", "sort", "uniq", "tr", "wc", "head", "tail", "cat", "nl",
+            "tac", "rev", "paste", "join", "fold", "fmt", "expand", "unexpand", "tee", "split", "csplit", "comm", "cmp",
+            "diff", "patch", "xxd", "od", "strings", "iconv", "dos2unix", "unix2dos", "find", "xargs", "stat", "ls", "du",
+            "df", "realpath", "readlink", "basename", "dirname", "mkdir", "rmdir", "rm", "cp", "mv", "ln", "touch",
+            "chmod", "chown", "chgrp", "umask", "mktemp", "install", "tar", "gzip", "gunzip", "zcat", "bzip2", "bzcat",
+            "xz", "cpio", "unzip", "zip", "base64", "base32", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum",
+            "sum", "uuidgen", "seq", "expr", "printf", "yes", "true", "false", "test", "timeout", "sleep", "usleep",
+            "date", "cal", "uname", "hostname", "id", "whoami", "logname", "groups", "env", "printenv", "getconf", "nproc",
+            "ps", "top", "pgrep", "pkill", "kill", "killall", "nice", "nohup", "setsid", "time", "watch", "file", "which",
+            "clear", "truncate", "fallocate", "sync", "fsync", "less", "more", "vi", "ed", "bc", "dc", "factor", "shuf",
+            "toybox", "busybox", "curl", "wget", "openssl", "nc", "ping", "python3", "python", "node", "php", "git", "dd",
+            "mkfifo", "shred", "hexdump");
 
     private JSONObject handleBlocking(String method, JSONObject p) throws Exception {
         switch (method) {
@@ -1174,6 +1179,100 @@ public final class NativeBridge {
     private static final int HTTP_CONNECT_TIMEOUT_MS = 20000;
     private static final int HTTP_READ_TIMEOUT_MS = 300000;
     private static final int HTTP_MAX_BYTES = 24 * 1024 * 1024;
+
+    /**
+     * Checkpoint 49 screenshot capture. Contract:
+     * <ul>
+     *   <li>params: {@code id} (clone), {@code url} (empty = current app page),
+     *       {@code fullPage}, {@code path} (workspace-relative image path)</li>
+     *   <li>result: WorkspaceStore.writeBytes fields (ok/path/bytes) plus
+     *       width/height/format and a {@code dataUrl} for the JS vision step.
+     *       Space is capped by MAX_BINARY_BYTES; every wait is bounded and
+     *       every failure is an exception the JS side surfaces verbatim.</li>
+     * </ul>
+     * This runs on a background pool thread. WebView work is posted to the UI
+     * thread and awaited with latches; the page-load wait therefore never
+     * blocks the UI thread (which must stay free to deliver onPageFinished).
+     */
+    private JSONObject captureScreenshot(JSONObject p) throws Exception {
+        final String url = p.optString("url", "").trim();
+        final boolean fullPage = p.optBoolean("fullPage", false);
+        final String path = p.optString("path", "");
+        final String cloneId = p.getString("id");
+        final Bitmap[] holder = new Bitmap[1];
+        final Exception[] failure = new Exception[1];
+        final ScreenCapture.Offscreen[] offscreen = new ScreenCapture.Offscreen[1];
+
+        if (!url.isEmpty()) {
+            CountDownLatch posted = new CountDownLatch(1);
+            main.post(() -> {
+                try {
+                    offscreen[0] = ScreenCapture.startOffscreen(activity, url);
+                } catch (Throwable t) {
+                    failure[0] = asException(t);
+                } finally {
+                    posted.countDown();
+                }
+            });
+            if (!posted.await(15, TimeUnit.SECONDS)) {
+                throw new IOException("ساخت وب‌ویو برای اسکرین‌شات بیش از حد طول کشید.");
+            }
+            if (failure[0] != null) throw failure[0];
+            boolean loaded = offscreen[0].awaitLoaded(45000L);
+            String loadError = offscreen[0].error();
+            if (!loaded || !loadError.isEmpty()) {
+                final ScreenCapture.Offscreen dead = offscreen[0];
+                main.post(() -> ScreenCapture.destroyQuietly(dead.webView));
+                throw new IOException(!loaded
+                        ? "صفحه در ۴۵ ثانیه بارگذاری نشد؛ اسکرین‌شات گرفته نشد."
+                        : loadError);
+            }
+        }
+
+        CountDownLatch captured = new CountDownLatch(1);
+        main.post(() -> {
+            try {
+                holder[0] = offscreen[0] != null
+                        ? offscreen[0].captureAndDestroy(fullPage)
+                        : ScreenCapture.capture(webView, fullPage);
+            } catch (Throwable t) {
+                failure[0] = asException(t);
+            } finally {
+                captured.countDown();
+            }
+        });
+        if (!captured.await(30, TimeUnit.SECONDS)) {
+            throw new IOException("گرفتن اسکرین‌شات بیش از حد طول کشید.");
+        }
+        if (failure[0] != null) throw failure[0];
+
+        Bitmap bmp = holder[0];
+        if (bmp == null) throw new IOException("اسکرین‌شات نتیجه‌ای برنگرداند.");
+        try {
+            String lower = path.toLowerCase(Locale.ROOT);
+            boolean jpeg = lower.endsWith(".jpg") || lower.endsWith(".jpeg");
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            boolean compressed = bmp.compress(
+                    jpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG,
+                    jpeg ? 88 : 100, bos);
+            if (!compressed) throw new IOException("فشرده‌سازی تصویر اسکرین‌شات ممکن نشد.");
+            byte[] bytes = bos.toByteArray();
+            if (bytes.length == 0) throw new IOException("تصویر اسکرین‌شات خالی است.");
+            String mime = jpeg ? "image/jpeg" : "image/png";
+            JSONObject written = store.writeBytes(cloneId, path, bytes, WorkspaceStore.MAX_BINARY_BYTES);
+            return written
+                    .put("width", bmp.getWidth())
+                    .put("height", bmp.getHeight())
+                    .put("format", jpeg ? "jpeg" : "png")
+                    .put("dataUrl", "data:" + mime + ";base64," + Base64.encodeToString(bytes, Base64.NO_WRAP));
+        } finally {
+            bmp.recycle();
+        }
+    }
+
+    private static Exception asException(Throwable t) {
+        return t instanceof Exception ? (Exception) t : new Exception(String.valueOf(t));
+    }
 
     private JSONObject handleHttp(String method, JSONObject p) throws Exception {
         String url = p.optString("url", "");

@@ -641,8 +641,29 @@ public final class DocxHtml {
                 padLeft = edgePt(firstChild(cellMar, "left"), padLeft);
             }
             List<Element> rows = children(tbl, "tr");
+            // Checkpoint 49: column order must follow the table direction.
+            // w:bidiVisual is authoritative when present and on; documents
+            // from other generators often lack it, so fall back to the
+            // script of the cell text itself.
+            boolean rtlTable = false;
+            Element bidiVisual = tblProps.get("bidiVisual");
+            if (bidiVisual != null) {
+                String v = attr(bidiVisual, "val");
+                rtlTable = !("0".equals(v) || "false".equalsIgnoreCase(v) || "off".equalsIgnoreCase(v));
+            }
+            if (!rtlTable) {
+                StringBuilder cellText = new StringBuilder();
+                for (Element tr : rows) {
+                    for (Element tc : children(tr, "tc")) {
+                        for (Element p : children(tc, "p")) cellText.append(paragraphPlainText(p)).append('\n');
+                    }
+                }
+                String dir = RtlText.documentDirection(cellText.toString());
+                rtlTable = "rtl".equals(dir) || "mixed".equals(dir);
+            }
             StringBuilder out = new StringBuilder();
             out.append("<table");
+            if (rtlTable) out.append(" dir=\"rtl\"");
             if (style.length() > 0) out.append(" style=\"").append(style).append("\"");
             out.append(">").append(colgroup);
             boolean inHead = false;
