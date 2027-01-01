@@ -897,7 +897,20 @@
     selected: Number(lsGet('fmodel.selectedModel', -1)),
     lastKind: {},
     authFault: {},
-    load: function () {},
+    load: function () {
+      // Checkpoint 53: opening the app is one fresh health decision per
+      // model. Cooldowns persisted by an earlier session (daily quota until
+      // UTC midnight, auth for ten minutes, an IP block) must never sideline
+      // a model indefinitely across restarts. bootProbe() re-checks each
+      // candidate with one real request right after this and re-applies a
+      // short session cooldown only if the model still fails right now.
+      var cleared = Object.keys(this.cooldown || {}).length;
+      this.cooldown = {};
+      this.lastKind = {};
+      this.authFault = {};
+      lsSet('aaicl.cooldown', {});
+      if (cleared) logDiagnostic('cooldown-reset-at-open', { clearedModels: cleared });
+    },
     save: function () {
       lsSet('aaicl.cooldown', this.cooldown);
       lsSet('aaicl.activeModel', this.active);
@@ -1080,6 +1093,14 @@
       if (capacity) return { kind: 'capacity', message: 'سرویس موقتاً پرترافیک است.', cooldownMs: 90000 };
       return { kind: 'quota', message: 'سرویس درخواست را محدود کرد.', cooldownMs: msUntilUtcMidnight() };
     }
+    // Checkpoint 53: an IP block is not a rejected key. APIAIFree answered
+    // 'Access from this IP address is blocked' (403) on the real chat route
+    // while its /v1/models list stayed green; the old auth branch turned that
+    // into a 10-minute 'key rejected' sideline. Name it honestly and use the
+    // short re-checkable cooldown.
+    if (status === 403 && /(?:access from this ip|ip address is blocked|ip has been blocked|your ip (?:address )?(?:is )?blocked)/.test(lower)) {
+      return { kind: 'ip-blocked', message: 'دسترسی از نشانی IP فعلی توسط این سرویس مسدود شده است؛ کلید رد نشده، نشانی شبکه (IP) مسدود است. با شبکه یا نشانی دیگری تلاش کن.', cooldownMs: 60000 };
+    }
     if (status === 401 || status === 403) {
       var detail = firstError(bodyText);
       var keyRejected = /(کلید|key|token|auth|اعتبار|accepted|پذیرفته)/i.test(detail) && !/(دسترسی|access|forbidden)/i.test(detail.replace(/کلید API/g, ''));
@@ -1165,7 +1186,7 @@
       var kind = Router.lastKind[i] || '';
       var state = 'آماده', cls = 'ready';
       if (cool > now) {
-        state = kind === 'gateway-daily-cap' ? 'سقف روزانهٔ درگاه' : kind === 'quota' ? 'محدود (سهمیه)' : kind === 'auth' ? (Router.authFault[i] === 'key' ? 'کلید رد شد' : 'دسترسی رد شد') : kind === 'capacity' ? 'پرترافیک' : 'موقتاً کنار گذاشته شد';
+        state = kind === 'gateway-daily-cap' ? 'سقف روزانهٔ درگاه' : kind === 'quota' ? 'محدود (سهمیه)' : kind === 'auth' ? (Router.authFault[i] === 'key' ? 'کلید رد شد' : 'دسترسی رد شد') : kind === 'capacity' ? 'پرترافیک' : kind === 'ip-blocked' ? 'مسدودی IP' : 'موقتاً کنار گذاشته شد';
         cls = 'offline';
       }
       if (!(cool > now) && Router.authFault[i]) { state = 'کلید رد شد'; cls = 'offline'; }
@@ -1197,19 +1218,37 @@
   // is now 30000 with MIDDLE elision: head (system context + user request)
   // and tail (tool results) always survive intact.
   var CHATJIMMY_MAX_CONTENT = 30000;
-  function fitChatJimmyContent(content) {
+  function fitChatJimmyContent(content, maxLen) {
+    var cap = Math.max(5000, Number(maxLen) || CHATJIMMY_MAX_CONTENT);
     var s = String(content || '');
-    if (s.length <= CHATJIMMY_MAX_CONTENT) return s;
+    if (s.length <= cap) return s;
     var marker = '\n\n[…بخشی از دستورهای میانی برای جا شدن در سقف پیام حذف شد؛ درخواست کاربر و نتیجهٔ ابزارها کامل در ادامه آمده است…]\n\n';
     var tailBudget = 16000;
-    var headBudget = CHATJIMMY_MAX_CONTENT - tailBudget - marker.length;
+    var headBudget = cap - tailBudget - marker.length;
     return s.slice(0, headBudget) + marker + s.slice(-tailBudget);
   }
-  function chatJimmyRequest(model, content, history) {
-    var messages = (history || []).slice(-6).map(function (m) {
+  // Checkpoint 53: the 8B textual model buries tool instructions mid-message
+  // and answers with prose / GUI advice instead of investigating. This short
+  // imperative goes at the very END of the final user message (recency) and
+  // reserves its own budget inside the content cap so elision cannot cut it.
+  var CHATJIMMY_TOOL_REMINDER = '\n\n[دستور اجرایی همین نوبت]\nاگر درخواست کاربر نیازمند خواندن، نوشتن یا اصلاح فایل، یا اجرای دستور است، به‌جای توضیح و راهنمای انجام دستی (مثل آموزش کار با نرم‌افزار دیگر)، همین حالا دقیقاً یک بلوک ابزار به شکل زیر بفرست و متن دیگری ننویس:\n```aaicl-tool\n{"tool":"ws_read","args":{"path":"مسیر فایل"}}\n```\nسپس منتظر نتیجهٔ واقعی اپ بمان؛ بدون آن انجام شدن کار را ادعا نکن.';
+  // App-generated fallback notices stored as assistant messages ('انجام شد:
+  // مدل X پاسخ نداد؛ پاسخ از مدل Y گرفته شد.' + tool-record summary) teach
+  // the small model to mimic prose claims. They carry no model reasoning, so
+  // ChatJimmy history drops pure notices (checkpoint 53 on-device evidence).
+  function isAppNoticeHistory(content) {
+    var s = String(content || '').replace(/\n\[سابقهٔ واقعی اجرای ابزارهای تو\][\s\S]*\[پایان سابقه\]\s*$/, '').trim();
+    return s.indexOf('انجام شد:') === 0 && s.length < 400 && /(پاسخ از .+ گرفته شد|پاسخ قابل‌استفاده نداد)/.test(s);
+  }
+  function chatJimmyRequest(model, content, history, opts) {
+    opts = opts || {};
+    var messages = (history || []).slice(-6).filter(function (m) {
+      return !(m.role === 'assistant' && isAppNoticeHistory(m.content));
+    }).map(function (m) {
       return { role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '').slice(-900) };
     });
-    messages.push({ role: 'user', content: fitChatJimmyContent(content) });
+    var reminder = (opts.toolReminder && String(content || '').length > 200) ? CHATJIMMY_TOOL_REMINDER : '';
+    messages.push({ role: 'user', content: fitChatJimmyContent(content, reminder ? CHATJIMMY_MAX_CONTENT - reminder.length : CHATJIMMY_MAX_CONTENT) + reminder });
     return { url: apiUrl(model, model.path), init: { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: messages, chatOptions: { selectedModel: model.modelId || 'llama3.1-8B', systemPrompt: '', topK: 8 }, attachment: null }) } };
   }
@@ -1234,6 +1273,22 @@
     return { model: 'llama3.1-8B', choices: [{ index: 0, message: { role: 'assistant', content: extracted }, finish_reason: 'stop' }] };
   }
   function isChatCompletionModel(model) { return !!model && (model.protocol === 'openai' || model.protocol === 'chatjimmy'); }
+  // Checkpoint 53: one bounded corrective round for the textual-only
+  // ChatJimmy model. On-device evidence (2027-01-01 reports) showed it
+  // answering code/file tasks in prose with zero tool blocks while the loop
+  // accepted the first prose answer as final. When the turn clearly needs
+  // workspace/code tools, no model-initiated tool ran yet, and the answer is
+  // prose, the loop nudges once for exactly one aaicl-tool block. A pure
+  // read-only review already answered from the app-supplied code digest is
+  // legitimate prose and is not nudged.
+  function textualToolNudgeNeeded(args) {
+    if (!args || args.nudged || args.pureReviewWithDigest || args.hasModelToolRecord) return false;
+    if (args.protocol !== 'chatjimmy') return false;
+    if (!(args.round < args.maxRounds)) return false;
+    if (!String(args.answer || '').trim()) return false;
+    var t = String(args.intentText || '');
+    return needsWorkspaceTools(t) || codeReviewIntent(t);
+  }
 
 
   // ------------------------------------------------------------------ markdown
@@ -4077,6 +4132,8 @@
     var visionNote = '';
     var visionDone = false;
     var nudged = false;
+    var toolNudged = false;
+    var modelToolExecuted = false;
     var modelEchoNudged = false;
     var deniedWorkspaceCalls = 0, deniedBashCalls = 0;
     var steeredRepoDigest = false;
@@ -4485,6 +4542,7 @@
         allowWebSearch: searchPlan.needed && searchState === 'not-needed',
         allowRag: mediaModelAllowed() && !!fmodelSettings().rag.endpoint
       });
+      var cjToolReminder = needsWorkspaceTools(toolIntentText) || codeReviewIntent(toolIntentText);
       var reqOpts = { timeout: timeout, sideEffect: false, nativeToolsDisabled: false };
       var sentNativeTools = false;
       logDiagnostic('model-context-sent', {
@@ -4508,7 +4566,7 @@
         var requestSpec;
         var nativeOffered = [];
         if (model.protocol === 'chatjimmy') {
-          requestSpec = chatJimmyRequest(model, builtMessage, history);
+          requestSpec = chatJimmyRequest(model, builtMessage, history, { toolReminder: cjToolReminder });
         } else if (model.protocol === 'openai') {
           var messages = history.concat(callHistory, [{ role: 'user', content: builtMessage }]);
           var body = { model: model.apiModelId || model.modelId, messages: messages, temperature: 0.4, max_tokens: 2048 };
@@ -4542,7 +4600,7 @@
           var headers = { 'Content-Type': 'application/json' };
           if (model.key) headers.Authorization = 'Bearer ' + model.key;
           var history = historyForApi();
-          if (model.protocol === 'chatjimmy') return chatJimmyRequest(model, builtMessage, history);
+          if (model.protocol === 'chatjimmy') return chatJimmyRequest(model, builtMessage, history, { toolReminder: cjToolReminder });
           if (model.protocol === 'openai') return { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
             body: JSON.stringify({ model: model.apiModelId || model.modelId, messages: history.concat(callHistory, [{ role: 'user', content: builtMessage }]), temperature: 0.4, max_tokens: 2048 }) } };
           return { url: apiUrl(model, model.path), init: { method: 'POST', headers: headers,
@@ -4604,6 +4662,16 @@
       lastAnswer = answer;
 
       if (!detectedCalls.length) {
+        var usedModelCfg = config.models[res.index] || {};
+        var hasModelToolRecord = modelToolExecuted;
+        var pureReviewWithDigest = codeReviewIntent(toolIntentText) && !needsWorkspaceTools(toolIntentText) &&
+          turnToolRecords.some(function (r) { return r && r.tool === 'code_digest' && r.ok; });
+        if (textualToolNudgeNeeded({ protocol: usedModelCfg.protocol || '', nudged: toolNudged, pureReviewWithDigest: pureReviewWithDigest, hasModelToolRecord: hasModelToolRecord, round: round, maxRounds: MAX_ROUNDS, answer: answer, intentText: toolIntentText })) {
+          toolNudged = true;
+          logDiagnostic('textual-tool-nudge', { round: round, model: usedModelCfg.label || '', answerLength: answer.length });
+          transcript += '\n[یادآوری ابزار — پاسخ قبلی بدون ابزار بود] پاسخ قبلی هیچ بلوک ابزاری نداشت و کاربر منتظر انجام واقعی کار است. همین حالا دقیقاً یک بلوک ```aaicl-tool بفرست (مثلاً ws_read برای خواندن فایل، ws_write برای اصلاح یا نوشتن، یا bash برای اجرا و تست) و هیچ متن توضیحی دیگری ننویس. اگر هضم کد واقعی ریپو بالاتر آمده است، بر اساس همان مسیرها اصلاح را با ws_write انجام بده و با bash تست کن. راهنمای انجام دستی کار در نرم‌افزار دیگر (مثل Word) نده و کار انجام‌نشده را انجام‌شده اعلام نکن.';
+          continue;
+        }
         if (!stripToolBlocks(answer) && !answer.trim() && round < MAX_ROUNDS && !nudged) {
           nudged = true;
           transcript += state.mode === 'obedient'
@@ -4647,6 +4715,7 @@
           deniedWorkspaceCalls++;
         }
         turnToolRecords.push({ tool: call.tool, ok: false, denied: true, error: denialReason });
+        modelToolExecuted = true;
         logDiagnostic('tool-ignored', { tool: call.tool, reason: denialReason, denialKind: denialKind, deniedCount: deniedWorkspaceCalls + deniedBashCalls });
         var denialLabel = denialKind === 'bash-policy'
           ? 'دستور Bash اجرا نشد؛ سیاست ایمنی آن را مسدود کرد. ' + denialReason
@@ -4801,6 +4870,7 @@
         else if (call.tool === 'xlsx_set_cell' || call.tool === 'rtf_replace') rememberDocContext({ path: result.path || (call.args && call.args.outputPath), kind: call.tool === 'xlsx_set_cell' ? 'xlsx' : 'rtf', text: result.text || '', lastOp: 'edit', lastOutput: result.path || (call.args && call.args.outputPath) });
       }
       turnToolRecords.push({ tool: call.tool, ok: !!result.ok, error: result.error || '', path: result.path || '', runner: result.runner || '' });
+      modelToolExecuted = true;
       var toolExchangeText = JSON.stringify({ tool: call.tool, args: call.args || {}, result: result });
       // Checkpoint 49: Bash stdout is routinely tens of thousands of chars;
       // the old 8000-char slice hid the tail the model actually asked for.
@@ -5827,27 +5897,68 @@
     };
   }
 
-  async function probeModelHealth(model) {
+  // Checkpoint 53: a status probe must prove the model can ANSWER, not only
+  // that an endpoint is reachable. The old probe trusted GET /v1/models:
+  // APIAIFree returned its model list with 200 while every real completion
+  // from the user's IP got 403 'Access from this IP address is blocked', so
+  // the UI showed green next to a model that could not answer. The probe now
+  // verifies (a) the configured model id is actually listed and (b) one real
+  // minimal completion through the exact chat path succeeds, and reports the
+  // classified provider error when it does not.
+  async function probeModelHealth(model, opts) {
+    opts = opts || {};
+    var timeoutMs = Math.max(5000, Number(opts.timeoutMs) || 60000);
     var isOpenAI = model.protocol === 'openai';
     var headers = {};
     if (model.key) headers.Authorization = 'Bearer ' + model.key;
     var url = model.protocol === 'chatjimmy' ? model.origin + '/api/health' : isOpenAI ? model.origin + '/v1/models' : model.origin + '/connection-status';
+    function probeFailure(status, text) {
+      var f = classifyFailure(status || 0, text || '');
+      return { ok: false, status: status || 0, kind: f.kind, cooldownMs: f.cooldownMs || 0, noCooldown: !!f.noCooldown, keyError: !!f.keyError,
+        error: f.message + (status ? ' (HTTP ' + fa(status) + ')' : '') + (firstError(text) ? ' · ' + firstError(text) : '') };
+    }
     try {
-      var res = await transmit({ url: url, init: { method: 'GET', headers: headers } }, 90000);
-      if (!res.ok) return { ok: false, error: 'HTTP ' + res.status + (firstError(res.text) ? ' · ' + firstError(res.text) : '') };
+      var res = await transmit({ url: url, init: { method: 'GET', headers: headers } }, timeoutMs);
+      if (!res.ok) return probeFailure(res.status, res.text);
       var data;
       try { data = JSON.parse(res.text || '{}'); } catch (e) { return { ok: false, error: 'پاسخ سلامت JSON معتبر نبود.' }; }
       if (model.protocol === 'chatjimmy') {
-        return data.status === 'ok' ? { ok: true, checks: [{ id: 'api', status: 'connected', message: 'ChatJimmy متصل است؛ llama3.1-8B آماده است.' }] } : { ok: false, error: 'سلامت ChatJimmy تأیید نشد.' };
+        if (data.status !== 'ok') return { ok: false, error: 'سلامت ChatJimmy تأیید نشد.' };
+        var pingSpec = chatJimmyRequest(model, 'ping', []);
+        var pingRes = await transmit(pingSpec, timeoutMs);
+        if (!pingRes.ok) return probeFailure(pingRes.status, pingRes.text);
+        var pingText = parseChatJimmyResponse(pingRes.text).choices[0].message.content || '';
+        if (!String(pingText).trim()) return { ok: false, status: pingRes.status, kind: 'quality', cooldownMs: 60000, error: 'ChatJimmy پاسخ چت خالی برگرداند؛ مدل پاسخ قابل‌استفاده نداد.' };
+        return { ok: true, checks: [{ id: 'api', status: 'connected', message: 'ChatJimmy متصل است و مدل پاسخ واقعی داد.' }] };
       }
       if (isOpenAI) {
         if (!Array.isArray(data.data)) return { ok: false, error: 'پاسخ فهرست مدل‌ها قالب مورد انتظار نداشت.' };
-        return { ok: true, checks: [{ id: 'api', status: 'connected', message: 'API متصل است؛ ' + fa(data.data.length) + ' مدل در دسترس.' }] };
+        var wanted = model.apiModelId || model.modelId || '';
+        var ids = data.data.map(function (m) { return m && m.id; }).filter(Boolean);
+        if (wanted && ids.indexOf(wanted) < 0) {
+          return { ok: false, kind: 'model-missing', cooldownMs: 0, status: 200,
+            error: 'مدل «' + wanted + '» در فهرست مدل‌های این سرویس نیست (' + fa(ids.length) + ' مدل برگشت: ' + ids.slice(0, 5).join(', ') + '). شناسهٔ مدل در تنظیمات را اصلاح کن.' };
+        }
+        var chatHeaders = { 'Content-Type': 'application/json' };
+        if (model.key) chatHeaders.Authorization = 'Bearer ' + model.key;
+        var chatRes = await transmit({ url: apiUrl(model, model.path), init: { method: 'POST', headers: chatHeaders,
+          body: JSON.stringify({ model: wanted, messages: [{ role: 'user', content: 'ping' }], max_tokens: 16, temperature: 0 }) } }, timeoutMs);
+        if (!chatRes.ok) return probeFailure(chatRes.status, chatRes.text);
+        var chatData = null;
+        try { chatData = JSON.parse(chatRes.text || '{}'); } catch (e) { chatData = null; }
+        var choice = chatData && chatData.choices && chatData.choices[0];
+        if (!choice || !choice.message || chatData.error) {
+          return { ok: false, status: chatRes.status, kind: 'quality', cooldownMs: 60000,
+            error: 'سرویس چت پاسخ معتبر برنگرداند' + (chatData && chatData.error ? ' · ' + firstError(chatRes.text) : '') + '.' };
+        }
+        return { ok: true, checks: [{ id: 'api', status: 'connected', message: 'API متصل است؛ مدل «' + wanted + '» پاسخ واقعی داد (فهرست سرویس: ' + fa(ids.length) + ' مدل).' }] };
       }
       if (!Array.isArray(data.checks) || !data.checks.length) return { ok: false, error: 'پاسخ سلامت خالی یا ناقص بود.' };
       return { ok: true, checks: data.checks };
     } catch (e) {
-      return { ok: false, error: (e && e.message) || 'ارتباط با endpoint سلامت برقرار نشد.' };
+      var aborted = !!(e && e.name === 'AbortError');
+      return { ok: false, kind: aborted ? 'timeout' : 'offline', cooldownMs: 60000,
+        error: (e && (e.causeChain || e.message)) || 'ارتباط با endpoint سلامت برقرار نشد.' };
     }
   }
 
@@ -5867,6 +5978,19 @@
     host.innerHTML = '<div class="status-row"><span class="s-dot"></span><div class="s-meta"><b>در حال بررسی سلامت همهٔ مدل‌ها…</b></div></div>';
     var results = await Promise.all(config.models.map(function (model) { return probeModelHealth(model); }));
     host.innerHTML = config.models.map(function (model, i) { return healthSectionHtml(model, results[i]); }).join('');
+    // Checkpoint 53: the manual check is the fresh per-open decision — a
+    // healthy real answer clears any cooldown immediately; a classified
+    // failure applies its session-scoped cooldown instead of leaving a
+    // stale persisted sideline untouched.
+    results.forEach(function (result, i) {
+      if (result.ok) Router.clearCooldown(i);
+      else {
+        if (result.kind === 'auth') Router.authFault[i] = result.keyError ? 'key' : 'access';
+        else if (result.kind) delete Router.authFault[i];
+        if (result.cooldownMs > 0) Router.setCooldown(i, result.cooldownMs, result.kind);
+      }
+    });
+    updateModelChip();
     renderModelStatus();
   }
 
@@ -6147,29 +6271,36 @@
     renderChat();
     updateHeader();
     if (!config.models.length) { toast('پیکربندی مدل‌ها را در تنظیمات وارد کن.', 'err'); return; }
-    await bootProbe();
+    // Checkpoint 53: health re-check runs once per app open in the
+    // background; the chat UI is already interactive and the chip/status
+    // refresh themselves when the probe lands.
+    bootProbe().catch(function (e) { logDiagnostic('boot-probe-error', { error: (e && e.message) || String(e) }); });
   }
 
-  // A rejected key is reported once, right after start, instead of surfacing later as a
-  // vague failure on the first message. The probe sends an empty body, so it never reaches
-  // the model and never puts a model into cooldown.
+  // Checkpoint 53: one real health decision per app open. Router.load() has
+  // already cleared every cooldown persisted by earlier sessions, so no
+  // model stays sidelined across restarts. Each candidate (selected/active
+  // first) gets ONE real minimal completion via probeModelHealth until one
+  // answers; a still-failing model re-earns only its short session cooldown
+  // (IP block 60s, auth 10min, ...) and a rejected key is still reported
+  // once, right after start, instead of as a vague first-message failure.
   async function bootProbe() {
-    var keyRejected = false, unreachable = 0;
-    for (var i = 0; i < config.models.length; i++) {
-      var m = config.models[i];
-      try {
-        var spec = m.protocol === 'chatjimmy'
-          ? { url: m.origin + '/api/health', init: { method: 'GET', headers: {} } }
-          : m.protocol === 'openai'
-            ? { url: m.origin + '/v1/models', init: { method: 'GET', headers: m.key ? { 'Authorization': 'Bearer ' + m.key } : {} } }
-            : { url: apiUrl(m, m.path), init: { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + m.key }, body: '{}' } };
-        var res = await transmit(spec, 15000);
-        if (res.status === 401 || res.status === 403) { Router.authFault[i] = 'key'; keyRejected = true; }
-        else if (res.ok) { delete Router.authFault[i]; break; }
-      } catch (e) {
-        unreachable++;
-      }
+    var keyRejected = false, checked = 0, healthyIndex = -1;
+    var candidates = Router.order();
+    if (!candidates.length) candidates = config.models.map(function (_, i) { return i; });
+    for (var c = 0; c < candidates.length; c++) {
+      var i = candidates[c];
+      var result = await probeModelHealth(config.models[i], { timeoutMs: 30000 });
+      checked++;
+      if (result.ok) { Router.clearCooldown(i); healthyIndex = i; break; }
+      if (result.kind === 'auth') {
+        Router.authFault[i] = result.keyError ? 'key' : 'access';
+        if (result.keyError) keyRejected = true;
+      } else if (result.kind) delete Router.authFault[i];
+      if (result.cooldownMs > 0) Router.setCooldown(i, result.cooldownMs, result.kind);
+      logDiagnostic('boot-probe-failed', { modelIndex: i, kind: result.kind || '', status: result.status || 0, error: result.error || '' });
     }
+    logDiagnostic('boot-probe', { healthyIndex: healthyIndex, checked: checked, keyRejected: keyRejected });
     if (keyRejected) toast('کلید دسترسی مدل‌ها پذیرفته نشد؛ در تنظیمات اصلاح کن.', 'err');
     updateModelChip();
     renderModelStatus();
@@ -6220,6 +6351,10 @@
       isAllowedCustomModel: isAllowedCustomModel,
       defaultModels: DEFAULT_CONFIG.models,
       chatJimmyRequest: chatJimmyRequest,
+      fitChatJimmyContent: fitChatJimmyContent,
+      isAppNoticeHistory: isAppNoticeHistory,
+      textualToolNudgeNeeded: textualToolNudgeNeeded,
+      probeModelHealth: probeModelHealth,
       parseChatJimmyResponse: parseChatJimmyResponse,
       isChatCompletionModel: isChatCompletionModel,
       orderModelCandidates: orderModelCandidates,

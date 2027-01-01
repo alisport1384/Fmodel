@@ -673,4 +673,147 @@ test('app-generated transcript headers and result lines are stripped from answer
   assert.ok(clean.includes('جواب کوتاه.') && clean.includes('پایان.'));
 });
 
+
+// ---------------------------------------------------------- checkpoint 53
+// On-device reports (2027-01-01): APIAIFree showed green on the status check
+// while real completions got 403 'Access from this IP address is blocked';
+// models stayed sidelined across app restarts; ChatJimmy answered file/code
+// tasks in prose with zero tool blocks — even echoing app fallback notices
+// stored as its own earlier 'assistant' speech.
+
+test('CP53: an IP block is classified ip-blocked (60s), never a rejected key', () => {
+  const ipBlock = JSON.stringify({ error: { message: 'Access from this IP address is blocked. Use the support form on the site if you think this is a mistake.' } });
+  const f = app.classifyFailure(403, ipBlock);
+  assert.strictEqual(f.kind, 'ip-blocked');
+  assert.strictEqual(f.cooldownMs, 60000);
+  assert.ok(!f.keyError);
+  assert.ok(f.message.indexOf('IP') >= 0);
+});
+
+test('CP53: genuine 401 key failure and generic 403 stay auth failures', () => {
+  const key = app.classifyFailure(401, '{"error":{"message":"Invalid API key provided"}}');
+  assert.strictEqual(key.kind, 'auth');
+  const generic = app.classifyFailure(403, '{"error":{"message":"Forbidden: insufficient permissions"}}');
+  assert.strictEqual(generic.kind, 'auth');
+});
+
+test('CP53: Router.load at app open clears every persisted cooldown', () => {
+  const R = app.Router;
+  R.cooldown = { 0: Date.now() + 60000, 2: Date.now() + 120000 };
+  R.lastKind = { 0: 'quota', 2: 'auth' };
+  R.authFault = { 2: 'key' };
+  R.load();
+  assert.deepStrictEqual(R.cooldown, {});
+  assert.deepStrictEqual(R.lastKind, {});
+  assert.deepStrictEqual(R.authFault, {});
+});
+
+test('CP53: ChatJimmy history drops app fallback notices but keeps real turns', () => {
+  const notice = 'انجام شد: APIAIFree · Free AI پاسخ قابل‌استفاده نداد یا در دسترس نبود؛ پاسخ از DeepSeek V4 گرفته شد.\n[سابقهٔ واقعی اجرای ابزارهای تو]\n- bash: موفق\n[پایان سابقه]';
+  assert.strictEqual(app.isAppNoticeHistory(notice), true);
+  assert.strictEqual(app.isAppNoticeHistory('انجام شد: فایل ساخته شد و تست پاس شد.'), false);
+  const model = app.defaultModels.find((m) => m.protocol === 'chatjimmy');
+  const req = app.chatJimmyRequest(model, 'x'.repeat(300), [
+    { role: 'assistant', content: notice },
+    { role: 'user', content: 'پیام قبلی کاربر' },
+    { role: 'assistant', content: 'پاسخ واقعی قبلی مدل با استدلال کامل.' }
+  ], { toolReminder: true });
+  const body = JSON.parse(req.init.body);
+  assert.ok(body.messages.every((m) => m.content.indexOf('انجام شد:') !== 0), 'app notice leaked into ChatJimmy history');
+  assert.ok(body.messages.some((m) => m.content === 'پیام قبلی کاربر'));
+  assert.ok(body.messages.some((m) => m.content === 'پاسخ واقعی قبلی مدل با استدلال کامل.'));
+});
+
+test('CP53: ChatJimmy tool reminder sits at the end, inside the 30000 cap, and never on a ping', () => {
+  const model = app.defaultModels.find((m) => m.protocol === 'chatjimmy');
+  const longReq = app.chatJimmyRequest(model, 'y'.repeat(40000), [], { toolReminder: true });
+  const longBody = JSON.parse(longReq.init.body);
+  const last = longBody.messages[longBody.messages.length - 1].content;
+  assert.ok(last.length <= 30000, 'content exceeds cap: ' + last.length);
+  assert.ok(last.endsWith('ادعا نکن.'), 'reminder must be the tail');
+  assert.ok(last.indexOf('[دستور اجرایی همین نوبت]') >= 0);
+  const pingReq = app.chatJimmyRequest(model, 'ping', [], { toolReminder: true });
+  const pingBody = JSON.parse(pingReq.init.body);
+  assert.strictEqual(pingBody.messages[pingBody.messages.length - 1].content, 'ping');
+});
+
+test('CP53: textual-tool nudge fires once for ChatJimmy prose on tool tasks only', () => {
+  const base = { protocol: 'chatjimmy', nudged: false, pureReviewWithDigest: false, hasModelToolRecord: false, round: 1, maxRounds: 8, answer: 'در نرم‌افزار ورد از منوی Layout استفاده کنید.', intentText: 'فایل final.docx را ویرایش کن و تست بگیر' };
+  assert.strictEqual(app.textualToolNudgeNeeded(base), true);
+  assert.strictEqual(app.textualToolNudgeNeeded(Object.assign({}, base, { protocol: 'openai' })), false);
+  assert.strictEqual(app.textualToolNudgeNeeded(Object.assign({}, base, { hasModelToolRecord: true })), false);
+  assert.strictEqual(app.textualToolNudgeNeeded(Object.assign({}, base, { nudged: true })), false);
+  assert.strictEqual(app.textualToolNudgeNeeded(Object.assign({}, base, { pureReviewWithDigest: true })), false);
+  assert.strictEqual(app.textualToolNudgeNeeded(Object.assign({}, base, { answer: '   ' })), false);
+  assert.strictEqual(app.textualToolNudgeNeeded(Object.assign({}, base, { round: 8 })), false);
+  assert.strictEqual(app.textualToolNudgeNeeded(Object.assign({}, base, { intentText: 'سلام، خوبی؟' })), false);
+});
+
 console.log('\n' + passed + ' checks passed');
+
+// ------------------------------------------------- checkpoint 53: real-answer probes
+(async () => {
+  const realFetch = global.fetch;
+  let probePassed = 0;
+  async function ptest(name, fn) {
+    try { await fn(); probePassed++; console.log('  ok  ' + name); }
+    catch (e) { console.error('FAIL  ' + name + '\n      ' + e.message); process.exitCode = 1; }
+  }
+  function fakeRes(status, bodyText) {
+    return { ok: status >= 200 && status < 300, status: status, text: async () => bodyText };
+  }
+  const ipBlockBody = JSON.stringify({ error: { message: 'Access from this IP address is blocked. Use the support form on the site if you think this is a mistake.' } });
+  const freeModel = { protocol: 'openai', origin: 'https://api.apiaifree.com', path: '/v1/chat/completions', modelId: 'free-ai', key: 'test-key', label: 'APIAIFree · Free AI' };
+
+  await ptest('CP53 probe: green model list + 403 IP-blocked completion is NOT healthy', async () => {
+    global.fetch = async (url) => String(url).endsWith('/v1/models')
+      ? fakeRes(200, JSON.stringify({ data: [{ id: 'free-ai' }] }))
+      : fakeRes(403, ipBlockBody);
+    const r = await app.probeModelHealth(freeModel);
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.kind, 'ip-blocked');
+    assert.strictEqual(r.status, 403);
+    assert.ok(r.error.indexOf('IP') >= 0, r.error);
+  });
+
+  await ptest('CP53 probe: configured model missing from the list fails without a chat ping', async () => {
+    let pinged = false;
+    global.fetch = async (url) => {
+      if (String(url).endsWith('/v1/models')) return fakeRes(200, JSON.stringify({ data: [{ id: 'someone-else' }] }));
+      pinged = true;
+      return fakeRes(200, '{}');
+    };
+    const r = await app.probeModelHealth(freeModel);
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.kind, 'model-missing');
+    assert.ok(r.error.indexOf('free-ai') >= 0, r.error);
+    assert.strictEqual(pinged, false, 'chat ping must not fire for a missing model');
+  });
+
+  await ptest('CP53 probe: listed model that really answers is healthy', async () => {
+    global.fetch = async (url) => String(url).endsWith('/v1/models')
+      ? fakeRes(200, JSON.stringify({ data: [{ id: 'free-ai' }] }))
+      : fakeRes(200, JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'pong' } }] }));
+    const r = await app.probeModelHealth(freeModel);
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    assert.ok(r.checks[0].message.indexOf('پاسخ واقعی') >= 0, r.checks[0].message);
+  });
+
+  await ptest('CP53 probe: ChatJimmy green health + blocked chat is NOT healthy; answering chat is', async () => {
+    const cjModel = { protocol: 'chatjimmy', origin: 'https://chatjimmy.ai', path: '/api/chat', modelId: 'llama3.1-8B', label: 'ChatJimmy' };
+    global.fetch = async (url) => String(url).endsWith('/api/health')
+      ? fakeRes(200, JSON.stringify({ status: 'ok' }))
+      : fakeRes(403, ipBlockBody);
+    const blocked = await app.probeModelHealth(cjModel);
+    assert.strictEqual(blocked.ok, false);
+    assert.strictEqual(blocked.kind, 'ip-blocked');
+    global.fetch = async (url) => String(url).endsWith('/api/health')
+      ? fakeRes(200, JSON.stringify({ status: 'ok' }))
+      : fakeRes(200, 'pong<|stats|>{"tokens":2}<|/stats|>');
+    const healthy = await app.probeModelHealth(cjModel);
+    assert.strictEqual(healthy.ok, true, JSON.stringify(healthy));
+  });
+
+  global.fetch = realFetch;
+  console.log('\nCP53 probe checks passed: ' + probePassed);
+})();

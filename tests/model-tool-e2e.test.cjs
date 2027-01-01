@@ -1991,6 +1991,32 @@ print('ADVHTML_OK ids=' + str(len(parser.ids)) + ' scripts=' + str(len(parser.sc
     confirmAnswer = true;
   });
 
+
+  // ------------------------------------------------------ layer 39: textual-tool nudge (checkpoint 53)
+  await test('layer 39: ChatJimmy prose answer to a file task is nudged once into a real aaicl-tool block', async () => {
+    resetWorld();
+    const list = modelList();
+    const cjIndex = list.findIndex((m) => m.protocol === 'chatjimmy');
+    assert.ok(cjIndex >= 0, 'chatjimmy slot exists');
+    let calls = 0;
+    const handlerWrap = (provider) => async (req) => {
+      if (/agent-coderunner|\/debug-exec/.test(req.url)) return provider(req);
+      calls++;
+      if (calls === 1) return { status: 200, ok: true, text: 'برای راست‌به‌چپ کردن فایل، در نرم‌افزار ورد از منوی Layout گزینهٔ Direction را انتخاب کنید.' };
+      if (calls === 2) return { status: 200, ok: true, text: '```aaicl-tool\n{"tool":"ws_write","args":{"path":"nudged.md","content":"ساخته شد با ابزار"}}\n```' };
+      return { status: 200, ok: true, text: 'فایل nudged.md با ابزار ساخته شد.' };
+    };
+    const run = await runTurn(cjIndex, { protocol: 'chatjimmy', native: false }, 'فایل nudged.md را در فضای کاری بساز و داخلش متن بنویس', handlerWrap);
+    const stored = FS.get('nudged.md');
+    assert.ok(stored && stored.content.indexOf('ساخته شد با ابزار') >= 0, 'nudged ws_write never reached the workspace');
+    assert.ok(run.modelRequests.length >= 3, 'expected prose -> nudge -> tool -> final model calls, got ' + run.modelRequests.length);
+    assert.ok(run.modelRequests[1].body.indexOf('[یادآوری ابزار') >= 0, 'nudge reminder missing from second request');
+    assert.ok(run.modelRequests[2].body.indexOf('[اجرای ابزار]') >= 0, 'tool result missing from third request');
+    assert.strictEqual(run.last.content, 'فایل nudged.md با ابزار ساخته شد.');
+    const nudged = app.diagnosticsSnapshot(1200).some((e) => e.event === 'textual-tool-nudge');
+    assert.ok(nudged, 'textual-tool-nudge diagnostic missing');
+  });
+
   console.log('\n' + passed + ' checks passed, ' + failed + ' failed');
   if (failed) console.log(failures.join('\n'));
 })();
