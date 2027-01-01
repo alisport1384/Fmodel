@@ -1307,13 +1307,13 @@
   // One canonical registry drives allowlisting, native OpenAI tool schemas,
   // the textual contract, policy checks and diagnostics.
   var TOOL_SCHEMAS = {
-    bash: { desc: 'اجرای واقعی دستور/اسکریپت POSIX sh — اول با shell خود گوشی (toybox اندروید) و اگر نبود با sandbox ابری. گسترهٔ کامل: لوله (a | b), تغییرمسیر (> >> < 2>&1), heredoc (<<EOF), حلقه (for/while/until), شرط (if/case), تابع, زیرپوسته ( ), جانشینی فرمان $(), حساب $(( )), متغیر, glob (*), و ابزارهای awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip gunzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps pgrep pkill nohup setsid bc shuf curl wget openssl nc ping python3 git dd mkfifo. خروجی واقعی stdout/stderr/exitCode برمی‌گردد و runner نشان می‌دهد کجا اجرا شد. اسکریپت را می‌توان با code (ترجیحاً) یا command/script/cmd فرستاد. در runner ابری cwd/env/stdin اعمال نمی‌شوند و نتیجه ignoredArgs را صریح برمی‌گرداند.', props: { code: { type: 'string', desc: 'اسکریپت کامل POSIX sh (تا ۶۰۰۰۰ نویسه؛ چندخطی، لوله، heredoc، حلقه و تابع مجاز است)' }, command: { type: 'string', desc: 'نام مستعار code' }, script: { type: 'string', desc: 'نام مستعار code' }, cmd: { type: 'string', desc: 'نام مستعار code' }, cwd: { type: 'string', desc: 'پوشهٔ اجرا نسبت به فضای کاری (اختیاری؛ فقط shell گوشی)' }, env: { type: 'object', desc: 'متغیرهای محیطی اضافی (اختیاری؛ فقط shell گوشی)' }, stdin: { type: 'string', desc: 'ورودی استاندارد اسکریپت (اختیاری؛ فقط shell گوشی)' }, timeoutMs: { type: 'number', desc: 'سقف زمان اجرا به میلی‌ثانیه (پیش‌فرض ۴۵۰۰۰، حداکثر ۳۰۰۰۰۰)' }, mode: { type: 'string', desc: 'auto | local | cloud — پیش‌فرض auto: اول shell گوشی، بعد sandbox ابری' } }, required: ['code'] },
+    bash: { desc: 'اجرای واقعی دستور/اسکریپت POSIX sh — اول با shell خود گوشی (toybox اندروید) و اگر نبود با sandbox ابری. گسترهٔ کامل: لوله (a | b), تغییرمسیر (> >> < 2>&1), heredoc (<<EOF), حلقه (for/while/until), شرط (if/case), تابع, زیرپوسته ( ), جانشینی فرمان $(), حساب $(( )), متغیر, glob (*), و ابزارهای awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip gunzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps pgrep pkill nohup setsid bc shuf curl wget openssl nc ping python3 git dd mkfifo. خروجی واقعی stdout/stderr/exitCode برمی‌گردد و runner نشان می‌دهد کجا اجرا شد. اسکریپت را می‌توان با code (ترجیحاً) یا command/script/cmd فرستاد. در runner ابری cwd/env/stdin/session/maxOutput اعمال نمی‌شوند و نتیجه ignoredArgs را صریح برمی‌گرداند. با session:true پوشهٔ جاری (cd) و متغیرهای export‌شده در فراخوانی‌های بعدیِ دارای session:true در همان فضای کاری می‌مانند؛ فراخوانی بدون session همیشه تازه شروع می‌شود. اگر probe دستگاه/سندباکس runtimeهایی مثل python3/node/go/java/javac/kotlin/kotlinc/dart/flutter نشان دهد، می‌توانی برنامهٔ پیشرفته بنویسی: اول فایل را با ws_write بساز و بعد با bash اجرا و تست کن (python3 file.py، node file.mjs، go run .، javac+java، kotlinc -include-runtime و java -jar، dart run file.dart، flutter pub get/analyze/test)؛ خطای کامپایل/اجرا با stderr واقعی برمی‌گردد تا اصلاحش کنی. HTML runtime ندارد: فایل را با ws_write تحویل بده و در صورت نیاز JS داخلش را با node --check جدا بررسی کن.', props: { code: { type: 'string', desc: 'اسکریپت کامل POSIX sh (تا ۶۰۰۰۰ نویسه؛ چندخطی، لوله، heredoc، حلقه و تابع مجاز است)' }, command: { type: 'string', desc: 'نام مستعار code' }, script: { type: 'string', desc: 'نام مستعار code' }, cmd: { type: 'string', desc: 'نام مستعار code' }, cwd: { type: 'string', desc: 'پوشهٔ اجرا نسبت به فضای کاری (اختیاری؛ فقط shell گوشی)' }, env: { type: 'object', desc: 'متغیرهای محیطی اضافی (اختیاری؛ فقط shell گوشی)' }, stdin: { type: 'string', desc: 'ورودی استاندارد اسکریپت (اختیاری؛ فقط shell گوشی؛ تا ۲۰۰۰۰۰ نویسه)' }, timeoutMs: { type: 'number', desc: 'سقف زمان اجرا به میلی‌ثانیه (پیش‌فرض ۴۵۰۰۰، حداکثر ۳۰۰۰۰۰)' }, mode: { type: 'string', desc: 'auto | local | cloud — پیش‌فرض auto: اول shell گوشی، بعد sandbox ابری' }, session: { type: 'boolean', desc: 'true یعنی پوشهٔ جاری و متغیرهای export‌شده بین فراخوانی‌های بعدی bash نگه داشته شوند (فقط shell گوشی؛ در ابری اعمال نمی‌شود و در ignoredArgs گزارش می‌شود)' }, maxOutput: { type: 'number', desc: 'سقف نویسهٔ خروجی هر جریان (پیش‌فرض ۲۰۰۰۰۰، حداقل ۱۰۲۴)' } }, required: ['code'] },
     screenshot: { desc: 'گرفتن اسکرین‌شات واقعی و تحلیل آن با مدل بینایی: بدون url از صفحهٔ فعلی همین اپ، با url از آن آدرس (فقط http/https). تصویر PNG/JPEG در فضای کاری ذخیره می‌شود و متن تحلیل بینایی (همهٔ متن‌های روی تصویر و عناصر رابط) در فیلد analysis نتیجه برمی‌گردد؛ اگر تحلیل بینایی در دسترس نبود، مسیر فایل و analysisError صریح برمی‌گردد و نباید حدس زده شود. fullPage=true یعنی کل صفحه، نه فقط بخش دیده‌شده.', props: { url: { type: 'string', desc: 'آدرس صفحه‌ای که باید اسکرین‌شات شود (اختیاری؛ خالی = اپ فعلی)' }, fullPage: { type: 'boolean', desc: 'کل صفحه گرفته شود نه فقط نما (پیش‌فرض false)' }, path: { type: 'string', desc: 'مسیر ذخیره در فضای کاری مثل screenshots/shot.png (اختیاری)' }, question: { type: 'string', desc: 'پرسش مشخص از تصویر برای مدل بینایی (اختیاری)' }, analyze: { type: 'boolean', desc: 'تحلیل بینایی انجام شود یا فقط فایل ذخیره شود (پیش‌فرض true)' } }, required: [] },
     ws_new_clone: { desc: 'ساخت کلون/فضای کاری تازه', props: { name: { type: 'string' }, prompt: { type: 'string' } }, required: ['name'] },
     ws_list: { desc: 'فهرست فایل‌های فضای کاری فعال', props: { path: { type: 'string' }, depth: { type: 'integer' } }, required: [] },
     ws_read: { desc: 'خواندن متن یک فایل از فضای کاری فعال', props: { path: { type: 'string' } }, required: ['path'] },
     ws_write: { desc: 'نوشتن کامل یک فایل در فضای کاری فعال', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
-    ws_share: { desc: 'ذخیره فایل در فضای کاری و بازکردن پنل اشتراک‌گذاری', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+    ws_share: { desc: 'اشتراک‌گذاری فایل: برای فایل متنی، content در فضای کاری ذخیره و پنل اشتراک باز می‌شود؛ برای فایل باینری موجود (docx/xlsx/pdf/تصویر/zip) همان فایل بدون هیچ تغییری اشتراک داده می‌شود و content نادیده گرفته می‌شود', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     ws_append: { desc: 'افزودن متن به انتهای فایل در فضای کاری', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     ws_mkdir: { desc: 'ساخت پوشه در فضای کاری', props: { path: { type: 'string' } }, required: ['path'] },
     ws_delete: { desc: 'حذف فایل یا پوشه در فضای کاری', props: { path: { type: 'string' } }, required: ['path'] },
@@ -1328,13 +1328,19 @@
     pdf_create: { desc: 'ساخت فایل PDF متنی', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     pdf_append_page: { desc: 'افزودن صفحهٔ متنی به نسخهٔ جدا از PDF', props: { path: { type: 'string' }, outputPath: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'outputPath', 'content'] },
     docx_to_pdf: { desc: 'تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت و اندازهٔ واقعی، بولد/ایتالیک، جدول، تصویر، تراز و فارسی راست‌به‌چپ، اندازه و حاشیهٔ صفحه از خود سند). نتیجه شامل faithful/mode/conversionNote است؛ اگر رندر دقیق ممکن نباشد نسخهٔ متنی با mode=text-fallback ساخته می‌شود و باید همین‌طور به کاربر گفته شود. با mode:"text" نسخهٔ PDF متنیِ واقعی و قابل انتخاب ساخته می‌شود (وقتی کاربر عکس نمی‌خواهد یا خروجی قبلی سفید بود). نتیجه فیلدهای direction/directionLabel/directionHtml را هم دارد (rtl/ltr/mixed)؛ فقط بر اساس همین فیلدها جهت را به کاربر بگو. اگر خروجی چیدمانی سفید/خالی دربیاید، خودِ اپ دوباره با نسخهٔ متنی راست‌به‌چپ تبدیل می‌کند و mode=text-fallback برمی‌گرداند.', props: { path: { type: 'string' }, outputPath: { type: 'string' }, mode: { type: 'string', desc: '"faithful" پیش‌فرض (تصویر دقیق) یا "text" (متن قابل انتخاب)' } }, required: ['path', 'outputPath'] },
+    xlsx_read: { desc: 'خواندن فایل Excel (.xlsx): متن همهٔ شیت‌ها با سربرگ نام شیت، ردیف‌ها با تب جدا می‌شوند؛ نام شیت‌ها در sheetNames برمی‌گردد. خانهٔ تاریخ به‌صورت شمارهٔ سریال خام برمی‌گردد.', props: { path: { type: 'string' } }, required: ['path'] },
+    xlsx_create: { desc: 'ساخت فایل Excel (.xlsx) از rows (آرایهٔ ردیف‌ها، هر ردیف آرایهٔ سلول‌ها؛ رشتهٔ عددی به‌صورت عدد ذخیره می‌شود و «00123» متن می‌ماند) یا content متنی TSV (تب=سلول، خط=ردیف) یا sheets:[{"name":"...","rows":[[...]]}] برای چند شیت', props: { path: { type: 'string' }, rows: { type: 'array', desc: 'آرایهٔ ردیف‌ها [[\"کالا\",\"قیمت\"],[\"میلگرد\",\"150000\"]]' }, content: { type: 'string', desc: 'متن TSV: هر خط یک ردیف و هر تب یک سلول' }, sheets: { type: 'array', desc: '[{"name":"فروش","rows":[[...]]},{"name":"Data","content":"..."}]' } }, required: ['path'] },
+    xlsx_set_cell: { desc: 'نوشتن یک خانه در Excel (ارجاع A1 مثل cell:"B4"؛ یا row و col عددی) و ذخیره در خروجی جدا؛ بقیهٔ خانه‌ها و شیت‌ها دست‌نخورده می‌مانند', props: { path: { type: 'string' }, outputPath: { type: 'string' }, sheet: { type: 'string', desc: 'نام شیت (اختیاری؛ پیش‌فرض شیت اول)' }, cell: { type: 'string', desc: 'ارجاع خانه مثل B4' }, row: { type: 'number', desc: 'شمارهٔ ردیف از ۱ (جایگزین cell)' }, col: { type: 'number', desc: 'شمارهٔ ستون از ۱ (جایگزین cell)' }, text: { type: 'string' } }, required: ['path', 'outputPath'] },
+    rtf_read: { desc: 'استخراج متن از فایل RTF (.rtf)؛ گروه‌های destination (جدول فونت/رنگ و…) حذف و شکست پاراگراف/سلول به خط/تب تبدیل می‌شود', props: { path: { type: 'string' } }, required: ['path'] },
+    rtf_create: { desc: 'ساخت فایل RTF (.rtf) از متن ساده؛ هر خط یک پاراگراف و متن فارسی/عربی به‌صورت \\u escape ذخیره می‌شود تا در Word درست خوانده شود', props: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+    rtf_replace: { desc: 'جایگزینی در متن RTF و ذخیره در خروجی جدا؛ نتیجهٔ formattingReset=true یعنی قالب‌بندی حفظ نشد و سند از متن بازسازی شد (صریح به کاربر بگو)', props: { path: { type: 'string' }, outputPath: { type: 'string' }, find: { type: 'string' }, replace: { type: 'string' } }, required: ['path', 'outputPath', 'find', 'replace'] },
     web_search: { desc: 'جستجوی وب و بازگرداندن منابع', props: { query: { type: 'string' } }, required: ['query'] },
     rag_search: { desc: 'جستجو در دانش داخلی (RAG)', props: { query: { type: 'string' } }, required: ['query'] }
   };
   var KNOWN_APP_TOOLS = Object.create(null);
   Object.keys(TOOL_SCHEMAS).forEach(function (name) { KNOWN_APP_TOOLS[name] = true; });
   var CORE_TOOLS = ['bash', 'screenshot'];
-  var WORKSPACE_TOOLS = ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append', 'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace', 'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs'];
+  var WORKSPACE_TOOLS = ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append', 'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace', 'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs', 'xlsx_read', 'xlsx_create', 'xlsx_set_cell', 'rtf_read', 'rtf_create', 'rtf_replace'];
   function isKnownToolCall(call) { return !!(call && KNOWN_APP_TOOLS[call.tool]); }
   function nativeToolSchemas(names) {
     return (names || []).filter(function (n) { return !!TOOL_SCHEMAS[n]; }).map(function (name) {
@@ -2082,7 +2088,7 @@
       'خروجی واقعی stdout/stderr/exitCode و نام runner در بافت تو قرار می‌گیرد. ' +
       'همهٔ امکانات شل آزاد است: لوله a|b، تغییرمسیر > >> < 2>&1، heredoc <<EOF، حلقهٔ for/while، شرط if/case، تابع، زیرپوسته ( )، جانشینی فرمان $()، حساب $(( ))، متغیر، glob و ابزارهای ' +
       'awk sed grep cut sort uniq tr wc head tail nl paste join find xargs tar gzip base64 md5sum sha1sum sha256sum stat seq expr printf diff cmp xxd od strings iconv du df file which mktemp timeout sleep date uname id env nproc ps bc shuf. ' +
-      'اسکریپت چندخطی و تا ۶۰۰۰۰ نویسه مجاز است و می‌توانی cwd/env/stdin/timeoutMs بدهی (cwd/env/stdin فقط در shell گوشی اعمال می‌شوند؛ در runner ابری نتیجه ignoredArgs را صریح برمی‌گرداند). اسکریپت را با code بده؛ command/script/cmd هم پذیرفته می‌شوند. ' +
+      'اسکریپت چندخطی و تا ۶۰۰۰۰ نویسه مجاز است و می‌توانی cwd/env/stdin/timeoutMs/maxOutput بدهی (cwd/env/stdin فقط در shell گوشی اعمال می‌شوند؛ در runner ابری نتیجه ignoredArgs را صریح برمی‌گرداند). با session:true پوشهٔ جاری و متغیرهای export‌شده بین فراخوانی‌های session بعدی می‌مانند. برای برنامه‌نویسی پیشرفته: اگر در خلاصهٔ قابلیت‌ها runtimeهای python3/node/go/java/javac/kotlin/kotlinc/dart/flutter موجود اعلام شده‌اند، فایل کد را با ws_write بساز و با همین bash اجرا/کامپایل/تست کن (python3، node، go run/test، javac، kotlinc، dart، flutter) و خطای واقعی stderr را برای اصلاح بخوان؛ HTML را فقط به‌صورت فایل تحویل بده (runtime اجرا ندارد) و JS آن را می‌توانی جدا با node بررسی کنی. اسکریپت را با code بده؛ command/script/cmd هم پذیرفته می‌شوند. ' +
       'ابزار screenshot هم همیشه در دسترس است: بدون url از صفحهٔ فعلی اپ، با url از آن صفحه (http/https) اسکرین‌شات می‌گیرد، فایل را در فضای کاری ذخیره می‌کند و تحلیل بینایی تصویر را در analysis برمی‌گرداند؛ fullPage=true یعنی کل صفحه. نمونه: {"tool":"screenshot","args":{"url":"https://example.com","fullPage":true}}. ' +
       'ابزار web_search برای جستجوی زنده در وب هم همیشه در دسترس است؛ هر وقت پاسخ به اطلاعات جاری نیاز داشت آن را صدا بزن. درخواست کاربر در همین گفتگو مجوز استفاده از همهٔ ابزارهاست: هر وقت کار به ابزاری نیاز داشت بی‌درنگ اجرایش کن و برای اجازهٔ جداگانه منتظر نمان یا از کاربر نپرس. ' +
       'برای هر کار محاسباتی یا متنی، دقیقاً یک بلوک بفرست:\n' +
@@ -2091,7 +2097,7 @@
       'هرگز بدون دریافت نتیجهٔ واقعی ابزار، ادعا نکن دستور Bash یا عملیات فایلی اجرا شده است.\n';
     if (!includeWorkspace) return bashNote +
       '[ابزارهای فایل در دسترس‌اند]\n' +
-      'همهٔ ابزارهای فایل فضای کاری (ws_list, ws_read, ws_write, ws_append, ws_delete, ws_move, ws_search, ws_mkdir, ws_share, ws_new_clone, docx_read, pdf_read, docx_create, pdf_create, docx_replace, docx_set_cell, docx_add_paragraphs, docx_to_pdf, pdf_append_page) در schema ابزارها همیشه برایت فعال‌اند؛ اگر درخواست کاربر به فایل یا فضای کاری مربوط بود، دقیقاً یکی از آن‌ها را با بلوک aaicl-tool صدا بزن و بدون نتیجهٔ واقعی ابزار ادعای انجام کار نکن.\n' +
+      'همهٔ ابزارهای فایل فضای کاری (ws_list, ws_read, ws_write, ws_append, ws_delete, ws_move, ws_search, ws_mkdir, ws_share, ws_new_clone, docx_read, pdf_read, docx_create, pdf_create, docx_replace, docx_set_cell, docx_add_paragraphs, docx_to_pdf, pdf_append_page, xlsx_read, xlsx_create, xlsx_set_cell, rtf_read, rtf_create, rtf_replace) در schema ابزارها همیشه برایت فعال‌اند؛ اگر درخواست کاربر به فایل یا فضای کاری مربوط بود، دقیقاً یکی از آن‌ها را با بلوک aaicl-tool صدا بزن و بدون نتیجهٔ واقعی ابزار ادعای انجام کار نکن.\n' +
       '[راهنمای پاسخ و جستجو] ' + searchNote + tail;
     return bashNote + '[قرارداد ابزار فضای کاری]\n' +
       'تو داخل اپ اندروید Fmodel هستی و برای عملیات روی فایل یا فضای کاری همین کلون ابزارهای زیر را داری. درخواست کاربر در همین گفتگو مجوز اجرای ابزار است؛ هر وقت کار به ابزار نیاز داشت بی‌درنگ صدایش بزن و برای اجازهٔ جداگانه منتظر نمان. برای هر عملیات دقیقاً یک بلوک به این شکل بفرست:\n' +
@@ -2108,7 +2114,7 @@
       'ws_delete {"path":"x"} حذف؛ ' +
       'ws_move {"from":"x","to":"y"} جابه‌جایی؛ ' +
       'ws_search {"query":"..."} جستجو در فایل‌های فضای کاری. ' +
-      'ابزار سند: docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","blocks":[{"type":"heading","level":1,"text":"عنوان","align":"center"},{"type":"paragraph","text":"...","align":"right"},{"type":"table","headerRows":1,"rows":[["ردیف","شرح","قیمت"],["۱","کالا",""]],"colWidthsPt":[60,220,120],"fontSize":11}],"page":{"size":"A4","marginMm":20}} ساخت DOCX با کادربندی دقیق (فارسی خودکار راست‌چین می‌شود)؛ یا content متنی ساده؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ docx_set_cell {"path":"form.docx","outputPath":"filled.docx","table":0,"row":1,"col":2,"text":"قیمت"} پرکردن یک خانهٔ جدول (حتی خانهٔ خالی؛ اندیس‌ها از صفر)؛ docx_add_paragraphs {"path":"a.docx","outputPath":"b.docx","blocks":[{"type":"paragraph","text":"..."}]} افزودن بلوک به انتهای سند؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت/اندازه/بولد/ایتالیک/رنگ، جدول، تصویر، لینک، تراز، فارسی RTL و اندازه/حاشیهٔ صفحه از خود سند). نتیجه faithful/mode/conversionNote برمی‌گرداند؛ mode=text-fallback یعنی نسخهٔ متنی ساده ساخته شده و باید صریح به کاربر گفته شود. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
+      'ابزار سند: docx_read {"path":"a.docx"} استخراج متن؛ docx_create {"path":"new.docx","blocks":[{"type":"heading","level":1,"text":"عنوان","align":"center"},{"type":"paragraph","text":"...","align":"right"},{"type":"table","headerRows":1,"rows":[["ردیف","شرح","قیمت"],["۱","کالا",""]],"colWidthsPt":[60,220,120],"fontSize":11}],"page":{"size":"A4","marginMm":20}} ساخت DOCX با کادربندی دقیق (فارسی خودکار راست‌چین می‌شود)؛ یا content متنی ساده؛ docx_replace {"path":"source.docx","outputPath":"edited.docx","find":"...","replace":"..."} جایگزینی لفظی در متن پاراگراف (حتی بین چند run) و ذخیره در نسخهٔ جدا؛ docx_set_cell {"path":"form.docx","outputPath":"filled.docx","table":0,"row":1,"col":2,"text":"قیمت"} پرکردن یک خانهٔ جدول (حتی خانهٔ خالی؛ اندیس‌ها از صفر)؛ docx_add_paragraphs {"path":"a.docx","outputPath":"b.docx","blocks":[{"type":"paragraph","text":"..."}]} افزودن بلوک به انتهای سند؛ pdf_read {"path":"a.pdf"} استخراج متن؛ pdf_create {"path":"new.pdf","content":"..."} ساخت PDF؛ pdf_append_page {"path":"source.pdf","outputPath":"edited.pdf","content":"..."} افزودن صفحهٔ متن و حفظ صفحات اصلی؛ xlsx_read {"path":"a.xlsx"} خواندن Excel به‌صورت متن شیت‌به‌شیت؛ xlsx_create {"path":"new.xlsx","rows":[["کالا","قیمت"],["میلگرد","150000"]]} ساخت Excel (یا content با تب=سلول، یا sheets برای چند شیت)؛ xlsx_set_cell {"path":"a.xlsx","outputPath":"b.xlsx","sheet":"فروش","cell":"B2","text":"999"} نوشتن یک خانه در نسخهٔ جدا؛ rtf_read {"path":"a.rtf"} استخراج متن RTF؛ rtf_create {"path":"new.rtf","content":"..."} ساخت RTF از متن؛ rtf_replace {"path":"a.rtf","outputPath":"b.rtf","find":"...","replace":"..."} جایگزینی در RTF؛ docx_to_pdf {"path":"source.docx","outputPath":"converted.pdf"} تبدیل دقیق DOCX به PDF با حفظ چیدمان (فونت/اندازه/بولد/ایتالیک/رنگ، جدول، تصویر، لینک، تراز، فارسی RTL و اندازه/حاشیهٔ صفحه از خود سند). نتیجه faithful/mode/conversionNote برمی‌گرداند؛ mode=text-fallback یعنی نسخهٔ متنی ساده ساخته شده و باید صریح به کاربر گفته شود. همیشه نسخهٔ اصلی را نگه دار و خروجی را با نام تازه بساز. ' +
       searchNote +
       'درخواست خارج از فایل/فضای کاری را عادی پاسخ بده و ابزار محلی بی‌مورد صدا نزن؛ ولی وقتی کار به ابزار نیاز دارد، درخواست کاربر همان مجوز است — از جمله نوشتن و حذف — پس بی‌درنگ اجرا کن و برای تأیید جداگانه از کاربر نپرس. ' + tail;
   }
@@ -2186,7 +2192,8 @@
     'date', 'cal', 'uname', 'hostname', 'id', 'whoami', 'logname', 'groups', 'env', 'printenv', 'getconf', 'nproc',
     'ps', 'top', 'pgrep', 'pkill', 'kill', 'killall', 'nice', 'nohup', 'setsid', 'time', 'watch', 'file', 'which',
     'clear', 'truncate', 'fallocate', 'sync', 'fsync', 'less', 'more', 'vi', 'ed', 'bc', 'dc', 'factor', 'shuf',
-    'toybox', 'busybox', 'curl', 'wget', 'openssl', 'nc', 'ping', 'python3', 'python', 'node', 'php', 'git', 'dd',
+    'toybox', 'busybox', 'curl', 'wget', 'openssl', 'nc', 'ping', 'python3', 'python', 'node', 'php',
+    'go', 'java', 'javac', 'kotlin', 'kotlinc', 'dart', 'flutter', 'rustc', 'cargo', 'git', 'dd',
     'mkfifo', 'shred', 'hexdump'
   ];
 
@@ -2445,8 +2452,15 @@
     if (!localShell.probed) return '';
     if (!localShell.available) return 'shell دستگاه در دسترس نیست (' + diagText(localShell.error || 'نامشخص', 120) + ')';
     var sample = localShell.utilities.slice(0, 24).join(', ');
+    // Checkpoint 52: name the programming runtimes explicitly — the first-24
+    // sample alone can hide them, and the model needs to know whether it can
+    // write a file and execute Python/Node/Go/Java/Kotlin/Dart/Flutter code.
+    var runtimes = ['python3', 'python', 'node', 'go', 'java', 'javac', 'kotlin', 'kotlinc', 'dart', 'flutter', 'php', 'rustc', 'cargo']
+      .filter(function (u) { return localShell.utilities.indexOf(u) >= 0; });
     return 'shell=' + localShell.shell + '؛ ' + fa(localShell.utilities.length) + ' ابزار شناسایی شد (' + sample +
-      (localShell.utilities.length > 24 ? '، …' : '') + ')' + (localShell.missing.length ? '؛ نبود: ' + localShell.missing.slice(0, 10).join(', ') : '');
+      (localShell.utilities.length > 24 ? '، …' : '') + ')' +
+      (runtimes.length ? '؛ runtimeهای برنامه‌نویسی موجود: ' + runtimes.join(', ') : '؛ runtime برنامه‌نویسی (python3/node/go/java/kotlin/dart/flutter) در probe دیده نشد') +
+      (localShell.missing.length ? '؛ نبود: ' + localShell.missing.slice(0, 10).join(', ') : '');
   }
 
   /** Runs the script through the on-device shell (null = device shell unusable). */
@@ -2462,8 +2476,10 @@
     var payload = {
       id: cloneId, code: code, cwd: opts.cwd ? String(opts.cwd) : '',
       env: (opts.env && typeof opts.env === 'object') ? opts.env : null,
-      timeoutMs: timeout, maxOutput: BASH_MAX_OUTPUT_CHARS
+      timeoutMs: timeout,
+      maxOutput: Math.max(1024, Math.min(BASH_MAX_OUTPUT_CHARS, Number(opts.maxOutput) || BASH_MAX_OUTPUT_CHARS))
     };
+    if (opts.session === true) payload.session = true;
     if (opts.stdin != null && opts.stdin !== '') payload.stdin = String(opts.stdin);
     var res;
     try {
@@ -2494,6 +2510,7 @@
       cwd: res.cwd || '', timedOut: !!res.timedOut, truncated: !!res.truncatedOut,
       truncatedErr: !!res.truncatedErr, syntaxError: !!res.syntaxError,
       childrenKilled: !!res.childrenKilled, elapsedMs: Date.now() - started,
+      session: payload.session === true, sessionRestored: !!res.sessionRestored, sessionSaved: !!res.sessionSaved,
       utilities: (res.utilities || []).slice(0, 200),
       error: res.error || (ok ? '' : ('Bash exit=' + res.exitCode))
     };
@@ -2508,6 +2525,8 @@
     if (opts.cwd) ignoredArgs.push('cwd');
     if (opts.env && typeof opts.env === 'object' && Object.keys(opts.env).length) ignoredArgs.push('env');
     if (opts.stdin != null && String(opts.stdin) !== '') ignoredArgs.push('stdin');
+    if (opts.session === true) ignoredArgs.push('session');
+    if (opts.maxOutput) ignoredArgs.push('maxOutput');
     var started = Date.now();
     var runners = bashRunnerList();
     if (!runners.length) return null;
@@ -2579,7 +2598,7 @@
     if (mode !== 'cloud') {
       var cap = await probeLocalShell(opts.cloneId);
       if (cap.available) {
-        var local = await runBashLocal(code, opts.cloneId, { cwd: opts.cwd, env: opts.env, stdin: opts.stdin, timeoutMs: timeout });
+        var local = await runBashLocal(code, opts.cloneId, { cwd: opts.cwd, env: opts.env, stdin: opts.stdin, timeoutMs: timeout, session: opts.session === true, maxOutput: opts.maxOutput });
         if (local && (local.ok || mode === 'local' || !local.error || local.exitCode >= 0)) {
           local.features = check.features;
           if (local.ok || mode === 'local') return local;
@@ -2589,7 +2608,10 @@
           // A real non-zero exit from the device shell is a genuine answer: the
           // cloud runner cannot improve it, so it is returned as-is in `local`
           // mode and only escalated in `auto` when the shell itself failed.
-          if (local.exitCode !== -1 || local.stdout || local.stderr) {
+          // A timeout is likewise a genuine local answer (checkpoint 52):
+          // re-running the same script on a cloud runner would only mask it —
+          // the model must see that its own script timed out.
+          if (local.timedOut || local.exitCode !== -1 || local.stdout || local.stderr) {
             local.features = check.features;
             local.attempts = attempts;
             return local;
@@ -2606,7 +2628,7 @@
 
     var runnerErrors = [];
     if (mode !== 'local') {
-      var cloud = await runBashCloud(code, timeout, { cwd: opts.cwd, env: opts.env, stdin: opts.stdin });
+      var cloud = await runBashCloud(code, timeout, { cwd: opts.cwd, env: opts.env, stdin: opts.stdin, session: opts.session === true, maxOutput: opts.maxOutput });
       if (cloud && cloud.ok) {
         cloud.features = check.features;
         cloud.attempts = attempts;
@@ -2642,7 +2664,14 @@
   async function execLocalTool(call, cloneId) {
     var args = call.args || {};
     var res;
-    if (/^(?:ws_|docx_|pdf_|screenshot$)/.test(String(call.tool || ''))) {
+    // Checkpoint 51: text writes onto binary office/image files corrupt them
+    // beyond zip readability (the ws_share incident in the diagnostic). The
+    // dedicated format tools are the only writers for these extensions.
+    var BINARY_EXT_RE = /\.(?:docx|xlsx|pptx|pdf|png|jpe?g|gif|webp|zip)$/i;
+    function binaryTextWriteError(tool, p) {
+      return { tool: tool, ok: false, path: p, error: 'نوشتن متنی روی فایل باینری («' + p + '») مجاز نیست چون فایل را خراب می‌کند؛ برای Word از docx_create/docx_replace/docx_set_cell، برای Excel از xlsx_create/xlsx_set_cell، برای PDF از pdf_create و برای تصویر از screenshot استفاده کن.' };
+    }
+    if (/^(?:ws_|docx_|pdf_|xlsx_|rtf_|screenshot$)/.test(String(call.tool || ''))) {
       var badPath = unsafeToolPath(args);
       if (badPath) {
         logDiagnostic('tool-path-rejected', { tool: call.tool, path: diagText(badPath, 200), reason: 'absolute-or-traversal-path', sideEffectExecuted: false });
@@ -2654,7 +2683,8 @@
         bashScriptFromArgs(args),
         Number(args.timeoutMs) || undefined,
         { cloneId: cloneId, cwd: args.cwd, env: (args.env && typeof args.env === 'object' && !Array.isArray(args.env)) ? args.env : null,
-          stdin: args.stdin == null ? null : toolText(args.stdin), mode: args.mode });
+          stdin: args.stdin == null ? null : toolText(args.stdin), mode: args.mode,
+          session: args.session === true, maxOutput: Number(args.maxOutput) || undefined });
       case 'screenshot': {
         // Checkpoint 49: real screenshot capture. The native side saves the
         // image into the workspace and returns a dataUrl; the model-facing
@@ -2708,6 +2738,11 @@
       case 'docx_create': {
         var createBlocks = toolBlocks(args.blocks);
         if (!createBlocks || !createBlocks.length) createBlocks = null;
+        // Checkpoint 51: blocks:[] with no content used to land here and the
+        // legacy path wrote a successful EMPTY document (diagnostic turn 4).
+        if (!createBlocks && !toolText(args.content).trim()) {
+          return {tool:call.tool,ok:false,error:'محتوای سند خالی است؛ content یا blocks غیرخالی بفرستید. هیچ فایلی ساخته نشد.'};
+        }
         var createParams = { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content) };
         if (createBlocks) createParams.blocks = createBlocks;
         if (args.page && typeof args.page === 'object') createParams.page = args.page;
@@ -2749,6 +2784,9 @@
         var appendParams = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:toolText(args.content) };
         var appendBlocks = toolBlocks(args.blocks);
         if (appendBlocks && appendBlocks.length) appendParams.blocks = appendBlocks;
+        if (!appendParams.blocks && !toolText(args.content).trim()) {
+          return {tool:call.tool,ok:false,error:'محتوای افزوده‌شده خالی است؛ content یا blocks غیرخالی بفرستید.'};
+        }
         if (args.font) appendParams.font = String(args.font);
         if (args.fontCs) appendParams.fontCs = String(args.fontCs);
         var appendedRes = await nativeCall('docx.append', appendParams);
@@ -2757,6 +2795,45 @@
       case 'pdf_append_page': {
         var appendedPage = await nativeCall('pdf.appendPage', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), content:toolText(args.content) });
         return appendedPage.error ? {tool:call.tool,ok:false,error:appendedPage.error} : {tool:call.tool,ok:true,path:appendedPage.path,source:appendedPage.source,appendedPage:true,bytes:appendedPage.bytes};
+      }
+      case 'xlsx_read': {
+        var xlsxRead = await nativeCall('xlsx.read', { id: cloneId, path: cleanToolPath(args.path) });
+        return xlsxRead.error ? {tool:call.tool,ok:false,error:xlsxRead.error} : {tool:call.tool,ok:true,path:xlsxRead.path,text:xlsxRead.text||'',sheetNames:xlsxRead.sheetNames||[]};
+      }
+      case 'xlsx_create': {
+        var xlsxParams = { id: cloneId, path: cleanToolPath(args.path) };
+        if (Array.isArray(args.sheets) && args.sheets.length) xlsxParams.sheets = args.sheets;
+        else if (Array.isArray(args.rows) && args.rows.length) xlsxParams.rows = args.rows;
+        else if (toolText(args.content).trim()) xlsxParams.content = toolText(args.content);
+        else return {tool:call.tool,ok:false,error:'محتوای workbook خالی است؛ rows یا content یا sheets بفرستید. هیچ فایلی ساخته نشد.'};
+        var createdXlsx = await nativeCall('xlsx.create', xlsxParams);
+        return createdXlsx.error ? {tool:call.tool,ok:false,error:createdXlsx.error} : {tool:call.tool,ok:true,path:createdXlsx.path,bytes:createdXlsx.bytes,sheets:createdXlsx.sheets||0,format:'xlsx'};
+      }
+      case 'xlsx_set_cell': {
+        var cellRef = String(args.cell || '').trim().toUpperCase();
+        if (!cellRef && Number(args.row) > 0 && Number(args.col) > 0) {
+          var colN = Number(args.col), colLetters = '';
+          while (colN > 0) { var rem = (colN - 1) % 26; colLetters = String.fromCharCode(65 + rem) + colLetters; colN = Math.floor((colN - 1) / 26); }
+          cellRef = colLetters + Number(args.row);
+        }
+        if (!cellRef) return {tool:call.tool,ok:false,error:'ارجاع خانه مشخص نیست؛ cell مثل "B4" بفرستید.'};
+        var setCellX = { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), cell:cellRef, text:toolText(args.text) };
+        if (args.sheet) setCellX.sheet = String(args.sheet);
+        var setCellResX = await nativeCall('xlsx.setCell', setCellX);
+        return setCellResX.error ? {tool:call.tool,ok:false,error:setCellResX.error} : {tool:call.tool,ok:true,path:setCellResX.path,source:setCellResX.source,sheet:setCellResX.sheet||String(args.sheet||''),cell:setCellResX.cell||cellRef,bytes:setCellResX.bytes,text:setCellResX.text||''};
+      }
+      case 'rtf_read': {
+        var rtfRead = await nativeCall('rtf.read', { id: cloneId, path: cleanToolPath(args.path) });
+        return rtfRead.error ? {tool:call.tool,ok:false,error:rtfRead.error} : {tool:call.tool,ok:true,path:rtfRead.path,text:rtfRead.text||''};
+      }
+      case 'rtf_create': {
+        if (!toolText(args.content).trim()) return {tool:call.tool,ok:false,error:'محتوای سند RTF خالی است؛ content بفرستید. هیچ فایلی ساخته نشد.'};
+        var createdRtf = await nativeCall('rtf.create', { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content) });
+        return createdRtf.error ? {tool:call.tool,ok:false,error:createdRtf.error} : {tool:call.tool,ok:true,path:createdRtf.path,bytes:createdRtf.bytes,format:'rtf'};
+      }
+      case 'rtf_replace': {
+        var replacedRtf = await nativeCall('rtf.replace', { id:cloneId, path:cleanToolPath(args.path), outputPath:cleanToolPath(args.outputPath), find:toolText(args.find), replace:toolText(args.replace) });
+        return replacedRtf.error ? {tool:call.tool,ok:false,error:replacedRtf.error} : {tool:call.tool,ok:true,path:replacedRtf.path,source:replacedRtf.source,replacements:replacedRtf.replacements,formattingReset:replacedRtf.formattingReset===true,bytes:replacedRtf.bytes};
       }
       case 'ws_new_clone': {
         var created = await nativeCall('store.create', { name: args.name || 'فضای جدید', prompt: args.prompt || '' });
@@ -2780,19 +2857,48 @@
         return { tool: call.tool, ok: true, path: args.path, content: read.content };
       }
       case 'ws_write': {
+        if (BINARY_EXT_RE.test(String(args.path || ''))) return binaryTextWriteError(call.tool, args.path);
         var written = await nativeCall('fs.write', { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content), append: false });
         if (written.error) return { tool: call.tool, ok: false, path: args.path, error: written.error };
         return { tool: call.tool, ok: true, path: written.path, bytes: written.bytes };
       }
       case 'ws_share': {
         var fileName=String(args.path||'notes.md').split('/').pop()||'notes.md';
+        var sharePath=cleanToolPath(args.path||fileName);
+        // Checkpoint 51 (diagnostic turn 8): this case used to fs.write the
+        // model's "content" onto the target FIRST — with content:"final-rtl.docx"
+        // it overwrote the binary DOCX with 15 bytes of plain text, and every
+        // later docx_read/docx_to_pdf failed with "invalid DOCX structure".
+        // A binary-format path now shares the EXISTING workspace file
+        // byte-for-byte and never touches it; only text paths keep the legacy
+        // save-then-share behavior.
+        if (BINARY_EXT_RE.test(sharePath)) {
+          var extM = /\.([a-z0-9]+)$/i.exec(sharePath);
+          var ext = extM ? extM[1].toLowerCase() : '';
+          var binMime = ext === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            : ext === 'xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            : ext === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+            : ext === 'pdf' ? 'application/pdf'
+            : ext === 'png' ? 'image/png'
+            : ext === 'gif' ? 'image/gif'
+            : ext === 'webp' ? 'image/webp'
+            : ext === 'zip' ? 'application/zip'
+            : 'image/jpeg';
+          var binRes=await nativeCall('fs.readBinary',{id:cloneId,path:sharePath,mime:binMime});
+          if (binRes.error) return {tool:call.tool,ok:false,error:binRes.error};
+          var binB64=String(binRes.dataUrl||'').split(',')[1]||'';
+          if (!binB64) return {tool:call.tool,ok:false,error:'دادهٔ باینری فایل خوانده نشد؛ اشتراک انجام نشد و فایل دست نخورد.'};
+          var sharedBin=await nativeCall('share.file',{name:fileName,mime:binMime,base64:binB64});
+          return {tool:call.tool,ok:!sharedBin.error,path:sharePath,error:sharedBin.error||'',sharedExisting:true,message:sharedBin.error?'اشتراک فایل موجود ناموفق بود.':'فایل موجود برای اشتراک آماده شد.'};
+        }
         var content=toolText(args.content);
-        var saved=await nativeCall('fs.write',{id:cloneId,path:cleanToolPath(args.path||fileName),content:content,append:false});
+        var saved=await nativeCall('fs.write',{id:cloneId,path:sharePath,content:content,append:false});
         if(saved.error)return {tool:call.tool,ok:false,error:saved.error};
         var shared=await nativeCall('share.file',{name:fileName,mime:fileName.toLowerCase().endsWith('.md')?'text/markdown':'text/plain',content:content});
         return {tool:call.tool,ok:!shared.error,path:saved.path,error:shared.error||'',message:shared.error?'فایل ذخیره شد ولی اشتراک‌گذاری ناموفق بود.':'فایل ذخیره و پنل اشتراک‌گذاری باز شد.'};
       }
       case 'ws_append': {
+        if (BINARY_EXT_RE.test(String(args.path || ''))) return binaryTextWriteError(call.tool, args.path);
         var appended = await nativeCall('fs.write', { id: cloneId, path: cleanToolPath(args.path), content: toolText(args.content), append: true });
         if (appended.error) return { tool: call.tool, ok: false, path: args.path, error: appended.error };
         return { tool: call.tool, ok: true, path: appended.path, bytes: appended.bytes };
@@ -2864,6 +2970,10 @@
       case 'docx_set_cell': return 'خانهٔ جدول پر شد و نسخهٔ ویرایش‌شده ذخیره شد: ' + result.path;
       case 'docx_add_paragraphs': return 'بلوک به سند افزوده شد: ' + result.path;
       case 'pdf_append_page': return 'صفحه به نسخهٔ PDF افزوده شد: ' + result.path;
+      case 'xlsx_read': case 'rtf_read': return 'متن سند خوانده شد: ' + result.path;
+      case 'xlsx_create': case 'rtf_create': return 'سند ساخته شد: ' + result.path;
+      case 'xlsx_set_cell': return 'خانهٔ Excel پر شد و نسخهٔ ویرایش‌شده ذخیره شد: ' + result.path;
+      case 'rtf_replace': return 'نسخهٔ RTF ویرایش‌شده ذخیره شد: ' + result.path + ' (' + fa(result.replacements || 0) + ' جایگزینی' + (result.formattingReset ? ' · بازسازی از متن' : '') + ')';
       case 'ws_new_clone': return 'فضای جدید ساخته شد: ' + result.name;
       case 'ws_list': return 'فهرست فایل‌ها (' + fa(result.total || (result.entries || []).length) + ')';
       case 'ws_read': return 'خوانده شد: ' + result.path;
@@ -3757,7 +3867,7 @@
   }
 
   var CLONE_TEXT_EXTS = Object.create(null);
-  ('md txt json js ts jsx tsx java kt kts py rb php go rs c h cpp hpp cs html htm css scss xml xsl svg yml yaml toml ini cfg conf properties gradle sh bash zsh sql csv tsv tex lua pl r swift m mm dart vue svelte map css js').split(' ').forEach(function (e) { CLONE_TEXT_EXTS[e] = true; });
+  ('md txt json js mjs cjs ts jsx tsx java kt kts py rb php go rs c h cpp hpp cs html htm css scss xml xsl svg yml yaml toml ini cfg conf properties gradle sh bash zsh sql csv tsv tex lua pl r swift m mm dart vue svelte map css').split(' ').forEach(function (e) { CLONE_TEXT_EXTS[e] = true; });
   function isTextClonePath(path) {
     var base = String(path || '').split('/').pop() || '';
     if (!base) return false;
@@ -3976,6 +4086,12 @@
     var blockedSearchCalls = 0;
     var seenToolCalls = Object.create(null);
     var previousToolResults = Object.create(null);
+    // Checkpoint 52: workspace state version, bumped by every successful
+    // mutating tool. A repeated read/run with identical args is only pointless
+    // if nothing changed since; the canonical programming loop
+    // (write -> run -> edit -> rerun the SAME command) must be allowed.
+    var toolStateVersion = 0;
+    var toolResultStateVersion = Object.create(null);
     var callHistory = [];
     var turnToolRecords = [];
     var deterministicDocxOk = null;
@@ -4590,15 +4706,29 @@
       var retryAfterFailure = toolCallState.repeated
         && toolResultFailed(previousToolResults[callSignature])
         && /^(?:docx_to_pdf|pdf_create|docx_create)$/.test(call.tool);
-      if (retryAfterFailure) {
-        logDiagnostic('tool-retry-after-failed-output', { tool: call.tool, repeatCount: toolCallState.count,
-          previousError: String((previousToolResults[callSignature] || {}).error || '').slice(0, 200) });
-        var retryArgs = coerceToolArgs(call.args);
-        retryArgs.mode = 'text';
-        call.args = retryArgs;
-        transcript += '\n[تلاش دوباره پس از خروجی نامعتبر] اجرای قبلی همین ابزار خروجی معتبری نداد؛ این بار با mode=text (متن قابل انتخاب و راست‌به‌چپ) اجرا می‌شود.';
+      // Checkpoint 52: identical args, but a mutating tool ran in between, so
+      // the workspace the command reads has changed. This is the normal
+      // edit->rerun programming loop; blocking it (as the guard did) made
+      // model-driven coding impossible beyond the first run.
+      var mutatingToolCall = /^(?:ws_write|ws_append|ws_share|ws_delete|ws_move|ws_new_clone|docx_create|docx_replace|docx_set_cell|docx_add_paragraphs|docx_to_pdf|pdf_create|pdf_append_page|xlsx_create|xlsx_set_cell|rtf_create|rtf_replace)$/.test(call.tool);
+      var retryAfterStateChange = toolCallState.repeated && !mutatingToolCall
+        && toolResultStateVersion[callSignature] !== undefined
+        && toolResultStateVersion[callSignature] !== toolStateVersion;
+      if (retryAfterFailure || retryAfterStateChange) {
+        if (retryAfterFailure) {
+          logDiagnostic('tool-retry-after-failed-output', { tool: call.tool, repeatCount: toolCallState.count,
+            previousError: String((previousToolResults[callSignature] || {}).error || '').slice(0, 200) });
+          var retryArgs = coerceToolArgs(call.args);
+          retryArgs.mode = 'text';
+          call.args = retryArgs;
+          transcript += '\n[تلاش دوباره پس از خروجی نامعتبر] اجرای قبلی همین ابزار خروجی معتبری نداد؛ این بار با mode=text (متن قابل انتخاب و راست‌به‌چپ) اجرا می‌شود.';
+        } else {
+          logDiagnostic('tool-repeat-after-state-change', { tool: call.tool, repeatCount: toolCallState.count,
+            stateVersionAtRun: toolResultStateVersion[callSignature], stateVersionNow: toolStateVersion });
+          transcript += '\n[اجرای دوباره پس از تغییر فایل] فایل‌ها از اجرای قبلی همین ابزار تغییر کرده‌اند؛ دستور دوباره اجرا می‌شود.';
+        }
       }
-      if (toolCallState.repeated && !retryAfterFailure) {
+      if (toolCallState.repeated && !retryAfterFailure && !retryAfterStateChange) {
         logDiagnostic('tool-repeat-blocked', { tool: call.tool, repeatCount: toolCallState.count });
         if (repeatCount >= 2) {
           logDiagnostic('tool-loop-stopped', { tool: call.tool, reason: 'same-tool-and-args-repeated' });
@@ -4621,7 +4751,7 @@
         transcript += '\n[کنترل تکرار تبدیل] تبدیل DOCX به PDF در همین نوبت توسط خود اپ انجام شده و نتیجهٔ واقعی این است:\n' + JSON.stringify(deterministicDocxOk) + '\nدوباره اجرا نکن؛ همین نتیجه را به کاربر اعلام کن.';
         continue;
       }
-      var isWorkspaceCall = /^(?:ws_|docx_|pdf_)/.test(call.tool);
+      var isWorkspaceCall = /^(?:ws_|docx_|pdf_|xlsx_|rtf_)/.test(call.tool);
       logDiagnostic('tool-access-decision', { toolEventId: toolEventId, tool: call.tool, allowed: true,
         reason: isWorkspaceCall ? 'user-request-authorizes-tool-use' : (call.tool === 'bash' ? 'cloud-sandbox-bash-allowlist-passed' : 'non-workspace-tool-allowlist'),
         sideEffectExecuted: false });
@@ -4653,17 +4783,22 @@
       } else {
         result = await execLocalTool(call, state.clone.id);
       }
-      if (result.ok && /^(?:ws_write|ws_append|ws_share|docx_create|docx_replace|docx_set_cell|docx_add_paragraphs|docx_to_pdf|pdf_create|pdf_append_page)$/.test(call.tool)) {
+      if (result.ok && /^(?:ws_write|ws_append|ws_share|ws_delete|ws_move|ws_new_clone|docx_create|docx_replace|docx_set_cell|docx_add_paragraphs|docx_to_pdf|pdf_create|pdf_append_page|xlsx_create|xlsx_set_cell|rtf_create|rtf_replace)$/.test(call.tool)) {
+        toolStateVersion++; // checkpoint 52: workspace changed; identical reruns of readers/runners are legitimate again
         if (state.activeView === 'files') await renderFiles();
         if (state.activeView === 'storage') await renderStorage();
       }
       if (call.tool === 'web_search') searchState = result.ok ? 'done' : 'failed';
       previousToolResults[callSignature] = result;
+      toolResultStateVersion[callSignature] = toolStateVersion;
       if (result.ok) {
         if (call.tool === 'docx_read' || call.tool === 'pdf_read') rememberDocContext({ path: result.path || (call.args && call.args.path), kind: call.tool === 'pdf_read' ? 'pdf' : 'docx', text: result.text || '', lastOp: 'read' });
         else if (call.tool === 'docx_create') rememberDocContext({ path: result.path || (call.args && call.args.path), kind: 'docx', text: result.previewText || '', lastOp: 'create', lastOutput: result.path || (call.args && call.args.path) });
         else if (call.tool === 'docx_replace' || call.tool === 'docx_set_cell' || call.tool === 'docx_add_paragraphs') rememberDocContext({ path: result.path || (call.args && call.args.outputPath), kind: 'docx', text: result.text || '', lastOp: 'edit', lastOutput: result.path || (call.args && call.args.outputPath) });
         else if (call.tool === 'docx_to_pdf') rememberDocContext({ path: result.source || (call.args && call.args.path), kind: 'docx', lastOp: 'convert', lastOutput: result.path || '', mode: result.mode || '' });
+        else if (call.tool === 'xlsx_read' || call.tool === 'rtf_read') rememberDocContext({ path: result.path || (call.args && call.args.path), kind: call.tool === 'xlsx_read' ? 'xlsx' : 'rtf', text: result.text || '', lastOp: 'read' });
+        else if (call.tool === 'xlsx_create' || call.tool === 'rtf_create') rememberDocContext({ path: result.path || (call.args && call.args.path), kind: call.tool === 'xlsx_create' ? 'xlsx' : 'rtf', text: (call.args && call.args.content) || '', lastOp: 'create', lastOutput: result.path || (call.args && call.args.path) });
+        else if (call.tool === 'xlsx_set_cell' || call.tool === 'rtf_replace') rememberDocContext({ path: result.path || (call.args && call.args.outputPath), kind: call.tool === 'xlsx_set_cell' ? 'xlsx' : 'rtf', text: result.text || '', lastOp: 'edit', lastOutput: result.path || (call.args && call.args.outputPath) });
       }
       turnToolRecords.push({ tool: call.tool, ok: !!result.ok, error: result.error || '', path: result.path || '', runner: result.runner || '' });
       var toolExchangeText = JSON.stringify({ tool: call.tool, args: call.args || {}, result: result });
@@ -4997,7 +5132,7 @@
           '<div class="out" id="toolCalcOut"></div>';
       case 'code':
         return '<div class="field"><label>زبان</label><select id="toolCodeLang"><option value="python">Python</option>' +
-          '<option value="javascript">JavaScript</option><option value="go">Go</option><option value="dart">Dart</option><option value="kotlin">Kotlin</option><option value="bash">Bash</option></select></div>' +
+          '<option value="javascript">JavaScript</option><option value="go">Go</option><option value="dart">Dart</option><option value="kotlin">Kotlin</option><option value="java">Java</option><option value="bash">Bash</option></select></div>' +
           '<div class="field"><label>کد</label><textarea id="toolCodeBody" dir="ltr" style="font-family:var(--mono);font-size:12.5px" placeholder="print(6*7)"></textarea></div>' +
           '<div class="row"><button class="btn primary sm" id="toolCodeRun" type="button">اجرا</button></div>' +
           '<div class="out" id="toolCodeOut"></div>';
@@ -5172,14 +5307,25 @@
         q('#toolCodeOut').textContent = '';
         var lang = q('#toolCodeLang').value;
         var runnable = code;
+        var runTimeoutMs = 60000;
+        // Checkpoint 52: actually execute Go/Dart/Kotlin/Java when the runner
+        // has them (the old stub echoed "runtime unavailable" unconditionally,
+        // even where the toolchain existed). If a runtime is missing here,
+        // the shell's own stderr is now shown instead of a fake success text.
         if (lang === 'python') runnable = "python3 - <<'FM_EOF'\n" + code + "\nFM_EOF";
         else if (lang === 'javascript') runnable = "node - <<'FM_EOF'\n" + code + "\nFM_EOF";
-        else if (lang === 'go' || lang === 'dart' || lang === 'kotlin') runnable = "echo 'runtime " + lang + " در sandbox Bash فعلی موجود نیست؛ از Bash/Python/JavaScript استفاده کن.'";
-        var res = await runBash(runnable);
+        else if (lang === 'go') runnable = "mkdir -p .fmcode && cat > .fmcode/main.go <<'FM_EOF'\n" + code + "\nFM_EOF\ncd .fmcode && (test -f go.mod || go mod init fmcode >/dev/null 2>&1) && go run .";
+        else if (lang === 'dart') runnable = "mkdir -p .fmcode && cat > .fmcode/main.dart <<'FM_EOF'\n" + code + "\nFM_EOF\ndart run .fmcode/main.dart";
+        else if (lang === 'kotlin') {
+          runnable = "mkdir -p .fmcode && cat > .fmcode/Main.kt <<'FM_EOF'\n" + code + "\nFM_EOF\nkotlinc .fmcode/Main.kt -include-runtime -d .fmcode/app.jar && java -jar .fmcode/app.jar";
+          runTimeoutMs = 240000;
+        }
+        else if (lang === 'java') runnable = "mkdir -p .fmcode/classes && cat > .fmcode/Main.java <<'FM_EOF'\n" + code + "\nFM_EOF\njavac -d .fmcode/classes .fmcode/Main.java && java -cp .fmcode/classes Main";
+        var res = await runBash(runnable, runTimeoutMs, { timeoutMs: runTimeoutMs });
         setBusy(q('#toolCodeRun'), false, 'اجرا');
-        q('#toolCodeOut').textContent = res.ok
-          ? (String(res.stdout || '') + (res.stderr ? '\n' + res.stderr : '')).trim() || '(بدون خروجی)'
-          : (res.error || 'اجرا انجام نشد.');
+        var outText = (String(res.stdout || '') + (res.stderr ? '\n' + res.stderr : '')).trim();
+        if (!res.ok && res.error) outText = (outText ? outText + '\n' : '') + String(res.error);
+        q('#toolCodeOut').textContent = outText || '(بدون خروجی)';
       };
     } else if (tool === 'colab') {
       q('#toolColabRun').onclick = async function () {

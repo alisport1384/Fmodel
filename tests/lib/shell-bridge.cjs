@@ -21,6 +21,7 @@ const PROBE_UTILITIES = [
   'zcat', 'bzip2', 'base64', 'md5sum', 'sha1sum', 'sha256sum', 'cksum', 'seq', 'expr', 'printf', 'yes',
   'timeout', 'sleep', 'date', 'uname', 'id', 'whoami', 'env', 'printenv', 'nproc', 'ps', 'pgrep',
   'pkill', 'kill', 'nohup', 'setsid', 'time', 'file', 'which', 'truncate', 'sync', 'bc', 'shuf',
+  'python3', 'node', 'go', 'java', 'javac', 'kotlin', 'kotlinc', 'dart', 'flutter', 'rustc', 'cargo',
   'toybox', 'busybox'
 ];
 
@@ -40,6 +41,14 @@ function findShell() {
   }
   cachedShell = '';
   return cachedShell;
+}
+
+// Checkpoint 51: session mode mirrors ShellRunner.java exactly — a persistent
+// .aaicl-shell/session.env (+ session.cwd) in the workdir, restored by a
+// prelude before the user code and re-saved by an epilogue after it. The
+// cwd restore is honored only at/below the workdir on both sides.
+function shQuoteJs(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
 
 function makeWorkdir(base) {
@@ -73,14 +82,34 @@ function shellRun(params) {
   }
   fs.mkdirSync(cwd, { recursive: true });
 
-  const tmp = fs.mkdtempSync(path.join(cwd, '.aaicl-shell-'));
+  const session = p.session === true;
+  let sessionRestored = false;
+  let tmp, sessionEnv = null, sessionCwd = null;
+  if (session) {
+    tmp = path.join(workdir, '.aaicl-shell');
+    fs.mkdirSync(tmp, { recursive: true });
+    sessionEnv = path.join(tmp, 'session.env');
+    sessionCwd = path.join(tmp, 'session.cwd');
+    sessionRestored = fs.existsSync(sessionEnv) && fs.statSync(sessionEnv).size > 0;
+  } else {
+    tmp = fs.mkdtempSync(path.join(cwd, '.aaicl-shell-'));
+  }
   const scriptFile = path.join(tmp, 'run.sh');
-  fs.writeFileSync(scriptFile, code, 'utf8');
+  let codeToRun = code;
+  if (session) {
+    const prelude = '# aaicl session restore\n'
+      + 'if [ -f ' + shQuoteJs(sessionEnv) + ' ]; then . ' + shQuoteJs(sessionEnv) + ' 2>/dev/null || true; fi\n'
+      + 'if [ -f ' + shQuoteJs(sessionCwd) + ' ]; then _aaicl_saved_cwd=$(cat ' + shQuoteJs(sessionCwd) + ' 2>/dev/null); case "$_aaicl_saved_cwd" in '
+      + shQuoteJs(workdir) + '|' + shQuoteJs(workdir) + '/*) cd "$_aaicl_saved_cwd" 2>/dev/null || true;; esac; unset _aaicl_saved_cwd; fi\n';
+    const epilogue = '\n_aaicl_rc=$?\n{ pwd > ' + shQuoteJs(sessionCwd) + '; export -p > ' + shQuoteJs(sessionEnv) + '; } 2>/dev/null || true\nexit $_aaicl_rc\n';
+    codeToRun = prelude + code + epilogue;
+  }
+  fs.writeFileSync(scriptFile, codeToRun, 'utf8');
 
   const syntax = spawnSync(shell, ['-n', scriptFile], { encoding: 'utf8', timeout: 8000 });
   if (syntax.status !== 0) {
     const text = String(syntax.stdout || syntax.stderr || '').trim();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    if (session) { try { fs.unlinkSync(scriptFile); } catch (e) {} } else { fs.rmSync(tmp, { recursive: true, force: true }); }
     return {
       ok: false, syntaxError: true, exitCode: 2, stdout: '', stderr: text, shell: shell,
       error: 'خطای نگارشی اسکریپت: ' + (text.split('\n')[0] || 'unknown'),
@@ -97,9 +126,17 @@ function shellRun(params) {
     cwd: cwd, env: env, encoding: 'utf8', timeout: timeout, killSignal: 'SIGKILL',
     input: p.stdin != null ? String(p.stdin) : undefined, maxBuffer: 8 * 1024 * 1024
   });
-  fs.rmSync(tmp, { recursive: true, force: true });
+  if (session) { try { fs.unlinkSync(scriptFile); } catch (e) {} } else { fs.rmSync(tmp, { recursive: true, force: true }); }
 
   const timedOut = !!(res.error && (res.error.code === 'ETIMEDOUT' || res.signal === 'SIGKILL'));
+  let sessionSaved = false;
+  if (session && !timedOut) {
+    sessionSaved = fs.existsSync(sessionEnv) && fs.statSync(sessionEnv).size > 0;
+    try {
+      const savedCwd = fs.readFileSync(sessionCwd, 'utf8').trim();
+      if (savedCwd === workdir || savedCwd.indexOf(workdir + path.sep) === 0) cwd = savedCwd;
+    } catch (e) { /* no saved cwd yet */ }
+  }
   const cap = Math.min(200000, Math.max(1024, Number(p.maxOutput) || 200000));
   let stdout = String(res.stdout == null ? '' : res.stdout);
   let stderr = String(res.stderr == null ? '' : res.stderr);
@@ -122,6 +159,7 @@ function shellRun(params) {
     timedOut: timedOut, truncatedOut: truncatedOut, truncatedErr: truncatedErr,
     syntaxError: false, spawnFailed: false, shell: shell, cwd: cwd,
     elapsedMs: Date.now() - started, utilities: utilities,
+    sessionRestored: sessionRestored, sessionSaved: sessionSaved,
     error: timedOut ? ('زمان اجرا (' + timeout + 'ms) تمام شد و فرایند متوقف شد.') : (ok ? '' : ('Bash exit=' + exitCode)),
     runner: 'device-shell'
   };

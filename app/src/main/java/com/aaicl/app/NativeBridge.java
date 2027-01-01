@@ -478,7 +478,20 @@ public final class NativeBridge {
                     if(name.isEmpty() || name.startsWith(".")) name="notes.md";
                     File root=new File(activity.getCacheDir(),"shared"); if(!root.exists() && !root.mkdirs()) throw new IOException("ساخت فایل موقت ممکن نشد.");
                     File out=new File(root,name);
-                    try(FileOutputStream stream=new FileOutputStream(out,false)){stream.write(p.optString("content","").getBytes(StandardCharsets.UTF_8));stream.flush();}
+                    // Checkpoint 51: "base64" shares an existing binary workspace
+                    // file byte-for-byte; "content" keeps the legacy text path.
+                    byte[] payloadBytes;
+                    String b64 = p.optString("base64", "");
+                    if (!b64.isEmpty()) {
+                        try {
+                            payloadBytes = Base64.decode(b64, Base64.DEFAULT);
+                        } catch (Exception e) {
+                            throw new IllegalArgumentException("دادهٔ باینری اشتراک معتبر نیست.");
+                        }
+                    } else {
+                        payloadBytes = p.optString("content","").getBytes(StandardCharsets.UTF_8);
+                    }
+                    try(FileOutputStream stream=new FileOutputStream(out,false)){stream.write(payloadBytes);stream.flush();}
                     Uri uri=new Uri.Builder().scheme("content").authority(activity.getPackageName()+".sharefiles").appendPath(name).build();
                     Intent send=new Intent(Intent.ACTION_SEND); send.setType(p.optString("mime","text/markdown"));
                     send.putExtra(Intent.EXTRA_STREAM,uri); send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -630,6 +643,79 @@ public final class NativeBridge {
         return fonts;
     }
 
+    // ------------------------------------------------- XLSX builder JSON input (checkpoint 51)
+
+    private static List<List<String>> parseXlsxRows(JSONArray rowsJson) {
+        List<List<String>> rows = new ArrayList<List<String>>();
+        if (rowsJson == null) return rows;
+        for (int i = 0; i < rowsJson.length(); i++) {
+            List<String> row = new ArrayList<String>();
+            JSONArray cells = rowsJson.optJSONArray(i);
+            if (cells != null) {
+                for (int j = 0; j < cells.length(); j++) {
+                    Object v = cells.opt(j);
+                    row.add(v == null || v == JSONObject.NULL ? "" : String.valueOf(v));
+                }
+            }
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /**
+     * xlsx.create inputs, in priority order: sheets:[{name, rows|content}],
+     * a bare rows array (one sheet), or TSV content (one sheet). Strings that
+     * look numeric are stored as numbers by XlsxFile; everything else as text.
+     */
+    private static List<XlsxFile.Sheet> parseXlsxSheets(JSONObject p) {
+        List<XlsxFile.Sheet> sheets = new ArrayList<XlsxFile.Sheet>();
+        JSONArray sheetsJson = p.optJSONArray("sheets");
+        if (sheetsJson != null && sheetsJson.length() > 0) {
+            for (int i = 0; i < sheetsJson.length(); i++) {
+                JSONObject s = sheetsJson.optJSONObject(i);
+                if (s == null) continue;
+                XlsxFile.Sheet sheet = new XlsxFile.Sheet();
+                String name = s.optString("name", "");
+                if (!name.trim().isEmpty()) sheet.name = name.trim();
+                if (s.optJSONArray("rows") != null) {
+                    sheet.rows.addAll(parseXlsxRows(s.optJSONArray("rows")));
+                } else if (s.has("content")) {
+                    sheet.rows.addAll(XlsxFile.rowsFromTsv(s.optString("content", "")));
+                }
+                sheets.add(sheet);
+            }
+            return sheets;
+        }
+        XlsxFile.Sheet only = new XlsxFile.Sheet();
+        if (p.optJSONArray("rows") != null) {
+            only.rows.addAll(parseXlsxRows(p.optJSONArray("rows")));
+        } else if (p.has("content")) {
+            only.rows.addAll(XlsxFile.rowsFromTsv(p.optString("content", "")));
+        }
+        sheets.add(only);
+        return sheets;
+    }
+
+    /** Sheet-text rendering for xlsx_read/setCell results: tab-joined rows under a sheet header. */
+    private static String xlsxSheetsText(List<XlsxFile.Sheet> sheets) {
+        StringBuilder sb = new StringBuilder();
+        for (XlsxFile.Sheet sheet : sheets) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append("=== شیت: ").append(sheet.name).append(" ===\n");
+            for (List<String> row : sheet.rows) {
+                for (int c = 0; c < row.size(); c++) {
+                    if (c > 0) sb.append('\t');
+                    sb.append(row.get(c) == null ? "" : row.get(c));
+                }
+                sb.append('\n');
+                if (sb.length() > DocumentEditor.MAX_TEXT_CHARS) {
+                    return sb.substring(0, DocumentEditor.MAX_TEXT_CHARS) + DocumentEditor.TRUNCATION_NOTE;
+                }
+            }
+        }
+        return sb.toString();
+    }
+
     private static String documentPath(String raw, String extension) {
         String path = String.valueOf(raw == null ? "" : raw).trim();
         if (path.isEmpty() || !path.toLowerCase(Locale.ROOT).endsWith(extension)) {
@@ -656,7 +742,8 @@ public final class NativeBridge {
             "date", "cal", "uname", "hostname", "id", "whoami", "logname", "groups", "env", "printenv", "getconf", "nproc",
             "ps", "top", "pgrep", "pkill", "kill", "killall", "nice", "nohup", "setsid", "time", "watch", "file", "which",
             "clear", "truncate", "fallocate", "sync", "fsync", "less", "more", "vi", "ed", "bc", "dc", "factor", "shuf",
-            "toybox", "busybox", "curl", "wget", "openssl", "nc", "ping", "python3", "python", "node", "php", "git", "dd",
+            "toybox", "busybox", "curl", "wget", "openssl", "nc", "ping", "python3", "python", "node", "php",
+            "go", "java", "javac", "kotlin", "kotlinc", "dart", "flutter", "rustc", "cargo", "git", "dd",
             "mkfifo", "shred", "hexdump");
 
     private JSONObject handleBlocking(String method, JSONObject p) throws Exception {
@@ -722,7 +809,15 @@ public final class NativeBridge {
                     return store.writeBytes(p.getString("id"), path, bytes)
                             .put("format", "docx").put("rich", true).put("blocks", blocks.size());
                 }
-                byte[] bytes = DocumentEditor.createDocx(p.optString("content", ""));
+                // Checkpoint 51: an empty legacy content used to succeed and
+                // silently write an empty document (diagnostic turn 4: the
+                // model passed blocks:[] and no content; the app reported
+                // success for a contentless file). The JS layer guards too.
+                String legacyContent = p.optString("content", "");
+                if (legacyContent.trim().isEmpty()) {
+                    throw new IllegalArgumentException("محتوای سند خالی است؛ متن یا بلوک بفرستید.");
+                }
+                byte[] bytes = DocumentEditor.createDocx(legacyContent);
                 return store.writeBytes(p.getString("id"), path, bytes).put("format", "docx").put("rich", false);
             }
             case "docx.toPdf": {
@@ -879,6 +974,61 @@ public final class NativeBridge {
                 byte[] changed = DocumentEditor.appendPdfPage(activity, store.readBytes(p.getString("id"), source), p.optString("content", ""));
                 return store.writeBytes(p.getString("id"), output, changed).put("source", source).put("appendedPage", true);
             }
+            // ---- Checkpoint 51: XLSX / RTF office tools (XlsxFile / RtfFile) ----
+            case "xlsx.read": {
+                String path = documentPath(p.optString("path", ""), ".xlsx");
+                java.util.List<XlsxFile.Sheet> sheets = XlsxFile.read(
+                        store.readBytes(p.getString("id"), path, XlsxFile.MAX_XLSX_BYTES));
+                JSONArray names = new JSONArray();
+                for (XlsxFile.Sheet s : sheets) names.put(s.name);
+                return new JSONObject().put("path", path).put("sheetNames", names)
+                        .put("text", xlsxSheetsText(sheets));
+            }
+            case "xlsx.create": {
+                String path = documentPath(p.optString("path", ""), ".xlsx");
+                java.util.List<XlsxFile.Sheet> sheets = parseXlsxSheets(p);
+                return store.writeBytes(p.getString("id"), path, XlsxFile.create(sheets))
+                        .put("format", "xlsx").put("sheets", sheets.size());
+            }
+            case "xlsx.setCell": {
+                String source = documentPath(p.optString("path", ""), ".xlsx");
+                String output = documentPath(p.optString("outputPath", ""), ".xlsx");
+                if (source.equals(output)) throw new IllegalArgumentException("برای حفظ نسخهٔ اصلی، مسیر خروجی XLSX باید جدا باشد.");
+                byte[] changed = XlsxFile.setCell(
+                        store.readBytes(p.getString("id"), source, XlsxFile.MAX_XLSX_BYTES),
+                        p.optString("sheet", ""), p.optString("cell", ""), p.optString("text", ""));
+                JSONObject written = store.writeBytes(p.getString("id"), output, changed)
+                        .put("source", source).put("sheet", p.optString("sheet", "")).put("cell", p.optString("cell", ""));
+                try { written.put("text", xlsxSheetsText(XlsxFile.read(changed))); } catch (Throwable ignored) { }
+                return written;
+            }
+            case "rtf.read": {
+                String path = documentPath(p.optString("path", ""), ".rtf");
+                String text = RtfFile.read(store.readBytes(p.getString("id"), path, RtfFile.MAX_RTF_BYTES));
+                if (text.length() > DocumentEditor.MAX_TEXT_CHARS) {
+                    text = text.substring(0, DocumentEditor.MAX_TEXT_CHARS) + DocumentEditor.TRUNCATION_NOTE;
+                }
+                return new JSONObject().put("path", path).put("text", text);
+            }
+            case "rtf.create": {
+                String path = documentPath(p.optString("path", ""), ".rtf");
+                String content = p.optString("content", "");
+                if (content.trim().isEmpty()) {
+                    throw new IllegalArgumentException("محتوای سند RTF خالی است؛ متن بفرستید.");
+                }
+                return store.writeBytes(p.getString("id"), path, RtfFile.create(content)).put("format", "rtf");
+            }
+            case "rtf.replace": {
+                String source = documentPath(p.optString("path", ""), ".rtf");
+                String output = documentPath(p.optString("outputPath", ""), ".rtf");
+                if (source.equals(output)) throw new IllegalArgumentException("برای حفظ نسخهٔ اصلی، مسیر خروجی RTF باید جدا باشد.");
+                RtfFile.ReplaceResult replaced = RtfFile.replace(
+                        store.readBytes(p.getString("id"), source, RtfFile.MAX_RTF_BYTES),
+                        p.optString("find", ""), p.optString("replace", ""));
+                return store.writeBytes(p.getString("id"), output, replaced.bytes)
+                        .put("source", source).put("replacements", replaced.replacements)
+                        .put("formattingReset", replaced.formattingReset);
+            }
             case "file.saveImage": {
                 byte[] bytes = Base64.decode(p.optString("base64", ""), Base64.DEFAULT);
                 if (bytes.length == 0) throw new IllegalArgumentException("تصویری برای ذخیره نیست.");
@@ -923,7 +1073,8 @@ public final class NativeBridge {
                 }
                 ShellRunner.Result run = ShellRunner.run(cwd, p.optString("code", ""),
                         p.optLong("timeoutMs", 30000L), p.optInt("maxOutput", ShellRunner.MAX_OUTPUT_CHARS),
-                        env, p.has("stdin") ? p.optString("stdin", "") : null, p.optString("shell", ""));
+                        env, p.has("stdin") ? p.optString("stdin", "") : null, p.optString("shell", ""),
+                        p.optBoolean("session", false));
                 JSONObject out = new JSONObject();
                 boolean ok = !run.spawnFailed && !run.syntaxError && !run.timedOut && run.exitCode == 0;
                 out.put("ok", ok);
@@ -936,6 +1087,9 @@ public final class NativeBridge {
                 out.put("syntaxError", run.syntaxError);
                 out.put("spawnFailed", run.spawnFailed);
                 out.put("childrenKilled", run.childrenKilled);
+                out.put("session", p.optBoolean("session", false));
+                out.put("sessionRestored", run.sessionRestored);
+                out.put("sessionSaved", run.sessionSaved);
                 out.put("elapsedMs", run.elapsedMs);
                 out.put("shell", run.shell);
                 out.put("cwd", run.cwd);
@@ -969,6 +1123,15 @@ public final class NativeBridge {
                 out.put("missing", missing);
                 return out;
             }
+            case "screen.capture":
+                // Checkpoint 51: captureScreenshot existed since checkpoint 49
+                // but this dispatch case was never written, so every model
+                // screenshot call fell into the default "unknown method" reply
+                // (diagnostic 2027-01-01: 4 failed calls, loop stopped). The
+                // JS-side mock tests passed because the mock implemented the
+                // method itself; tests/native-contract.test.cjs now asserts
+                // that every JS-called method exists in this switch.
+                return captureScreenshot(p);
             case "backup.saveFile": {
                 pendingBackup = p.optString("json", "");
                 if (host == null) return new JSONObject().put("error", "ذخیره‌سازی فایل در این محیط ممکن نیست.");
@@ -1198,7 +1361,10 @@ public final class NativeBridge {
         final String url = p.optString("url", "").trim();
         final boolean fullPage = p.optBoolean("fullPage", false);
         final String path = p.optString("path", "");
-        final String cloneId = p.getString("id");
+        final String cloneId = p.optString("id", "");
+        if (cloneId.isEmpty()) {
+            throw new IllegalArgumentException("فضای کاری فعالی برای ذخیرهٔ اسکرین‌شات نیست.");
+        }
         final Bitmap[] holder = new Bitmap[1];
         final Exception[] failure = new Exception[1];
         final ScreenCapture.Offscreen[] offscreen = new ScreenCapture.Offscreen[1];

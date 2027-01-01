@@ -52,6 +52,8 @@ public final class ShellRunnerTest {
         workingDirectoryAndHome();
         extraEnvironmentIsVisible();
         stdinIsPipedIntoTheScript();
+        sessionPersistsCwdAndExports();
+        oversizedStdinIsRefused();
         largeUnreadStdinDoesNotDefeatTimeout();
         timeoutsKillHangingCommands();
         largeOutputIsTruncatedWithFlag();
@@ -252,12 +254,47 @@ public final class ShellRunnerTest {
         check("stdin reaches the script", r.stdout.trim().equals("3"), preview(r));
     }
 
+    // Checkpoint 51: opt-in session persistence — cwd and exported variables
+    // survive across calls in the same workDir; without the flag every call
+    // starts fresh (the historical behavior).
+    private static void sessionPersistsCwdAndExports() throws Exception {
+        File dir = new File(sandbox, "session-case");
+        ShellRunner.Result first = ShellRunner.run(dir,
+                "mkdir -p sub && cd sub && export AAICL_SESSION_VAR=hello51 && printf x > marker.txt",
+                10000, 4096, null, null, null, true);
+        check("session first run exits clean", first.exitCode == 0 && !first.syntaxError, preview(first));
+        check("session state saved", first.sessionSaved, preview(first));
+        check("session cwd reported", first.cwd.endsWith("sub"), first.cwd);
+
+        ShellRunner.Result second = ShellRunner.run(dir,
+                "printf '%s|%s' \"$AAICL_SESSION_VAR\" \"$(pwd)\"; cat marker.txt",
+                10000, 4096, null, null, null, true);
+        check("session env restored", second.sessionRestored, preview(second));
+        check("session var and cwd restored", second.stdout.startsWith("hello51|")
+                && second.stdout.contains("sub") && second.stdout.endsWith("x"), preview(second));
+
+        ShellRunner.Result fresh = ShellRunner.run(dir,
+                "printf '[%s]' \"$AAICL_SESSION_VAR\"",
+                10000, 4096, null, null, null, false);
+        check("non-session run starts fresh", fresh.stdout.trim().equals("[]"), preview(fresh));
+    }
+
+    private static void oversizedStdinIsRefused() {
+        StringBuilder big = new StringBuilder();
+        while (big.length() <= ShellRunner.MAX_STDIN_CHARS) big.append("yyyyyyyyyy");
+        ShellRunner.Result r = ShellRunner.run(sandbox, "echo never", 10000, 4096, null, big.toString(), null);
+        check("oversized stdin refused before spawn", r.exitCode == -2 && r.stdout.isEmpty()
+                && r.error.contains("stdin"), preview(r));
+    }
+
     // Checkpoint 49: stdin used to be written synchronously before the
     // timeout loop. A script that never reads stdin blocks that write once
     // the pipe buffer fills, so the wall-clock budget was never applied.
     private static void largeUnreadStdinDoesNotDefeatTimeout() {
         StringBuilder big = new StringBuilder();
-        while (big.length() < 300000) big.append("xxxxxxxxxxxxxxxxxxxx");
+        // CP51: stdin is capped at 200000 chars, so the payload stays below the
+        // cap but far above the 64KiB pipe buffer — the deadlock shape remains.
+        while (big.length() < 150000) big.append("xxxxxxxxxxxxxxxxxxxx");
         long t0 = System.currentTimeMillis();
         ShellRunner.Result r = ShellRunner.run(sandbox, "echo started; sleep 30; echo never",
                 2000, 4096, null, big.toString(), null);

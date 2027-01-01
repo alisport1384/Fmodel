@@ -441,6 +441,27 @@ async function bash(code, opts, timeoutMs) {
     assert.ok(jsList.length >= 130, 'probe list still narrow: ' + jsList.length);
   });
 
+  // ------------------------------------------ checkpoint 52: programming runtimes
+  await test('checkpoint 52: probe lists and capability summary expose programming runtimes; UI code runner executes instead of echoing unavailable', async () => {
+    const javaSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'java', 'com', 'aaicl', 'app', 'NativeBridge.java'), 'utf8');
+    for (const runtime of ['python3', 'node', 'go', 'java', 'javac', 'kotlin', 'kotlinc', 'dart', 'flutter']) {
+      assert.ok(app.BASH_PROBE_UTILITIES.includes(runtime), 'JS probe list missing runtime ' + runtime);
+      assert.ok(javaSrc.includes('"' + runtime + '"'), 'Java probe list missing runtime ' + runtime);
+    }
+    app.localShellState.probed = false;
+    const cap = await app.probeLocalShell(CLONE.id, true);
+    assert.strictEqual(cap.available, true, cap.error);
+    const summary = app.bashCapabilitySummary();
+    assert.ok(summary.includes('runtimeهای برنامه‌نویسی موجود'), 'capability summary hides runtimes: ' + summary);
+    assert.ok(summary.includes('python3'), 'capability summary missing python3: ' + summary);
+    const appJs = fs.readFileSync(path.join(__dirname, '..', 'app', 'src', 'main', 'assets', 'web', 'app.js'), 'utf8');
+    assert.ok(!appJs.includes('در sandbox Bash فعلی موجود نیست'), 'UI code runner still fakes unavailability');
+    for (const needle of ['go run .', 'dart run .fmcode/main.dart', 'kotlinc .fmcode/Main.kt', 'javac -d .fmcode/classes']) {
+      assert.ok(appJs.includes(needle), 'UI code runner missing real command: ' + needle);
+    }
+    assert.ok(appJs.includes('value="java"'), 'UI code runner missing Java option');
+  });
+
   await test('checkpoint 49: `cmd` works as a script alias (code/command/script/cmd)', async () => {
     const r = await app.execLocalTool({ tool: 'bash', args: { cmd: 'echo via-cmd-alias' } }, CLONE.id);
     assert.strictEqual(r.ok, true, r.error);

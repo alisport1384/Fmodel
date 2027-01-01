@@ -66,13 +66,16 @@ async function test(name, fn) {
 function reset() { httpHandler = null; httpCalls.length = 0; diagSaveContent = ''; }
 
 (async function main() {
-  await test('one canonical tool registry exposes bash and all 21 workspace/service tools', () => {
-    assert.strictEqual(Object.keys(app.TOOL_SCHEMAS).length, 23);
+  await test('one canonical tool registry exposes bash and all 27 workspace/service tools', () => {
+    // Checkpoint 51: +xlsx_read/xlsx_create/xlsx_set_cell/rtf_read/rtf_create/
+    // rtf_replace on top of CP50's 23.
+    assert.strictEqual(Object.keys(app.TOOL_SCHEMAS).length, 29);
     assert.ok(app.TOOL_SCHEMAS.bash);
     assert.deepStrictEqual(app.TOOL_SCHEMAS.bash.required, ['code']);
     for (const name of ['ws_new_clone', 'ws_list', 'ws_read', 'ws_write', 'ws_share', 'ws_append',
       'ws_mkdir', 'ws_delete', 'ws_move', 'ws_search', 'docx_read', 'docx_create', 'docx_replace',
-      'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs', 'web_search', 'rag_search']) {
+      'pdf_read', 'pdf_create', 'pdf_append_page', 'docx_to_pdf', 'docx_set_cell', 'docx_add_paragraphs',
+      'xlsx_read', 'xlsx_create', 'xlsx_set_cell', 'rtf_read', 'rtf_create', 'rtf_replace', 'web_search', 'rag_search']) {
       assert.ok(app.TOOL_SCHEMAS[name], 'missing tool: ' + name);
     }
     // Checkpoint 49: screenshot joins the always-on core tools, and bash

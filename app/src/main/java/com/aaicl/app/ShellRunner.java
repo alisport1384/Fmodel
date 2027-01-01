@@ -1,7 +1,9 @@
 package com.aaicl.app;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,6 +53,7 @@ public final class ShellRunner {
 
     public static final int MAX_SCRIPT_CHARS = 60000;
     public static final int MAX_OUTPUT_CHARS = 200000;
+    public static final int MAX_STDIN_CHARS = 200000;
     public static final long MAX_TIMEOUT_MS = 300000L;
     public static final long MIN_TIMEOUT_MS = 1000L;
 
@@ -59,7 +62,7 @@ public final class ShellRunner {
             "/system/bin/sh", "/bin/sh", "/usr/bin/sh", "/usr/local/bin/sh", "/system/xbin/sh"
     };
 
-    public static final String DEFAULT_PATH = "/system/bin:/system/xbin:/vendor/bin:/product/bin:/bin:/usr/bin";
+    public static final String DEFAULT_PATH = "/system/bin:/system/xbin:/vendor/bin:/product/bin:/bin:/usr/bin:/usr/local/bin";
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final int READ_CHUNK = 8192;
@@ -81,6 +84,10 @@ public final class ShellRunner {
         public boolean syntaxError = false;
         public boolean spawnFailed = false;
         public boolean childrenKilled = false;
+        /** Checkpoint 51: a previous session state file was restored before this run. */
+        public boolean sessionRestored = false;
+        /** Checkpoint 51: this run saved its cwd/exported vars for the next session run. */
+        public boolean sessionSaved = false;
         public String error = "";
         public String scriptPath = "";
         /** Utility names the shell found while probing ({@code command -v}). */
@@ -136,6 +143,19 @@ public final class ShellRunner {
      */
     public static Result run(File workDir, String script, long timeoutMs, int maxOutput,
                              Map<String, String> env, String stdin, String shell) {
+        return run(workDir, script, timeoutMs, maxOutput, env, stdin, shell, false);
+    }
+
+    /**
+     * Same as the 7-arg run, plus optional session persistence (checkpoint 51):
+     * when {@code session} is true, the exported variables and working directory
+     * left behind by the previous session run in the same workDir are restored
+     * before the script starts, and this run's end state is saved for the next
+     * one. A script that calls {@code exit} (or aborts under {@code set -e})
+     * ends the run before the save epilogue, so the previous state survives.
+     */
+    public static Result run(File workDir, String script, long timeoutMs, int maxOutput,
+                             Map<String, String> env, String stdin, String shell, boolean session) {
         Result r = new Result();
         long started = System.currentTimeMillis();
         String code = script == null ? "" : script;
@@ -146,6 +166,11 @@ public final class ShellRunner {
         }
         if (code.length() > MAX_SCRIPT_CHARS) {
             r.error = "اسکریپت Bash بیش از " + MAX_SCRIPT_CHARS + " نویسه است.";
+            r.exitCode = -2;
+            return r;
+        }
+        if (stdin != null && stdin.length() > MAX_STDIN_CHARS) {
+            r.error = "ورودی استاندارد (stdin) بیش از " + MAX_STDIN_CHARS + " نویسه است.";
             r.exitCode = -2;
             return r;
         }
@@ -177,7 +202,19 @@ public final class ShellRunner {
         try {
             if (!tmpDir.isDirectory() && !tmpDir.mkdirs()) throw new IOException("tmp dir");
             scriptFile = File.createTempFile("run-", ".sh", tmpDir);
-            writeFile(scriptFile, code);
+            String codeToRun = code;
+            File sessionEnv = null;
+            File sessionCwd = null;
+            if (session) {
+                sessionEnv = new File(tmpDir, "session.env");
+                sessionCwd = new File(tmpDir, "session.cwd");
+                r.sessionRestored = sessionEnv.isFile() && sessionEnv.length() > 0;
+                codeToRun = sessionPrelude(dir, sessionEnv, sessionCwd) + code
+                        + "\n_aaicl_rc=$?\n{ pwd > " + shQuote(sessionCwd.getAbsolutePath())
+                        + "; export -p > " + shQuote(sessionEnv.getAbsolutePath())
+                        + "; } 2>/dev/null || true\nexit $_aaicl_rc\n";
+            }
+            writeFile(scriptFile, codeToRun);
             r.scriptPath = scriptFile.getName();
 
             // 1) Syntax pre-check: `sh -n` turns a broken script into a precise
@@ -265,6 +302,17 @@ public final class ShellRunner {
             r.elapsedMs = System.currentTimeMillis() - started;
             if (r.timedOut) {
                 r.error = "زمان اجرا (" + timeout + "ms) تمام شد و فرایند متوقف شد.";
+            }
+            if (session && !r.timedOut && sessionCwd != null) {
+                r.sessionSaved = sessionEnv != null && sessionEnv.isFile() && sessionEnv.length() > 0;
+                String savedCwd = readSmallText(sessionCwd, 4096);
+                if (savedCwd != null) {
+                    String dirAbs = dir.getAbsolutePath();
+                    savedCwd = savedCwd.trim();
+                    if (savedCwd.equals(dirAbs) || savedCwd.startsWith(dirAbs + File.separator)) {
+                        r.cwd = savedCwd;
+                    }
+                }
             }
             r.utilities.addAll(parseUtilities(r.stdout));
             return r;
@@ -362,6 +410,52 @@ public final class ShellRunner {
             return text.isEmpty() ? ("exit " + code) : text;
         } catch (Exception e) {
             // A shell without -n support is not a reason to refuse execution.
+            return null;
+        }
+    }
+
+    /**
+     * Session restore prologue (checkpoint 51). The env file is written by the
+     * shell's own {@code export -p}, so sourcing it reproduces exactly the
+     * exported state the previous run left; the cwd file is honored only when
+     * it points at or below this run's workDir (checked again on the shell side
+     * so a stale or edited file can never move execution outside the sandbox).
+     */
+    private static String sessionPrelude(File dir, File sessionEnv, File sessionCwd) {
+        String dirAbs = dir.getAbsolutePath();
+        return "# aaicl session restore\n"
+                + "if [ -f " + shQuote(sessionEnv.getAbsolutePath()) + " ]; then . "
+                + shQuote(sessionEnv.getAbsolutePath()) + " 2>/dev/null || true; fi\n"
+                + "if [ -f " + shQuote(sessionCwd.getAbsolutePath()) + " ]; then _aaicl_saved_cwd=$(cat "
+                + shQuote(sessionCwd.getAbsolutePath()) + " 2>/dev/null); case \"$_aaicl_saved_cwd\" in "
+                + shQuote(dirAbs) + "|" + shQuote(dirAbs) + "/*"
+                + ") cd \"$_aaicl_saved_cwd\" 2>/dev/null || true;; esac; unset _aaicl_saved_cwd; fi\n";
+    }
+
+    private static String shQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
+    }
+
+    private static String readSmallText(File file, int maxChars) {
+        if (file == null || !file.isFile()) return null;
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            FileInputStream in = new FileInputStream(file);
+            try {
+                byte[] buf = new byte[1024];
+                int total = 0;
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    total += n;
+                    if (total > maxChars * 4) break;
+                    out.write(buf, 0, n);
+                }
+            } finally {
+                closeQuietly(in);
+            }
+            String text = new String(out.toByteArray(), UTF8);
+            return text.length() > maxChars ? text.substring(0, maxChars) : text;
+        } catch (Exception e) {
             return null;
         }
     }

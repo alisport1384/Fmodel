@@ -42,15 +42,44 @@ jobs:
           node --check app/src/main/assets/web/app.js
           node tests/app-logic.test.cjs
           node tests/tool-and-log.test.cjs
+      - name: Install Dart, Kotlin and Flutter toolchains for the advanced programming layers
+        run: |
+          mkdir -p "$RUNNER_TEMP/toolchains"
+          curl -sL -o "$RUNNER_TEMP/toolchains/dart.zip" "https://storage.googleapis.com/dart-archive/channels/stable/release/latest/sdk/dartsdk-linux-x64-release.zip"
+          unzip -q "$RUNNER_TEMP/toolchains/dart.zip" -d "$RUNNER_TEMP/toolchains"
+          curl -sL -o "$RUNNER_TEMP/toolchains/kotlin.zip" "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
+          unzip -q "$RUNNER_TEMP/toolchains/kotlin.zip" -d "$RUNNER_TEMP/toolchains"
+          echo "$RUNNER_TEMP/toolchains/dart-sdk/bin:$RUNNER_TEMP/toolchains/kotlinc/bin" >> "$GITHUB_PATH"
+          dart --version
+          kotlinc -version
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: 'stable'
+          cache: true
       - name: Test every model slot against the tool layer (end to end)
+        env:
+          PUB_CACHE: ${{ runner.temp }}/pub-cache
         run: node tests/model-tool-e2e.test.cjs
       - name: Test the wide Bash command surface (real execution)
         run: node tests/bash-range.test.cjs
+      - name: Test the JS<->Java native bridge contract
+        run: node tests/native-contract.test.cjs
       - name: Test the device shell runner (real processes)
         run: |
           mkdir -p "$RUNNER_TEMP/shelltest"
           javac -encoding UTF-8 -d "$RUNNER_TEMP/shelltest" app/src/main/java/com/aaicl/app/ShellRunner.java test/java/com/aaicl/app/ShellRunnerTest.java
           java -cp "$RUNNER_TEMP/shelltest" com.aaicl.app.ShellRunnerTest
+      - name: Test the XLSX reader/writer (pure JVM)
+        run: |
+          mkdir -p "$RUNNER_TEMP/xlsxtest"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/xlsxtest" app/src/main/java/com/aaicl/app/XlsxFile.java test/java/com/aaicl/app/XlsxFileTest.java
+          java -cp "$RUNNER_TEMP/xlsxtest" com.aaicl.app.XlsxFileTest
+      - name: Test the RTF reader/writer (pure JVM)
+        run: |
+          mkdir -p "$RUNNER_TEMP/rtftest"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/rtftest" app/src/main/java/com/aaicl/app/RtfFile.java test/java/com/aaicl/app/RtfFileTest.java
+          java -cp "$RUNNER_TEMP/rtftest" com.aaicl.app.RtfFileTest
       - name: Test workspace path policy
         run: |
           mkdir -p "$RUNNER_TEMP/javatest"

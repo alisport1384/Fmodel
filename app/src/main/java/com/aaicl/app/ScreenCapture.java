@@ -313,6 +313,11 @@ final class ScreenCapture {
 
         int left = webView.getLeft();
         int top = webView.getTop();
+        // View.draw translates the canvas by -scrollY: a page the user has
+        // scrolled down would be captured shifted up with a blank tail.
+        // Park the scroll at the top for the capture and restore it after.
+        int savedScrollY = webView.getScrollY();
+        if (savedScrollY != 0) webView.scrollTo(0, 0);
         try {
             webView.measure(
                     View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -320,6 +325,7 @@ final class ScreenCapture {
             webView.layout(left, top, left + width, top + targetHeight);
             return drawSoftware(webView, width, targetHeight);
         } finally {
+            if (savedScrollY != 0) webView.scrollTo(0, savedScrollY);
             // Restore the normal layout; the parent re-measures on the next frame.
             View parent = webView.getParent() instanceof View ? (View) webView.getParent() : null;
             if (parent != null) {

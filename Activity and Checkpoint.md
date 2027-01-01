@@ -1993,3 +1993,149 @@ gradle assembleDebug                                 # BUILD SUCCESSFUL → دو
 
 - کامیت `5f3e81f` (۱۶ فایل، ۱۳۸۶ درج / ۱۲۳ حذف) با موفقیت به `origin/main` پوش شد؛ راستی‌آزمایی با `git ls-remote`: ‏`origin/main` = ‏`5f3e81feded26377446fd566bddddb36ecac258c` = HEAD محلی.
 - توکن فقط در حافظهٔ دستور push استفاده شد؛ در هیچ فایل/کامیت/لاگی ذخیره یا چاپ نشد.
+
+## Checkpoint 51 — دیاگنوستیک روی دستگاه: اسکرین‌شات شکسته، خرابی DOCX با ws_share، ابزارهای XLSX/RTF، bash session و تست قرارداد JS↔Java
+
+### درخواست کاربر (خلاصهٔ عینی)
+
+از گزارش دیاگنوستیک پیوست شروع کن و عیب‌ها را پیدا و رفع کن؛ ابزار bash ضعیف است و باید کامل شود؛ مدل‌ها نمی‌توانند اسکرین‌شات بگیرند و باید درست شود؛ ابزار کامل خواندن/نوشتن/ویرایش برای Word DOCX، RTF و Excel پیدا و در ابزارها گذاشته شود و رابط مدل↔ابزار↔اپ کامل تست شود؛ ابزار اسکرین‌شات کامل در اختیار مدل‌ها باشد و وقتی مدل اسکرین‌شات خواست درست اجرا شود؛ اپ در همین محیط build و لایه‌به‌لایه تست شود، عیب‌ها یکی‌یکی رفع و دوباره تست شوند؛ فعالیت‌ها در همین فایل (Activity and Checkpoint) با دلیل تأیید/رد هر فرضیه ثبت شوند؛ push فقط بعد از خواندن گزارش و دستور صریح کاربر.
+
+### محیط این نوبت
+
+Sandbox روی Helsinki: Java 21، Node 20، Python 3، git موجود؛ **Android SDK و Gradle موجود نیست** پس build کامل APK و تست روی امیولاتور/دستگاه در این محیط ممکن نبود. همهٔ لایه‌های JVM-خالص و JS با تست واقعی اجرا شدند؛ مسیرهای Android/WebView فقط در سطح کد اصلاح شدند و **روی دستگاه تأییدنشده**‌اند (صریحاً پایین ثبت شده).
+
+### شواهد دیاگنوستیک پیوست (JSON توکار، ~۱۹۶ رویداد)
+
+- فقط مدل «GrexLabs Auto» استفاده شده بود (۱۴ پاسخ، ۹ فراخوانی native tool، Bash ‏۵ موفق/۰ خطا). ۳۶ مدل دیگر ۰/۰/۰ — یعنی ادعای checkpoint قبلی («روی هر ۳۷ مدل تست شد») فقط در harness موک بود، نه روی دستگاه واقعی.
+- `screenshot` چهار بار خطای «متد ناشناخته: screen.capture» داد.
+- ساعت 10:22:59Z ‏`docx_create` با `blocks:[]` برگشت ok و ۱۰۰۰ بایت ساخت (سند خالی!).
+- ساعت 10:25:35Z ‏`ws_share` با `path:"final-rtl.docx"` و `content:"final-rtl.docx"` همان فایل DOCX باینری را با ۱۵ بایت متن ساده بازنویسی کرد؛ بعد از آن `docx_read` و `docx_to_pdf` هر دو «ساختار فایل DOCX معتبر نیست» دادند.
+
+### فرضیه‌ها و سرنوشتشان (با دلیل)
+
+1. **«اسکرین‌شات مشکل WebView/PixelCopy است» — رد شد.** خطا قبل از هر captureی، در لایهٔ dispatch برمی‌گشت: JS در `app.js` متد `screen.capture` را صدا می‌زد ولی در دو switch جاوای `NativeBridge` هیچ caseای برایش نبود و `captureScreenshot()` کد مرده بود. e2e سبز مانده بود چون mock تست خودش `screen.capture` را پیاده می‌کرد — **false green کلاسیک mock**. این دقیقاً همان باگی است که تست قرارداد جدید (پایین) قفلش می‌کند.
+2. **«خوانندهٔ DOCX خراب است» — رد شد.** همان خواننده روی فایل سالم درست کار می‌کرد؛ بایت‌های `final-rtl.docx` بعد از `ws_share` متن سادهٔ «final-rtl.docx» بودند. مقصر JS بود که گارد پسوند باینری نداشت.
+3. **«برای XLSX از Apache POI استفاده شود» — رد شد (با تحقیق وب).** POI روی اندروید سنگین است (~۲۰MB، مشکل method-count و XMLBeans)؛ الگوی خود repo (ساختار zip/XML دستی در DocxBuilder) سبک‌تر و سازگارتر بود، پس `XlsxFile.java` بدون وابستگی نوشته شد؛ همین الگو برای `RtfFile.java`.
+4. **«bash روی دستگاه کار نمی‌کند» — رد شد.** هر ۵ فراخوانی موفق بودند؛ ضعف‌های واقعی چیز دیگری بودند: نبود session (حفظ cwd و متغیرهای export بین فراخوانی‌ها)، نبود سقف stdin، و نبود `maxOutput` در schema مدل.
+
+### اصلاحات اعمال‌شده
+
+**Java — `NativeBridge.java`:** ‏case ‏`screen.capture` به dispatch اضافه شد (رفع ریشه‌ای اسکرین‌شات)؛ ‏`share.file` حالا `base64` باینری هم می‌پذیرد؛ مسیر legacy ‏`doc_create` با محتوای خالی رد می‌شود؛ dispatch شل، `session` و فیلدهای نتیجه را عبور می‌دهد؛ caseهای ‏`xlsx.read/create/setCell` و ‏`rtf.read/create/replace` با helperهای `documentPath`، `parseXlsxSheets`، `xlsxSheetsText` اضافه شد.
+
+**Java — `ScreenCapture.java`:** در capture تمام‌صفحه، `scrollY` قبل از اندازه‌گیری روی ۰ پارک و بعد بازیابی می‌شد؛ قبلاً روی صفحهٔ اسکرول‌شده کپچر جابه‌جا/دم‌خالی می‌داد. (**روی دستگاه تأییدنشده** — نیازمند APK.)
+
+**Java — `XlsxFile.java` (جدید، بدون وابستگی):** ساخت/خواندن/setCell برای XLSX؛ هنگام نوشتن `inlineStr` (بدون نیاز به sharedStrings)، هنگام خواندن shared strings حل می‌شود؛ رشتهٔ عددی عدد ذخیره می‌شود ولی «00123» متن می‌ماند؛ نام شیت اعتبارسنجی (≤۳۱ نویسه، بدون `[]:*?/\`) و یکتایی case-insensitive؛ سقف‌ها: فایل ۸MB، unpacked ‏۳۲MB، شیت ۶۴، ردیف ۱۰۰۰۰۰، ستون ۲۵۶، خانه ۲۰۰۰۰۰.
+
+**Java — `RtfFile.java` (جدید، بدون وابستگی):** ساخت/خواندن/جایگزینی؛ گروه‌های destination (fonttbl/colortbl/pict و …) رد می‌شوند؛ `\\uN` ده‌دهی؛ `\\'xx` با codepage هدر ‏`\\ansicpgNNNN` (پیش‌فرض 1252؛ 1256 تست‌شده)؛ جایگزینی اول روی متن خام escape‌شده (قالب حفظ می‌شود، `formattingReset=false`) و فقط اگر ممکن نبود (چندخطی) بازسازی از متن (`true`، صریح به مدل گزارش می‌شود).
+
+**Java — `ShellRunner.java`:** حالت session اختیاری — وضعیت `export -p` و cwd در `.aaicl-shell/session.env|cwd` داخل workDir ذخیره و در فراخوانی بعدی بازیابی می‌شود؛ بازیابی cwd فقط اگر داخل همان workDir باشد (چک هم سمت Java هم سمت shell)؛ سقف stdin ‏۲۰۰۰۰۰ نویسه با رد شفاف قبل از spawn؛ فیلدهای `sessionRestored/sessionSaved/cwd` در نتیجه؛ اجرای بدون session دست‌نخورده.
+
+**Java — `DocumentEditor.java`:** ثابت `MAX_TEXT_CHARS` از private به package-visible (استفادهٔ مشترک با ابزارهای جدید)؛ رفتار تغییری نکرد.
+
+**JS — `app.js`:** شش ابزار جدید `xlsx_read`، `xlsx_create`، `xlsx_set_cell`، `rtf_read`، `rtf_create`، `rtf_replace` در registry ‏`TOOL_SCHEMAS` (مجموع ۲۹ ابزار: bash، screenshot و ۲۷ ابزار workspace/service/search)، در `WORKSPACE_TOOLS`، در متن قرارداد preamble (هر سه پروتکل native/textual/legacy)، در caseهای اجرایی `execLocalTool` (شامل تبدیل row/col به ارجاع A1)، در برچسب چیپ و در `docContext`. گاردهای ضدخرابی: `BINARY_EXT_RE` روی `ws_write`/`ws_append` برای پسوندهای باینری (docx/xlsx/pptx/pdf/تصویر/zip) با خطای راهنما؛ بازنویسی `ws_share`: برای مسیر باینری، بایت‌های فایل موجود خوانده و با `share.file`+base64 اشتراک داده می‌شود و فایل هرگز دست نمی‌خورد (content مدل نادیده گرفته می‌شود)؛ `docx_create`/`docx_add_paragraphs` با محتوای خالی رد می‌شوند. bash: عبور `session` و `maxOutput` (کلمپ ۱۰۲۴..۲۰۰۰۰۰) به shell گوشی، گزارش در نتیجه؛ در cloud هر دو در `ignoredArgs` صریح گزارش می‌شوند. regex تشخیص مسیر امن به `xlsx_`/`rtf_` گسترش یافت.
+
+**تست قرارداد — `tests/native-contract.test.cjs` (جدید):** متدهایی را که `app.js` به `nativeCall` می‌دهد از متن استخراج می‌کند و با caseهای dispatch در `NativeBridge.java` و caseهای mock در e2e مقایسه می‌کند؛ ‏۵۱ متد JS در برابر ۵۹ case جاوا. دو متد (`fs.export`، `file.saveImageAs`) با `method.equals` route می‌شوند و در تست لحاظ‌اند؛ caseهای بدون caller جاوا در allowlist صریح با دلیل (`http.get/post`، `app.ping`، `tts.isReady`، `device.haptic`، `mic.request`، `share.text`). این تست دقیقاً حفره‌ای را می‌بندد که false-green اسکرین‌شات از آن رد شد.
+
+**تست e2e — لایه‌های ۲۶/۲۷/۲۸ روی هر ۳۷ مدل:** ‏۲۶: هر شش ابزار xlsx/rtf بدون confirm اجرا می‌شوند و round-trip کامل (create→read→replace/setCell) درست است؛ ۲۷: گارد باینری — `ws_write`/`ws_append` روی `.xlsx` رد می‌شوند و فایل سالم می‌ماند، سناریوی دقیق دیاگنوستیک (`ws_share` روی `final-rtl.docx` با content اشتباه) بایت‌ها را حفظ می‌کند و `share.file` باینری می‌گیرد، create خالی رد می‌شود؛ ۲۸: ‏session واقعی bash (export در فراخوانی اول، بازیابی در دوم) + وجود `session`/`maxOutput` در schema. mock برای `xlsx.*`، `rtf.*`، `fs.readBinary`، `share.file` اضافه شد؛ `tests/lib/shell-bridge.cjs` حالت session را دقیقاً با قرارداد `ShellRunner` پیاده کرد — اول **قرمز** شد چون bridge تست session نداشت (همان درس mock)، بعد هم‌معنا شد.
+
+**CI — `.github/workflows/android.yml`:** قدم‌های `native-contract`، `XlsxFileTest` و `RtfFileTest` اضافه شدند تا در GitHub هم اجرا شوند.
+
+### نتایج تست (همه در این محیط اجرا شدند — چیزی «باید سبز باشد» ثبت نشده)
+
+| سوئیت | نتیجه |
+|---|---|
+| app-logic | ✅ ۶۹/۰ |
+| tool-and-log (۲۹ ابزار در registry) | ✅ ۵۰/۰ |
+| native-contract (جدید) | ✅ ۵/۰ |
+| bash-range | ✅ ۳۹/۰ |
+| model-tool-e2e (لایه‌های ۱ تا ۲۸، هر ۳۷ مدل) | ✅ ۲۹/۰ (قبلاً ۲۶) |
+| XlsxFileTest (جدید) | ✅ ۳۲/۰ |
+| RtfFileTest (جدید) | ✅ ۲۴/۰ |
+| ShellRunnerTest (با session و سقف stdin) | ✅ ۶۰/۰ (قبلاً ۵۳) |
+
+مجموع: **۳۰۸ چک سبز**. در طول کار دو بار تست اول قرمز شد و هر بار علت واقعی پیدا و رفع شد: (۱) شمارش سخت‌کدشدهٔ ۲۳ ابزار در tool-and-log → به‌روزرسانی قرارداد تست به ۲۹؛ (۲) bridge تست session نداشت → پیاده‌سازی هم‌معنای session در shell-bridge.
+
+### آنچه صریحاً تأیید نشد (blocker محیط)
+
+- **Build کامل APK انجام نشد** — Android SDK/Gradle در sandbox نیست (RAM حدود ۲GB هم برای Gradle کافی نیست). CI بعد از push این را پوشش می‌دهد.
+- مسیرهای `ScreenCapture` (اصلاح scrollY) و کل `NativeBridge` روی دستگاه/امیولاتور اجرا نشدند؛ فقط در سطح کد و با تست قرارداد پوشش دارند. اولین build روی دستگاه کاربر باید اسکرین‌شات (معمولی و fullPage روی صفحهٔ اسکرول‌شده) را عملاً تأیید کند.
+- فایل‌های XLSX/RTF تولیدشده در Excel/Word واقعی باز نشدند؛ تأیید فقط round-trip با خوانندهٔ خودمان و انطباق ساختاری OOXML/RTF است (همان سطحی که DOCXهای repo هم دارند).
+- cloud bash در harness اجرا نشد؛ رفتار `ignoredArgs` برای session/maxOutput در کد هست و با بازبینی تأیید شد، نه با اجرا.
+
+### وضعیت push
+
+طبق دستور کاربر **push نشده است**. تغییرات در working tree محلی‌اند (۱۱ فایل اصلاح‌شده + ۵ فایل جدید) و منتظر خواندن گزارش و دستور صریح «پوش کن» هستند.
+
+## Checkpoint 52 — تست پیشرفتهٔ چندلایهٔ برنامه‌نویسی (Python/JS/Go/Java/Kotlin/Dart/Flutter/HTML): نصب toolchain واقعی، دو نقص واقعی رابط مدل↔ابزار↔اپ پیدا و رفع شد
+
+### درخواست کاربر (خلاصهٔ عینی)
+
+تست‌های قبلی کامل و کافی نیستند؛ چند لایهٔ قوی‌تر لازم است. ابزارهای برنامه‌نویسی هم داخل تست باشند: پایتون، جاوااسکریپت، فلاتر، کتلین، گو، HTML. برنامه‌نویسی پایه نمی‌خواهیم — پیشرفته و واقعی. هر ابزاری برای کال‌کردن تولز مدل لازم است پیدا شود و لایهٔ پیشرفته حسابی تست شود. نتیجه گزارش شود، همهٔ اصلاحات انجام شود و هیچ خطایی بدون اصلاح جا نماند؛ در لحظهٔ تست رابط مدل و ابزار و اپ فراموش نشود.
+
+### محیط و toolchainهای نصب‌شده در همین محیط (با دانلود و اجرای واقعی، نه ادعا)
+
+| Toolchain | وضعیت قبل | اقدام و نتیجهٔ واقعی |
+|---|---|---|
+| Python 3.13.18، Node 20، Go 1.24.4، Java (javac 11 / runtime 21) | موجود | استفاده شد |
+| Dart | نبود | SDK رسمی stable ‏255MB دانلود شد → Dart 3.14.5 اجرا شد |
+| Kotlin | نبود | کامپایلر رسمی 2.0.21 (82MB) نصب شد → `kotlinc-jvm 2.0.21` اجرا شد. تلاش اول با exit 23 شکست خورد چون `/tmp` این sandbox فقط 992MB است و با Dart پر شده بود؛ انتقال به دیسک 20GB مشکل را حل کرد (مشکل محیط، نه اپ) |
+| Flutter | نبود | stable جاری از کانال رسمی (3.50.4، tar ‏1.5GB) نصب شد؛ اولین اجرا به‌خاطر فایل root-owned به نام `~/.config` در sandbox شکست خورد و با `XDG_CONFIG_HOME` قابل‌نوشتن رفع شد؛ سپس `flutter analyze` و `flutter test` واقعی اجرا شدند |
+| HTML | runtime ندارد (ذاتی) | با parser واقعی Python ‏(html.parser) + ‏`node --check` روی JS استخراج‌شده اعتبارسنجی شد؛ ادعای رندر مرورگر نشده است |
+
+### فرضیه‌ها و سرنوشتشان (با دلیل تجربی)
+
+1. **«Kotlin/Dart/Flutter را باید skip کرد چون SDK ندارند» — با نصب و اجرا رد شد.** هر سه toolchain واقعی نصب و برنامه‌های پیشرفته با آن‌ها کامپایل/تحلیل/تست شدند (پایین). هیچ لایه‌ای fake-pass یا skip خاموش ندارد: `requireCmd` اگر toolchain روی PATH نباشد تست را با پیام صریح fail می‌کند.
+2. **«UI اجرای کد صادقانه نبودِ runtime را گزارش می‌کند» — رد شد (نقص واقعی اپ).** برای go/dart/kotlin بدون قید و شرط پیام «runtime در sandbox موجود نیست» چاپ می‌شد، حتی جایی که runtime واقعاً بود. اصلاح شد: حالا هر چهار زبان go/dart/kotlin/java واقعاً روی runner اجرا می‌شوند و نبودشان با stderr واقعی shell نشان داده می‌شود (نه پیام ساختگی)؛ گزینهٔ Java هم اضافه شد.
+3. **«مدل می‌داند چه runtimeهایی در دسترس‌اند» — رد شد (نقص واقعی رابط).** فهرست probe در JS و Java اصلاً go/java/javac/kotlin/kotlinc/dart/flutter/rustc/cargo نداشت و خلاصهٔ قابلیت فقط ۲۴ مورد اول را نشان می‌داد. اصلاح شد: هر دو فهرست canonical + ‏`runtimeهای برنامه‌نویسی موجود: …` در capability summary + معرفی توان برنامه‌نویسی در schema و preamble ابزار bash.
+4. **«زنجیرهٔ ws_write ← بش در تست e2e وصل است» — رد شد (نقص harness).** FS موک فقط در حافظه بود و bash در پوشهٔ واقعیِ بی‌ارتباط اجرا می‌شد؛ فایل نوشته‌شده با ابزار روی دیسک نبود. اصلاح شد: ‏writeEntry به sandbox آینه می‌شود، ‏fs.read فایل‌های تولیدشده توسط برنامه‌ها را adopt می‌کند (برابری با دستگاه که workspace و shell دیسک مشترک دارند) و resetWorld sandbox را پاک می‌کند.
+5. **«حلقهٔ ویرایش→اجرای دوبارهٔ همان دستور آزاد است» — رد شد (نقص مهم خود اپ).** گارد تکرار، اجرای دوبارهٔ دستور bash یکسان را حتی بعد از ویرایش فایل با ws_write مسدود می‌کرد و حلقهٔ طبیعی دیباگ برنامه‌نویسی را می‌شکست. اصلاح شد: نسخهٔ وضعیت workspace (`toolStateVersion`) با هر ابزار mutable بالا می‌رود و گارد فقط وقتی مسدود می‌کند که هیچ تغییری بین دو اجرا نبوده باشد. یک اشتباه در اصلاح اول خودم هم در تست caught شد: شرط بلوک مسدودکننده `!retryAfterStateChange` را نداشت و هر دو شاخه فعال می‌شدند؛ دیاگنوستیک لایهٔ ۳۷ دقیقاً آن را نشان داد و اصلاح شد.
+6. **«timeout محلی صادقانه برمی‌گردد» — رد شد.** در mode=auto، ‏timeout محلی (exitCode=-1) به fallback ابری می‌افتاد و نتیجه ماسک می‌شد. اصلاح شد: timeout محلی پاسخ واقعی است و همان برگردانده می‌شود؛ لایه‌های پیشرفته هم با `mode:'local'` اجرا می‌شوند تا هیچ پاسخ ابریِ ساختگی جایش را نگیرد.
+7. **«ws_read فیلد text برمی‌گرداند» — رد شد (باگ تست خودم).** فیلد درست `content` است؛ تست‌ها اصلاح شدند.
+8. **برنامهٔ Dart نمونه خطای تایپ واقعی داشت** (الحاق String با Object?) که `dart analyze` گرفت؛ با `.toString()` اصلاح شد. این یعنی لایهٔ تحلیل واقعاً کار می‌کند.
+
+### لایه‌های جدید (۲۹ تا ۳۸ روی e2e، همگی اجرای واقعی از طریق همان رابط مدل)
+
+| لایه | چه چیزی واقعاً اجرا شد |
+|---|---|
+| ۲۹ Python پیشرفته | پروژهٔ چندفایله: dataclass منجمد، Decimal پولی با ROUND_HALF_UP، ‏asyncio.gather، ژنراتور توکن‌ساز فارسی/عدد فارسی، chunked، خروجی CSV خوانده‌شده با ws_read → ‏`ADVPY_OK total=44.00 tokens=4` |
+| ۳۰ JavaScript پیشرفته | ‏ESM چندفایله، فیلد private (#)، ژنراتور تراکنش، top-level await، ‏Intl currency، نوشتن JSON با fs/promises + تست واقعی ‏`node --test` (۲ تست) → ‏`ADVJS_OK balance=14630` |
+| ۳۱ Go پیشرفته | ماژول واقعی: generics ‏(Sum[T])، worker goroutine با channel و context، ‏`go vet + go test + go run` → ‏`ADVGO_OK qty=20 money=147.00` |
+| ۳۲ Java پیشرفته | کلاس Money با BigDecimal، ‏parallelStream + ‏ConcurrentHashMap.merge، ‏CompletableFuture؛ کامپایل javac و اجرا → ‏`ADVJAVA_OK total=44.00` |
+| ۳۳ Kotlin پیشرفته | sealed Result، تابع generic ‏getOrElse، ‏sequence fold، ‏groupBy+sum؛ کامپایل kotlinc و اجرا → ‏`ADVKT_OK total=4400` |
+| ۳۴ Dart پیشرفته | ‏async* stream، generics، mixin، operator+، كسارة Future.wait؛ ‏`dart analyze` تمیز + اجرا → ‏`ADVDART_OK total=44.00` |
+| ۳۵ Flutter پیشرفته | اپ Stateful واقعی: فرم، TextEditingController، اعتبارسنجی FormatException، وضعیت دفتر؛ ‏`flutter pub get + analyze (بدون error) + flutter test` هدلس — هر ۳ تست ویجت/یونیت سبز |
+| ۳۶ HTML پیشرفته | سند معنایی RTL با landmarkها، label/for، ‏CSP، ‏CSS grid و JS توکار؛ اعتبارسنجی با parser واقعی Python (doctype، تگ‌های لازم، id تکراری، ارجاع‌های getElementById) + ‏`node --check` روی JS استخراج‌شده |
+| ۳۷ حلقهٔ دیباگ چندمدلی | روی هر سه خانوادهٔ پروتکل (openai/chatjimmy/legacy): مدل فایل ناقص می‌نویسد ← NameError واقعی به مدل می‌رسد ← اصلاح می‌کند ← همان دستور دوباره اجرا و سبز می‌شود؛ بدون هیچ confirm |
+| ۳۸ لبه‌های خصمانهٔ برنامه‌نویسی | SyntaxError و ZeroDivisionError صادقانه برمی‌گردند، timeout ‏1200ms اعمال می‌شود، stdin+session در برنامهٔ واقعی کار می‌کند، traversal و مسیر مطلق رد می‌شوند، دستور فاجعه‌بار hard-block، زنجیرهٔ برنامه→JSON→خواندن با ws_read→ساخت/خواندن XLSX |
+
+### اصلاحات اعمال‌شده (خارج از تست)
+
+- **app.js:** probe ‏+۹ runtime؛ capability summary بخش صریح runtimeها؛ schema و preamble معرفی اجرای برنامه با ws_write+bash؛ UI اجرای کد: اجرای واقعی go/dart/kotlin/java به‌جای پیام ساختگی + نمایش stderr در خطا + timeout جداگانه برای Kotlin؛ گارد تکرار پس از تغییر وضعیت فایل؛ timeout محلی دیگر با fallback ابری ماسک نمی‌شود؛ پسوندهای mjs/cjs به CLONE_TEXT_EXTS؛ تشخیص workspace برای xlsx_/rtf_ در دیاگنوستیک.
+- **NativeBridge.java:** همان +۹ runtime در SHELL_PROBE_COMMANDS (همگام با JS، تست bash-range قفلش می‌کند).
+- **tests/lib/shell-bridge.cjs:** runtimeها به فهرست probe تست اضافه شدند.
+- **CI ‏(.github/workflows/android.yml):** نصب Dart/Kotlin/Flutter (نسخه‌های پین‌شدهٔ هم‌خوان با اجرای محلی: Flutter 3.50.4، Kotlin 2.0.21، Dart از کانال stable رسمی) قبل از e2e + ‏PUB_CACHE روی temp رانر.
+
+### نتایج تست (همه در همین محیط واقعاً اجرا شدند)
+
+| سوئیت | نتیجه |
+|---|---|
+| app-logic | ✅ ۶۹/۰ |
+| tool-and-log | ✅ ۵۰/۰ |
+| native-contract | ✅ ۵/۰ |
+| bash-range (با assert جدید CP52 برای runtimeها و UI runner) | ✅ ۴۰/۰ (قبلاً ۳۹) |
+| model-tool-e2e (لایه‌های ۱ تا ۳۸) | ✅ ۳۹/۰ (قبلاً ۲۹؛ +۱۰ لایهٔ پیشرفته) |
+| XlsxFileTest / RtfFileTest / ShellRunnerTest | ✅ ۳۲/۰، ۲۴/۰، ۶۰/۰ |
+
+مجموع: **۳۱۹ چک سبز**. در مسیر کار، اجرای اول لایه‌های جدید ۶ شکست واقعی نشان داد (disconnect حافظه/دیسک harness، گارد تکرار که حلقهٔ دیباگ را می‌شکست، ماسک‌شدن timeout با cloud fallback، خطای تایپ Dart، فیلد اشتباه ws_read در تست، و باگ شرط در اصلاح اول خودم) — هر شش مورد ریشه‌یابی و اصلاح شدند و اجرای نهایی کامل سبز است.
+
+### آنچه صریحاً تأیید نشد (data honesty)
+
+- **روی دستگاه اندرویدی واقعی اجر نشده است.** پوستهٔ toybox گوشی‌های معمولی عموماً python/node/go/kotlin/dart/flutter ندارد؛ پس برنامه‌نویسی پیشرفته روی دستگاه فقط وقتی کار می‌کند که runtime در shell موجود باشد (مثلاً محیط‌های Termux-مانند) یا از runner ابری استفاده شود. در نبود runtime، مدل stderr واقعی «command not found» می‌بیند و capability summary نبود runtime را صریح می‌گوید — این رفتار صادقانه است ولی روی دستگاه تأیید نشده.
+- **NativeBridge.java در این محیط کامپایل نشد** (Android SDK نیست)؛ تغییر این نوبت فقط افزودن ۹ رشته به فهرست probe است و در build ‏CI/APK بعد از push کامپایل خواهد شد.
+- **قدم‌های CI جدید هنوز اجرا نشده‌اند** چون push انجام نشده است؛ نسخه‌ها و روش نصب عیناً همان‌هایی‌اند که محلی جواب دادند، ولی سبز شدن GitHub Actions تا بعد از دستور push قابل ادعا نیست.
+- ‏`flutter analyze` در Flutter 3.50 برای import ‏`material.dart` یک info ‏(deprecation آینده) می‌دهد؛ تست با `--no-fatal-infos` اجرا می‌شود و صریحاً نبود error را assert می‌کند. این info خطای کد ما نیست.
+- لایهٔ HTML رندر مرورگر را ادعا نمی‌کند؛ فقط ساختار و سینتکس JS اعتبارسنجی شده است. حالت cloud bash برای برنامه‌نویسی در harness به‌صورت موک است؛ لایه‌های پیشرفته عمداً `mode:'local'` هستند.
+
+### وضعیت push
+
+طبق دستور پایدار کاربر **push نشده است**. درخت کاری شامل تغییرات CP51 و CP52 است و منتظر دستور صریح «پوش کن» پس از خواندن این گزارش است.

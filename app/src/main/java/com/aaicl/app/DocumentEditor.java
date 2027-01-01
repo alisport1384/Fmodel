@@ -41,7 +41,8 @@ import javax.xml.transform.stream.StreamResult;
 public final class DocumentEditor {
     private static final int MAX_DOC_BYTES = 2 * 1024 * 1024;
     private static final int MAX_UNPACKED_BYTES = 12 * 1024 * 1024;
-    private static final int MAX_TEXT_CHARS = 60000;
+    // Package-visible so NativeBridge applies the same cap to the CP51 tools.
+    static final int MAX_TEXT_CHARS = 60000;
     private static final int MAX_PDF_PAGES = 200;
     private DocumentEditor() {}
 
